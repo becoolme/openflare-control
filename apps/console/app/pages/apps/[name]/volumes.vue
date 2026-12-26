@@ -58,18 +58,34 @@ const backupsLoaded = ref(false)
 const backupsError = ref<string | null>(null)
 const backupsPending = ref(false)
 let backupsSeq = 0
+const BACKUP_LOOKUP_BATCH_SIZE = 200
 watch(
   volumes,
   async (list) => {
-    if (!list.some((v) => v.volumeId)) return
+    const ids = [...new Set(list.flatMap((v) => (v.volumeId ? [v.volumeId] : [])))]
+    if (ids.length === 0) return
     const seq = ++backupsSeq
     backupsLoaded.value = false
     backupsError.value = null
     backupsPending.value = true
     try {
-      const res = await consoleApi<{ volumes: BackupableVolume[] }>('/api/v1/backups/volumes')
+      // The global inventory is capped; ask for exactly the volumes this app
+      // shows so a live volume beyond that cap still keeps its real state.
+      // The endpoint accepts at most 200 ids per lookup, so batch larger apps.
+      const batches = Array.from({ length: Math.ceil(ids.length / BACKUP_LOOKUP_BATCH_SIZE) }, (_, i) =>
+        ids.slice(i * BACKUP_LOOKUP_BATCH_SIZE, (i + 1) * BACKUP_LOOKUP_BATCH_SIZE)
+      )
+      const responses = await Promise.all(
+        batches.map((batch) =>
+          consoleApi<{ volumes: BackupableVolume[] }>(
+            `/api/v1/backups/volumes?volumeIds=${batch.map(encodeURIComponent).join(',')}`
+          )
+        )
+      )
       if (seq !== backupsSeq) return
-      backups.value = new Map((res.volumes ?? []).map((b) => [b.volumeId, b]))
+      backups.value = new Map(
+        responses.flatMap((res) => res.volumes ?? []).map((b) => [b.volumeId, b])
+      )
       backupsLoaded.value = true
     } catch (e) {
       if (seq !== backupsSeq) return

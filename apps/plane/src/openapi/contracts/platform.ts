@@ -31,6 +31,7 @@ import { createLogExportInput, patchLogExportInput } from '../../logExport/confi
 import {
   backupSettingsInput,
   volumeBackupHistoryQuery,
+  volumeBackupListQuery,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
   volumeBackupProtectionInput,
@@ -119,8 +120,8 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/extensions/nav': {
     summary: 'List extension console navigation',
     description:
-      'Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. The list is complete (at most 200 extensions) and never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.',
-    response: z.strictObject({ extensions: z.array(ExtensionNav) }),
+      'Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. Explicitly offline and stale registrations do not count toward the bounded read: entries come from the first 200 live registrations in extension-id order, with up to one further row read only as the truncation probe; `truncated` is true when such a further live registration exists. The response never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.',
+    response: z.strictObject({ extensions: z.array(ExtensionNav), truncated: z.boolean() }),
   },
   'DELETE /api/v1/system/extensions/:id': {
     summary: 'Deregister an extension',
@@ -415,7 +416,8 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
     description:
-      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.',
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows. `volumeIds` is a comma-separated exact lookup of at most 200 volumes that is not displaced by the global cap.',
+    query: volumeBackupListQuery,
     response: z.looseObject({
       volumes: z.array(BackupableVolume),
       truncated: z.boolean(),

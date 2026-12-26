@@ -8,8 +8,10 @@
  * `image-digests.txt` evidence before any pull or container mutation. Pull
  * all node images (the four cell services plus the updater image) first,
  * recreate the cell services in dependency order with `docker compose up
- * --wait`, wait for `/readyz/converged`, and on any failure after mutation
- * restore the previous env pin and recreate the previously running release.
+ * --wait --pull never`, verify the running image identities, and wait for
+ * the cell-controller `/readyz/converged` inside the shared network
+ * namespace. On any failure after mutation, restore the previous env pin
+ * and recreate the previously running release.
  */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -34,12 +36,19 @@ import { execText as defaultExecText } from './proc.mjs'
 import { sleep as defaultSleep } from './timers.mjs'
 
 export const NODE_UPGRADE_OP_KIND = 'NODE_UPGRADE'
+// Dependency order for both upgrade and rollback. `of-provider` and
+// `cell-controller` join `of-host`'s network namespace
+// (`network_mode: service:of-host`); recreating them before of-host leaves
+// them in the replaced host's old namespace while every container reports
+// healthy. They must follow of-host and be forced so an unchanged config
+// still rebinds to the replacement host container.
 export const NODE_UPGRADE_SERVICES = Object.freeze([
   'of-sql',
-  'of-provider',
   'of-host',
+  'of-provider',
   'cell-controller',
 ])
+const NODE_UPGRADE_HOST_NETNS_DEPENDENTS = new Set(['of-provider', 'cell-controller'])
 // Images pulled and digest-verified before the rollout. The updater image is
 // verified and pulled so the node's compose pin never points at an
 // unverified first-party image on the next operator `compose up`, but the
@@ -65,6 +74,8 @@ const COMPOSE_UP_TIMEOUT_MS = 300_000
 const DOCKER_QUERY_TIMEOUT_MS = 30_000
 const READY_CONVERGED_TIMEOUT_MS = 180_000
 const READY_CONVERGED_POLL_MS = 1_000
+const CONTROLLER_PROBE_TIMEOUT_MS = 10_000
+const CONTROLLER_READY_URL = 'http://127.0.0.1:9090/readyz/converged'
 
 export class NodeUpgradeFailed extends Error {
   constructor(step, message, { cause = undefined, rolledBack = false, rollbackError = null } = {}) {
@@ -126,7 +137,7 @@ export function parseNodeControllerConfig(text) {
 // (scripts/install-node-pin-images.mjs); such a project never interpolates
 // OPENFLARE_IMAGE_TAG, so the literal pin is what the node runs.
 const PINNED_NODE_IMAGE_PATTERN =
-  /(openflare-[a-z0-9-]+):(v[0-9A-Za-z.-]+)@sha256:[0-9a-f]{64}(?=[\s"'}]|$)/g
+  /(openflare-[a-z0-9-]+):(v[0-9A-Za-z.-]+)@(sha256:[0-9a-f]{64})(?=[\s"'}]|$)/g
 
 /** Release tag of an installer-pinned compose project, or null when the
  * project still interpolates OPENFLARE_IMAGE_TAG. */
@@ -208,6 +219,41 @@ export function nodeTargetImages(registry, version) {
   })
 }
 
+/** References the four recreated cell services must run for a release. An
+ * installer-pinned compose carries the exact digest beside the tag; an
+ * env-pinned compose selects the immutable release tag resolved by the
+ * registry. The returned references are the input to local image identity
+ * inspection, never the verdict of the readiness probe. */
+export function nodeDeploymentImages(registry, version, composeText) {
+  assertReleaseVersion(version)
+  const pinned = pinnedComposeVersion(composeText)
+  if (pinned && pinned !== version) {
+    throw new Error(`node compose pins ${pinned}, not the expected release ${version}`)
+  }
+  const digests = new Map()
+  if (pinned) {
+    for (const match of String(composeText).matchAll(PINNED_NODE_IMAGE_PATTERN)) {
+      if (SERVICE_NAMES_PINNED.has(match[1]) && match[2] === version) {
+        digests.set(match[1], match[3])
+      }
+    }
+  }
+  return NODE_UPGRADE_SERVICES.map((service) => {
+    const name = SERVICE_IMAGE[service]
+    const digest = pinned ? digests.get(name) : null
+    if (pinned && !digest) {
+      throw new Error(`node compose does not pin ${name} at ${version}`)
+    }
+    return {
+      service,
+      name,
+      image: assertPullableImageReference(
+        `${registry}/${name}:${version}${digest ? `@${digest}` : ''}`
+      ),
+    }
+  })
+}
+
 /** Validate the release evidence covers every node image and, when the
  * signed record names a tag header, that it names the target tag. */
 export function assertNodeReleaseEvidenceCovers(evidence, version, images = []) {
@@ -278,6 +324,8 @@ export async function verifyNodeReleaseEvidence({
 const COMPOSE_PROJECT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/
 const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 const CONTAINER_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+const CONTAINER_ID_RE = /^[0-9a-f]{12,64}$/
+const IMAGE_ID_RE = /^sha256:[0-9a-f]{64}$/
 
 function assertComposeProjectName(name, source) {
   if (!COMPOSE_PROJECT_NAME_RE.test(name)) {
@@ -360,42 +408,286 @@ export function nodeComposeArgs(project, nodeRoot, ...args) {
   ]
 }
 
-async function recreateNodeServices({ project, nodeRoot, env, execTextImpl, log, step, target }) {
+/** Recreate the node cell services in dependency order for both upgrade and
+ * rollback. Services sharing `of-host`'s network namespace are forced after
+ * `of-host` so they join the replacement host container's namespace. */
+export async function recreateNodeServices({
+  project,
+  nodeRoot,
+  env,
+  execTextImpl,
+  log = async () => {},
+  step,
+  target,
+}) {
   for (const service of NODE_UPGRADE_SERVICES) {
+    if (service === 'of-host') {
+      // Docker cannot replace the namespace-owning container cleanly while
+      // the network_mode dependents still reference it, even when Compose is
+      // asked to recreate only of-host. Stop the two dependents first; they
+      // are recreated into the fresh namespace by the ordered ups below.
+      for (const dependent of ['cell-controller', 'of-provider']) {
+        await execTextImpl('docker', nodeComposeArgs(project, nodeRoot, 'stop', dependent), {
+          env,
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+      }
+    }
     await log(`${step}: ${service} -> ${target}`)
+    const args = ['up', '-d', '--wait', '--no-deps', '--pull', 'never']
+    if (NODE_UPGRADE_HOST_NETNS_DEPENDENTS.has(service)) args.push('--force-recreate')
+    args.push(service)
+    await execTextImpl('docker', nodeComposeArgs(project, nodeRoot, ...args), {
+      env,
+      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+    })
+  }
+}
+
+async function composeServiceContainerId({ project, nodeRoot, service, env, execTextImpl }) {
+  const { stdout } = await execTextImpl(
+    'docker',
+    nodeComposeArgs(project, nodeRoot, 'ps', '-q', service),
+    { env, timeoutMs: DOCKER_QUERY_TIMEOUT_MS }
+  )
+  const ids = String(stdout ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (ids.length !== 1 || !CONTAINER_ID_RE.test(ids[0])) {
+    throw new Error(
+      `compose service ${service} did not resolve to exactly one container id in project ${project}`
+    )
+  }
+  return ids[0]
+}
+
+async function inspectLocalImageId({ image, env, execTextImpl }) {
+  const { stdout } = await execTextImpl(
+    'docker',
+    ['image', 'inspect', image, '--format', '{{.Id}}'],
+    { env, timeoutMs: DOCKER_QUERY_TIMEOUT_MS }
+  )
+  const imageId = String(stdout ?? '').trim()
+  if (!IMAGE_ID_RE.test(imageId)) {
+    throw new Error(
+      `docker recorded malformed image identity for ${image}: ${imageId || '(empty)'}`
+    )
+  }
+  return imageId
+}
+
+async function inspectExpectedLocalImageIds({ expectedImages, env, execTextImpl }) {
+  const imageIds = new Map()
+  for (const { service, image } of expectedImages) {
+    imageIds.set(service, await inspectLocalImageId({ image, env, execTextImpl }))
+  }
+  return imageIds
+}
+
+async function inspectServiceContainerImage({ project, nodeRoot, service, env, execTextImpl }) {
+  const containerId = await composeServiceContainerId({
+    project,
+    nodeRoot,
+    service,
+    env,
+    execTextImpl,
+  })
+  const { stdout } = await execTextImpl(
+    'docker',
+    ['inspect', '--format', '{{.Image}} {{.State.Status}}', containerId],
+    { env, timeoutMs: DOCKER_QUERY_TIMEOUT_MS }
+  )
+  const match = /^(sha256:[0-9a-f]{64}) ([a-z]+)$/.exec(String(stdout ?? '').trim())
+  if (!match) {
+    throw new Error(`docker recorded malformed container image evidence for ${service}`)
+  }
+  return { containerId, imageId: match[1], status: match[2] }
+}
+
+/** Independent deployment check: the readiness response only says the
+ * controller's desired worker revision converged; it does not identify the
+ * release bits the four recreated cell containers run. Compare each running
+ * container's image identity with the exact local image identity admitted
+ * before mutation. This catches a stale container even when its controller
+ * happens to report a converged tenant revision, and never re-resolves a
+ * mutable local tag at verification time. */
+async function verifyDeployedNodeImages({
+  project,
+  nodeRoot,
+  env,
+  execTextImpl,
+  expectedImageIds,
+  version,
+}) {
+  for (const service of NODE_UPGRADE_SERVICES) {
+    const expectedImageId = expectedImageIds.get(service)
+    if (!IMAGE_ID_RE.test(expectedImageId ?? '')) {
+      throw new Error(`missing verified image identity for ${service} at ${version}`)
+    }
+    const actual = await inspectServiceContainerImage({
+      project,
+      nodeRoot,
+      service,
+      env,
+      execTextImpl,
+    })
+    if (actual.status !== 'running') {
+      throw new Error(`${service} container is ${actual.status}, not running`)
+    }
+    if (actual.imageId !== expectedImageId) {
+      throw new Error(
+        `${service} is running image ${actual.imageId}, but ${version} was verified as ${expectedImageId}`
+      )
+    }
+  }
+}
+
+// Executed inside a short-lived container attached to of-host's network
+// namespace. Keeping the probe self-contained avoids depending on tools in
+// the cell images; the updater image is already pulled and release-verified.
+const CONTROLLER_PROBE_SCRIPT = `const main = async () => {
+  const response = await fetch(process.env.OF_NODE_CONTROLLER_READY_URL, {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(4500),
+  })
+  const reader = response.body?.getReader()
+  let text = ''
+  if (reader) {
+    const decoder = new TextDecoder()
+    let bytes = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > 4096) throw new Error('response body exceeds 4096 bytes')
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+  } else {
+    text = await response.text()
+    if (text.length > 4096) throw new Error('response body exceeds 4096 bytes')
+  }
+  if (response.status !== 200) throw new Error('HTTP ' + response.status)
+  const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase()
+  if (contentType !== 'application/json') {
+    throw new Error('response is not application/json')
+  }
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new Error('response is not valid JSON')
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || body.status !== 'ready') {
+    throw new Error('response JSON does not report status ready')
+  }
+}
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
+})
+`
+
+async function probeControllerConvergence({ project, nodeRoot, env, execTextImpl, probeImage }) {
+  const hostContainer = await composeServiceContainerId({
+    project,
+    nodeRoot,
+    service: 'of-host',
+    env,
+    execTextImpl,
+  })
+  try {
     await execTextImpl(
       'docker',
-      nodeComposeArgs(project, nodeRoot, 'up', '-d', '--wait', '--no-deps', service),
-      { env, timeoutMs: COMPOSE_UP_TIMEOUT_MS }
+      [
+        'run',
+        '--rm',
+        '--pull',
+        'never',
+        '--network',
+        `container:${hostContainer}`,
+        '--read-only',
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--user',
+        '1000:1000',
+        '--env',
+        `OF_NODE_CONTROLLER_READY_URL=${CONTROLLER_READY_URL}`,
+        '--entrypoint',
+        'node',
+        probeImage,
+        '-e',
+        CONTROLLER_PROBE_SCRIPT,
+      ],
+      { env, timeoutMs: CONTROLLER_PROBE_TIMEOUT_MS }
     )
+  } catch (error) {
+    // ExecTimeoutError's message embeds the whole docker argv, including this
+    // multiline probe script; its last line is useless as operator evidence.
+    // Timeouts are already concise, bounded facts, so report them directly.
+    const detail =
+      error?.code === 'EXEC_TIMEOUT'
+        ? `probe execution timed out after ${error.timeoutMs ?? CONTROLLER_PROBE_TIMEOUT_MS}ms`
+        : String(error?.stderr || error?.stdout || messageOf(error))
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .at(-1)
+    throw new Error(`controller probe in the of-host network namespace failed: ${detail}`, {
+      cause: error,
+    })
   }
 }
 
 async function waitForNodeConvergence({
-  url,
+  probeImpl,
   timeoutMs = READY_CONVERGED_TIMEOUT_MS,
   pollMs = READY_CONVERGED_POLL_MS,
-  fetchImpl = fetch,
   sleepImpl = defaultSleep,
 }) {
   const deadline = Date.now() + timeoutMs
   let last
   while (true) {
     try {
-      const response = await fetchImpl(url, {
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(5_000),
-      })
-      if (response.ok) return
-      last = `HTTP ${response.status}`
+      await probeImpl()
+      return
     } catch (error) {
       last = messageOf(error)
     }
     if (Date.now() >= deadline) {
-      throw new Error(`of-host did not report /readyz/converged within ${timeoutMs}ms (${last})`)
+      throw new Error(
+        `cell-controller did not report /readyz/converged within ${timeoutMs}ms (${last})`
+      )
     }
     await sleepImpl(pollMs)
   }
+}
+
+function snapshotImageIds(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const imageIds = new Map()
+  for (const service of NODE_UPGRADE_SERVICES) {
+    const imageId = value[service]
+    if (!IMAGE_ID_RE.test(imageId ?? '')) return null
+    imageIds.set(service, imageId)
+  }
+  return imageIds
+}
+
+function snapshotImageIdRecord(imageIds) {
+  return Object.fromEntries(
+    NODE_UPGRADE_SERVICES.map((service) => {
+      const imageId = imageIds.get(service)
+      if (!IMAGE_ID_RE.test(imageId ?? '')) {
+        throw new Error(`missing rollback image identity for ${service}`)
+      }
+      return [service, imageId]
+    })
+  )
 }
 
 async function readSnapshot(file, readFileImpl) {
@@ -439,7 +731,6 @@ export async function performNodeUpgrade({
   execTextImpl = defaultExecText,
   fetchImpl = fetch,
   sigstore = null,
-  readyzUrl = env.OPENFLARE_NODE_READYZ_URL || 'http://of-host:8080/readyz/converged',
   readyTimeoutMs = READY_CONVERGED_TIMEOUT_MS,
   readyPollMs = READY_CONVERGED_POLL_MS,
   sleepImpl = defaultSleep,
@@ -457,6 +748,10 @@ export async function performNodeUpgrade({
   let project
   let mutated = false
   let currentStep = 'preflight'
+  let probeImage
+  let targetImageIds
+  let rollbackImageIds
+  let rollbackUnavailable = false
   try {
     assertReleaseVersion(version)
     const sigstoreConfig = sigstore ?? sigstoreConfigFromEnv(env)
@@ -482,6 +777,13 @@ export async function performNodeUpgrade({
       previousVersion = snapshot.previousVersion
       mutated = true
       composeMutated = snapshot.composeText !== composeText
+      rollbackImageIds = snapshotImageIds(snapshot.imageIds)
+      if (!rollbackImageIds) {
+        rollbackUnavailable = true
+        throw new Error(
+          'interrupted upgrade snapshot is missing the recorded previous-release image identities; refusing to mutate the node again'
+        )
+      }
       await log(`preflight: resuming an interrupted upgrade from ${previousVersion}`)
     }
     const pinnedCompose = pinnedComposeVersion(composeText) !== null
@@ -514,19 +816,19 @@ export async function performNodeUpgrade({
     }
 
     currentStep = 'verify'
+    const imageRefs = images.map((item) => item.image)
+    // Capture the daemon's platform/image-ID evidence before digest admission.
+    // The IDs are then fixed for the whole rollout: deployment verification
+    // never re-resolves what a mutable local tag names after mutation.
+    const platformEvidence = await inspectImagePlatformEvidence(imageRefs, execTextImpl, {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+    const digestEntries = await inspectImageDigestEvidence(imageRefs, execTextImpl, {
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
     if (verifyPulledImpl) {
       await verifyPulledImpl({ images, evidence, execTextImpl })
     } else {
-      const imageRefs = images.map((item) => item.image)
-      const digestEntries = await inspectImageDigestEvidence(imageRefs, execTextImpl, {
-        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-      })
-      const platformEvidence =
-        evidence.platforms.length > 0
-          ? await inspectImagePlatformEvidence(imageRefs, execTextImpl, {
-              timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-            })
-          : []
       const verified = verifyReleaseImageDigestEntries({
         entries: digestEntries,
         releaseEntries: evidence.entries,
@@ -540,7 +842,36 @@ export async function performNodeUpgrade({
         )
       }
     }
+    const platformEvidenceByImage = new Map(platformEvidence.map((entry) => [entry.image, entry]))
+    targetImageIds = new Map()
+    for (const item of images) {
+      const imageId = platformEvidenceByImage.get(item.image)?.imageId
+      if (!IMAGE_ID_RE.test(imageId ?? '')) {
+        throw new Error(`missing pulled image identity for ${item.image}`)
+      }
+      if (item.service === 'updater') probeImage = imageId
+      else targetImageIds.set(item.service, imageId)
+    }
     await log(`verify: pulled node images match ${version} release evidence`)
+
+    try {
+      if (!rollbackImageIds) {
+        rollbackImageIds = await inspectExpectedLocalImageIds({
+          expectedImages: nodeDeploymentImages(
+            nodeRegistry(originalEnvText, originalComposeText),
+            previousVersion,
+            originalComposeText
+          ),
+          env,
+          execTextImpl,
+        })
+      }
+    } catch (error) {
+      throw new Error(
+        `cannot verify the local previous-release images needed for rollback: ${messageOf(error)}`,
+        { cause: error }
+      )
+    }
 
     currentStep = 'recreate'
     await writeSnapshot(snapshotFile, {
@@ -548,6 +879,7 @@ export async function performNodeUpgrade({
       previousVersion,
       envText: originalEnvText,
       composeText: originalComposeText,
+      imageIds: snapshotImageIdRecord(rollbackImageIds),
     })
     if (pinnedCompose) {
       // The project names literal digests; moving it means re-pinning those
@@ -556,10 +888,12 @@ export async function performNodeUpgrade({
       mutated = true
       composeMutated = true
       await writeComposeImpl(composeFile, nextComposeText)
+      composeText = nextComposeText
     } else {
       const nextEnvText = upsertEnvValue(envText, 'OPENFLARE_IMAGE_TAG', version)
       mutated = true
       await writeEnvImpl(envFile, nextEnvText)
+      envText = nextEnvText
     }
     await recreateNodeServices({
       project,
@@ -571,15 +905,32 @@ export async function performNodeUpgrade({
       target: version,
     })
 
+    currentStep = 'verify-deployment'
+    await verifyDeployedNodeImages({
+      project,
+      nodeRoot,
+      env,
+      execTextImpl,
+      expectedImageIds: targetImageIds,
+      version,
+    })
+    await log(`verify-deployment: cell services run the verified ${version} images`)
+
     currentStep = 'readyz'
     await waitForNodeConvergence({
-      url: readyzUrl,
+      probeImpl: () =>
+        probeControllerConvergence({
+          project,
+          nodeRoot,
+          env,
+          execTextImpl,
+          probeImage,
+        }),
       timeoutMs: readyTimeoutMs,
       pollMs: readyPollMs,
-      fetchImpl,
       sleepImpl,
     })
-    await log(`readyz: of-host converged on ${version}`)
+    await log(`readyz: cell-controller converged on ${version}`)
     await clearSnapshot(snapshotFile)
     return { version, trainVersion: version, previousVersion }
   } catch (error) {
@@ -588,7 +939,7 @@ export async function performNodeUpgrade({
       error instanceof NodeUpgradeFailed
         ? error
         : new NodeUpgradeFailed(failedStep, messageOf(error), { cause: error })
-    if (!mutated) throw wrapped
+    if (!mutated || rollbackUnavailable) throw wrapped
 
     // Roll back the env pin and recreate the previous release. Previous
     // images stay local, so the daemon selects the old release by tag after
@@ -609,11 +960,25 @@ export async function performNodeUpgrade({
         step: 'rollback',
         target: previousVersion,
       })
+      await verifyDeployedNodeImages({
+        project,
+        nodeRoot,
+        env,
+        execTextImpl,
+        expectedImageIds: rollbackImageIds,
+        version: previousVersion,
+      })
       await waitForNodeConvergence({
-        url: readyzUrl,
+        probeImpl: () =>
+          probeControllerConvergence({
+            project,
+            nodeRoot,
+            env,
+            execTextImpl,
+            probeImage,
+          }),
         timeoutMs: readyTimeoutMs,
         pollMs: readyPollMs,
-        fetchImpl,
         sleepImpl,
       })
       rolledBack = true

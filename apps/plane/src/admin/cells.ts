@@ -11,6 +11,7 @@ import { collectRenderInputs } from '../renderInputs.js'
 import { auditHint } from '../audit.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import { evaluateCellVersionGate, planeReleaseVersion } from '../cellVersionGate.js'
+import { CellDrainBlockedError, activeCellBlockingOperations } from '../d1Takeover.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import { cellLiveness } from '../metrics/cellLiveness.js'
@@ -296,6 +297,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         const current = cellRows.find((row) => row.cell_id === cell)
         if (!current) return false
         const previousStatus = String(current.status)
+        if (body.status === 'DRAINING' && previousStatus !== 'DRAINING') {
+          const blocking = await activeCellBlockingOperations(db, cell)
+          if (blocking.length > 0) throw new CellDrainBlockedError(cell, blocking)
+        }
         const hadLossDeclaration =
           previousStatus === 'LOST' ||
           current.lost_reason != null ||
@@ -669,6 +674,23 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(
           409,
           'Cell still hosts standalone containers; delete them before removing the cell',
+          'OF_CELL_NOT_EMPTY'
+        )
+      }
+      // Deleting either side of an active D1 takeover would drop its
+      // reservation and the preserved promotion state while the target cell
+      // may still promote the writer from the shared object store.
+      const takeovers = await client.query(
+        `select takeover_id from plane_d1_takeovers
+          where (source_cell_id=$1 or target_cell_id=$1)
+            and state in ('PENDING','RUNNING')
+          order by created_at, takeover_id limit 1`,
+        [cell]
+      )
+      if (takeovers.rowCount && takeovers.rowCount > 0) {
+        throw new OfControlError(
+          409,
+          `Cell has an active D1 database takeover: ${String(takeovers.rows[0]?.takeover_id)}`,
           'OF_CELL_NOT_EMPTY'
         )
       }

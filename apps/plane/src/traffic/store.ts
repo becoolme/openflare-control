@@ -12,6 +12,7 @@ import { OfControlError } from 'openflare-control'
 import { logPlaneEvent } from '../observability.js'
 import type { TrafficReport, TrafficWindow } from './schema.js'
 import { sqlFragment } from '../sqlFragment.js'
+import { bool, num, queryCountries, queryHosts, queryPaths, queryVisitors } from './dimensions.js'
 
 const DAY_MS = 86_400_000
 const MINUTE_MS = 60_000
@@ -32,15 +33,6 @@ export const METHODS = [
 export type StatusClass = (typeof STATUS_CLASSES)[number]
 export type Method = (typeof METHODS)[number]
 export type Granularity = 'minute' | 'hour' | 'day'
-
-const num = (value: unknown): number => {
-  if (typeof value === 'number') return value
-  if (typeof value === 'string' && value !== '') return Number(value)
-  if (typeof value === 'bigint') return Number(value)
-  return 0
-}
-
-const bool = (value: unknown): boolean => value === true || value === 't'
 
 interface HostSettingRow {
   hostname: string
@@ -538,32 +530,35 @@ export async function rollupTrafficDay(
   }
   try {
     const { rows } = await client.query(
-      `select cell_id, hostname, claim_id, day from plane_traffic_rollup_dirty
-        where day < $3::date
-       union
-       select distinct cell_id, hostname, claim_id, (bucket at time zone 'UTC')::date as day
-         from plane_traffic_minute
-        where bucket >= $1 and bucket < $2
-       union
-       select cell_id, hostname, claim_id, day from (
-         select distinct m.cell_id, m.hostname, m.claim_id,
-                (m.bucket at time zone 'UTC')::date as day
-           from plane_traffic_minute m
-          where m.bucket < $1
-       ) days
-        where not exists (
-          select 1 from plane_traffic_day d
-           where d.cell_id = days.cell_id and d.hostname = days.hostname
-             and d.day = days.day
-        )
-       order by day, hostname, cell_id`,
+      `select cell_id, hostname, claim_id, to_char(day, 'YYYY-MM-DD') as day
+         from (
+           select cell_id, hostname, claim_id, day from plane_traffic_rollup_dirty
+            where day < $3::date
+           union
+           select distinct cell_id, hostname, claim_id, (bucket at time zone 'UTC')::date as day
+             from plane_traffic_minute
+            where bucket >= $1 and bucket < $2
+           union
+           select cell_id, hostname, claim_id, day from (
+             select distinct m.cell_id, m.hostname, m.claim_id,
+                    (m.bucket at time zone 'UTC')::date as day
+               from plane_traffic_minute m
+              where m.bucket < $1
+           ) days
+            where not exists (
+              select 1 from plane_traffic_day d
+               where d.cell_id = days.cell_id and d.hostname = days.hostname
+                 and d.day = days.day
+            )
+         ) candidates
+        order by candidates.day, hostname, cell_id`,
       [yesterday, endOfYesterday, endOfYesterday.toISOString().slice(0, 10)]
     )
     const hosts = rows as Array<{
       cell_id: string
       hostname: string
       claim_id: string
-      day: string | Date
+      day: string
     }>
     let paths = 0
     let countries = 0
@@ -571,7 +566,7 @@ export async function rollupTrafficDay(
       await client.query('begin')
       try {
         for (const row of hosts.slice(offset, offset + batchSize)) {
-          const day = utcDateString(row.day)
+          const day = row.day
           const startMs = Date.parse(`${day}T00:00:00.000Z`)
           const start = new Date(startMs)
           const end = new Date(startMs + DAY_MS)
@@ -662,21 +657,15 @@ export async function rollupTrafficDay(
   }
 }
 
-function utcDateString(value: string | Date): string {
-  if (value instanceof Date) {
-    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
-      .toISOString()
-      .slice(0, 10)
-  }
-  return value.slice(0, 10)
-}
-
 export interface TrafficPruneOptions {
   batchSize?: number
   /** Per-table wall-clock budget; 0 = unbounded. Default 30s. */
   budgetMs?: number
-  /** Clock seam for tests; defaults to Date.now. */
+  /** Clock seam for the budget in tests; defaults to Date.now. */
   now?: () => number
+  /** Fixed retention cutoff for tests. Production leaves this unset, in
+   * which case each statement uses the database clock as before. */
+  referenceTime?: Date
 }
 
 export interface TrafficPruneResult {
@@ -706,13 +695,21 @@ function resolveTrafficPruneOptions(opts: TrafficPruneOptions): ResolvedTrafficP
   return { batchSize, budgetMs, now: opts.now ?? Date.now }
 }
 
+function validTrafficReferenceTime(value: unknown): Date {
+  const reference = value instanceof Date ? value : new Date(String(value))
+  if (Number.isNaN(reference.getTime())) {
+    throw new Error('traffic prune referenceTime must be a valid Date')
+  }
+  return reference
+}
+
 /** Delete in bounded batches until no rows qualify or this table's time
  * budget expires. At least one batch always runs so a pass makes progress;
  * a budget stop reports `truncated` so the caller can surface the backlog
  * and the next pass can continue (the shape retention.ts uses for its
  * other tables). */
 async function deleteTrafficBatched(
-  pool: Pool,
+  pool: Pool | PoolClient,
   sql: (limit: number) => { text: string; values: unknown[] },
   opts: ResolvedTrafficPruneOptions
 ): Promise<{ deleted: number; truncated: boolean }> {
@@ -744,12 +741,16 @@ const TRAFFIC_DAY_TABLES: Array<{ table: string; keys: string }> = [
  * statement, so a large backlog produces bounded transactions/WAL bursts
  * and a truncated pass is reported rather than silently eating the sweep. */
 export async function pruneTraffic(
-  pool: Pool,
+  pool: Pool | PoolClient,
   minuteHours: number,
   dayDays: number,
   opts: TrafficPruneOptions = {}
 ): Promise<TrafficPruneResult> {
   const resolved = resolveTrafficPruneOptions(opts)
+  const empty = { minuteDeleted: 0, dayDeleted: 0, truncated: false, truncatedTables: [] }
+  if (minuteHours <= 0 && dayDays <= 0) return empty
+  const referenceTime =
+    opts.referenceTime === undefined ? null : validTrafficReferenceTime(opts.referenceTime)
   const truncatedTables: string[] = []
   let minuteDeleted = 0
   if (minuteHours > 0) {
@@ -758,7 +759,7 @@ export async function pruneTraffic(
       (limit) => ({
         text: `delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
            select cell_id, hostname, bucket from plane_traffic_minute m
-            where bucket < now() - ($1::int * interval '1 hour')
+            where bucket < coalesce($3::timestamptz, now()) - ($1::int * interval '1 hour')
               and not exists (
                 select 1 from plane_traffic_rollup_dirty dirty
                  where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
@@ -769,14 +770,14 @@ export async function pruneTraffic(
               -- for yesterday trigger a recompute. The extra day is margin
               -- for an ingest batch that started while that day was still
               -- accepted but commits just after the UTC midnight boundary.
-              and (m.bucket at time zone 'UTC')::date < ((now() at time zone 'UTC')::date - 2)
+              and (m.bucket at time zone 'UTC')::date < ((coalesce($3::timestamptz, now()) at time zone 'UTC')::date - 2)
               and exists (
                 select 1 from plane_traffic_day d
                  where d.cell_id = m.cell_id and d.hostname = m.hostname
                    and d.day = (m.bucket at time zone 'UTC')::date
               )
             order by bucket limit $2)`,
-        values: [minuteHours, limit],
+        values: [minuteHours, limit, referenceTime],
       }),
       resolved
     )
@@ -791,9 +792,9 @@ export async function pruneTraffic(
         (limit) => ({
           text: `delete from ${table} where (${keys}) in (
              select ${keys} from ${table}
-              where day < (now() - ($1::int * interval '1 day'))::date
+              where day < (coalesce($3::timestamptz, now()) - ($1::int * interval '1 day'))::date
               order by day limit $2)`,
-          values: [dayDays, limit],
+          values: [dayDays, limit, referenceTime],
         }),
         resolved
       )
@@ -924,7 +925,7 @@ const METHOD_SUM_M = METHODS.map(
 
 interface MinuteAggregateRow extends Record<string, unknown> {
   t?: Date | string
-  day?: Date | string
+  day?: string
   requests?: unknown
   bytes_in?: unknown
   bytes_out?: unknown
@@ -934,10 +935,7 @@ interface MinuteAggregateRow extends Record<string, unknown> {
 
 function aggregateKey(row: MinuteAggregateRow, granularity: Granularity): number {
   if (granularity === 'day') {
-    const value = row.day
-    if (value instanceof Date)
-      return Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate())
-    return Date.parse(`${String(value)}T00:00:00.000Z`)
+    return Date.parse(`${String(row.day)}T00:00:00.000Z`)
   }
   return new Date(row.t as Date | string).getTime()
 }
@@ -1033,7 +1031,8 @@ async function queryDaySeries(
           and d.day < ($3::timestamptz at time zone 'UTC')::date
           and d.day < (now() at time zone 'UTC')::date
      )
-     select day, sum(requests) as requests, sum(bytes_in) as bytes_in,
+     select to_char(day, 'YYYY-MM-DD') as day, sum(requests) as requests,
+            sum(bytes_in) as bytes_in,
             sum(bytes_out) as bytes_out, ${sqlFragment(STATUS_CLASSES.map((key) => `sum(status_${key}) as status_${key}`).join(', '))},
             ${sqlFragment(METHODS.map((key) => `sum(method_${key.toLowerCase()}) as method_${key.toLowerCase()}`).join(', '))},
             sum(visitors) as visitors, bool_or(approximate) as approximate
@@ -1051,193 +1050,6 @@ async function queryDaySeries(
     status: pointStatus(row),
     methods: pointMethods(row),
     approximate: bool(row.approximate),
-  }))
-}
-
-/** Distinct visitors across the whole range: minute hashes while retained,
- * daily per-host counts for older days. Because the salt rotates daily, a
- * hash cannot match across days, so summing day-level counts is the exact
- * "one visitor per UTC day" answer. */
-async function queryVisitors(
-  client: Pool | PoolClient,
-  hosts: string[],
-  from: number,
-  to: number
-): Promise<number> {
-  const { rows } = await client.query(
-    `select
-       (select count(distinct v.visitor_hash)
-          from plane_traffic_visitor_minute v
-          join plane_traffic_minute m
-            on m.cell_id = v.cell_id and m.hostname = v.hostname and m.bucket = v.bucket
-         where v.hostname = any($1::text[]) and v.bucket >= $2 and v.bucket < $3
-           and not exists (
-             select 1 from plane_traffic_day d
-              where d.cell_id = m.cell_id and d.hostname = m.hostname
-                and d.day = (m.bucket at time zone 'UTC')::date
-                and d.day < (now() at time zone 'UTC')::date
-           )) as recent,
-       (select coalesce(sum(visitors), 0) from plane_traffic_day d
-         where d.hostname = any($1::text[])
-           and d.day >= ($2::timestamptz at time zone 'UTC')::date
-           and d.day < ($3::timestamptz at time zone 'UTC')::date
-           and d.day < (now() at time zone 'UTC')::date) as rolled`,
-    [hosts, new Date(from), new Date(to)]
-  )
-  const row = (rows[0] ?? {}) as { recent?: unknown; rolled?: unknown }
-  return num(row.recent) + num(row.rolled)
-}
-
-async function queryHosts(
-  client: Pool | PoolClient,
-  hosts: string[],
-  from: number,
-  to: number
-): Promise<TrafficHostRow[]> {
-  const { rows } = await client.query(
-    `with minute_totals as (
-       select m.hostname, sum(m.requests) as requests, sum(m.bytes_in) as bytes_in,
-              sum(m.bytes_out) as bytes_out, bool_or(m.approximate) as approximate
-         from plane_traffic_minute m
-        where m.hostname = any($1::text[]) and m.bucket >= $2 and m.bucket < $3
-          and not exists (
-            select 1 from plane_traffic_day d
-             where d.cell_id = m.cell_id and d.hostname = m.hostname
-               and d.day = (m.bucket at time zone 'UTC')::date
-               and d.day < (now() at time zone 'UTC')::date
-          )
-        group by m.hostname
-     ), minute_visitors as (
-       select m.hostname, count(distinct v.visitor_hash) as visitors
-         from plane_traffic_visitor_minute v
-         join plane_traffic_minute m
-           on m.cell_id = v.cell_id and m.hostname = v.hostname and m.bucket = v.bucket
-        where v.hostname = any($1::text[]) and v.bucket >= $2 and v.bucket < $3
-          and not exists (
-            select 1 from plane_traffic_day d
-             where d.cell_id = m.cell_id and d.hostname = m.hostname
-               and d.day = (m.bucket at time zone 'UTC')::date
-               and d.day < (now() at time zone 'UTC')::date
-          )
-        group by m.hostname
-     ), recent as (
-       select minute_totals.hostname, minute_totals.requests, minute_totals.bytes_in,
-              minute_totals.bytes_out, coalesce(minute_visitors.visitors, 0) as visitors,
-              minute_totals.approximate
-         from minute_totals left join minute_visitors using (hostname)
-     ), rolled as (
-       select d.hostname, sum(d.requests) as requests, sum(d.bytes_in) as bytes_in,
-              sum(d.bytes_out) as bytes_out, sum(d.visitors) as visitors,
-              bool_or(d.approximate) as approximate
-         from plane_traffic_day d
-        where d.hostname = any($1::text[])
-          and d.day >= ($2::timestamptz at time zone 'UTC')::date
-          and d.day < ($3::timestamptz at time zone 'UTC')::date
-          and d.day < (now() at time zone 'UTC')::date
-        group by d.hostname
-     )
-     select hostname, sum(requests) as requests, sum(bytes_in) as bytes_in,
-            sum(bytes_out) as bytes_out, sum(visitors) as visitors,
-            bool_or(approximate) as approximate
-       from (select * from recent union all select * from rolled) allrows
-      group by hostname
-      order by requests desc, hostname`,
-    [hosts, new Date(from), new Date(to)]
-  )
-  return (rows as Array<Record<string, unknown>>).map((row) => ({
-    hostname: String(row.hostname),
-    requests: num(row.requests),
-    bytesIn: num(row.bytes_in),
-    bytesOut: num(row.bytes_out),
-    visitors: num(row.visitors),
-    approximate: bool(row.approximate),
-  }))
-}
-
-async function queryPaths(
-  client: Pool | PoolClient,
-  hosts: string[],
-  from: number,
-  to: number,
-  top: number
-): Promise<Array<{ path: string; requests: number; bytesOut: number }>> {
-  const { rows } = await client.query(
-    `with recent as (
-       select p.path, sum(p.requests) as requests, sum(p.bytes_out) as bytes_out
-         from plane_traffic_path_minute p
-         join plane_traffic_minute m
-           on m.cell_id = p.cell_id and m.hostname = p.hostname and m.bucket = p.bucket
-        where p.hostname = any($1::text[]) and p.bucket >= $2 and p.bucket < $3
-          and not exists (
-            select 1 from plane_traffic_day d
-             where d.cell_id = m.cell_id and d.hostname = m.hostname
-               and d.day = (m.bucket at time zone 'UTC')::date
-               and d.day < (now() at time zone 'UTC')::date
-          )
-        group by p.path
-     ), rolled as (
-       select p.path, sum(p.requests) as requests, sum(p.bytes_out) as bytes_out
-         from plane_traffic_path_day p
-        where p.hostname = any($1::text[])
-          and p.day >= ($2::timestamptz at time zone 'UTC')::date
-          and p.day < ($3::timestamptz at time zone 'UTC')::date
-          and p.day < (now() at time zone 'UTC')::date
-        group by p.path
-     )
-     select path, sum(requests) as requests, sum(bytes_out) as bytes_out
-       from (select * from recent union all select * from rolled) allrows
-      group by path
-      order by requests desc, path
-      limit $4`,
-    [hosts, new Date(from), new Date(to), top]
-  )
-  return (rows as Array<Record<string, unknown>>).map((row) => ({
-    path: String(row.path),
-    requests: num(row.requests),
-    bytesOut: num(row.bytes_out),
-  }))
-}
-
-async function queryCountries(
-  client: Pool | PoolClient,
-  hosts: string[],
-  from: number,
-  to: number,
-  top: number
-): Promise<Array<{ country: string; requests: number }>> {
-  const { rows } = await client.query(
-    `with recent as (
-       select c.country, sum(c.requests) as requests
-         from plane_traffic_country_minute c
-         join plane_traffic_minute m
-           on m.cell_id = c.cell_id and m.hostname = c.hostname and m.bucket = c.bucket
-        where c.hostname = any($1::text[]) and c.bucket >= $2 and c.bucket < $3
-          and not exists (
-            select 1 from plane_traffic_day d
-             where d.cell_id = m.cell_id and d.hostname = m.hostname
-               and d.day = (m.bucket at time zone 'UTC')::date
-               and d.day < (now() at time zone 'UTC')::date
-          )
-        group by c.country
-     ), rolled as (
-       select c.country, sum(c.requests) as requests
-         from plane_traffic_country_day c
-        where c.hostname = any($1::text[])
-          and c.day >= ($2::timestamptz at time zone 'UTC')::date
-          and c.day < ($3::timestamptz at time zone 'UTC')::date
-          and c.day < (now() at time zone 'UTC')::date
-        group by c.country
-     )
-     select country, sum(requests) as requests
-       from (select * from recent union all select * from rolled) allrows
-      group by country
-      order by requests desc, country
-      limit $4`,
-    [hosts, new Date(from), new Date(to), top]
-  )
-  return (rows as Array<Record<string, unknown>>).map((row) => ({
-    country: String(row.country),
-    requests: num(row.requests),
   }))
 }
 
@@ -1337,7 +1149,7 @@ export async function queryTraffic(
       requests: 0,
       bytesIn: 0,
       bytesOut: 0,
-      visitors: await queryVisitors(client, hosts, range.from, range.to),
+      visitors: await queryVisitors(client, hosts, range.from, range.to, query.granularity),
       requestsByStatus: EMPTY_STATUS(),
       requestsByMethod: EMPTY_METHODS(),
     }
@@ -1351,13 +1163,15 @@ export async function queryTraffic(
       approximate = approximate || point.approximate
     }
     const [hostRows, topPathHosts] = await Promise.all([
-      queryHosts(client, hosts, range.from, range.to),
+      queryHosts(client, hosts, range.from, range.to, query.granularity),
       enabledTopPathHosts(client, hosts),
     ])
     const topPathsEnabled = topPathHosts.length > 0
     const [topPaths, topCountries] = await Promise.all([
-      topPathsEnabled ? queryPaths(client, topPathHosts, range.from, range.to, query.top) : [],
-      queryCountries(client, hosts, range.from, range.to, query.top),
+      topPathsEnabled
+        ? queryPaths(client, topPathHosts, range.from, range.to, query.top, query.granularity)
+        : [],
+      queryCountries(client, hosts, range.from, range.to, query.top, query.granularity),
     ])
     const result = {
       teamId: query.teamId,

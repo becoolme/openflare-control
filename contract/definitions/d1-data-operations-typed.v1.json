@@ -174,7 +174,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts covers guards, idempotency, DONE moving the database, FAILED/EXPIRED leaving it unchanged and stale-epoch CAS; apps/plane/src/openapi.unit.test.ts pins the generated document."
+      "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts covers guards, idempotency, DONE moving the database, provably unexecuted FAILED/EXPIRED outcomes leaving it unchanged, stale-epoch CAS, redelivery and background reconciliation of unknown delivered outcomes; apps/plane/src/openapi.unit.test.ts pins the generated document."
     },
     {
       "operation": "GET /api/v1/d1-takeovers/{takeoverId}",
@@ -197,7 +197,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts asserts the status view through PENDING/RUNNING/DONE/FAILED and apps/plane/src/openapi.unit.test.ts pins the generated document."
+      "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts asserts the status view through PENDING/RUNNING/DONE/FAILED, including unknown delivered outcomes remaining RUNNING while reconciliation continues, and apps/plane/src/openapi.unit.test.ts pins the generated document."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",

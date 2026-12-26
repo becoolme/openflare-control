@@ -160,7 +160,9 @@ OPENFLARE_RUNTIME_DIR=/path/to/openflare-runtime pnpm check:contract-wire-replay
 ```
 
 It compares canonical fixture bytes, replays Rust producer fixtures, replays the control-plane
-consumer fixtures, and verifies the TS-produced signed `compute.desired` fixture in Rust. The
+consumer fixtures, and verifies the TS-produced signed `compute.desired` fixture in Rust. It also
+replays `contract/fixtures/storage-list-options.v1.json` against the production KV_LIST/R2_LIST
+management validators and the pinned Cell executors, including returned cursor roundtrips. The
 machine-readable report is `contract/reports/cross-repo-fixture-replay.json`.
 
 Declarative actual-use metric scenarios are defined in `contract/metric-scenarios.v1.json` and

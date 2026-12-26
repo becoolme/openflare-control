@@ -5100,9 +5100,20 @@
       "get": {
         "operationId": "get_backups_volumes",
         "summary": "List container volumes with backup policy and latest backup",
-        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.",
+        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows. `volumeIds` is a comma-separated exact lookup of at most 200 volumes that is not displaced by the global cap.",
         "tags": [
           "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^vol_[0-9a-z]{1,64}(?:,vol_[0-9a-z]{1,64}){0,199}$"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -11049,7 +11060,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_takeover",
         "summary": "Take over a D1 database from a LOST cell",
-        "description": "Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A FAILED or EXPIRED op or a stale writer epoch fails the takeover without changing the database. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.",
+        "description": "Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). The destination name is reserved on the target cell while the takeover is active: an existing same-team database, another active takeover for that destination name, or a conflicting concurrent create/rename answers 409 `OF_D1_TAKEOVER_NAME_CONFLICT` before the target can pull the op. Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. While the takeover is PENDING or RUNNING the target is reserved: changing it to DRAINING answers 409 `OF_CELL_DRAIN_BLOCKED` with `blockingOperations`. Once the takeover is DONE the target may drain; the committed database and publication stay on the target and a dependent Worker move can resume after the target is ACTIVE again. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A DONE ack for a target that is not ACTIVE is refused without consuming the op, so it can be retried after reactivation. If a destination-name conflict somehow appears after the promotion, the active takeover preserves the promoted epoch/LSN and reconciles the move and publication once the conflict clears and the target is ACTIVE. A failure or expiry that proves no chain attempt reached writer-side promotion, or a stale writer epoch, fails the takeover without changing the database. Once delivery has happened, expiry or a lost acknowledgement instead keeps the takeover active: the background reconciler retains the operation evidence and consults the target again before another caller key can start a promotion. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.",
         "tags": [
           "cells",
           "d1"
@@ -20292,7 +20303,7 @@
       "put": {
         "operationId": "put_cells_by_cellId_status",
         "summary": "Set the placement lifecycle status of a cell",
-        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. Leaving `LOST` atomically withdraws any active Durable Object failover move and invalidates undelivered failover fences. If a fence was already delivered to the target, the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation cannot still execute.",
+        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. While an active D1 takeover targets the cell, changing it to `DRAINING` is refused with 409 `OF_CELL_DRAIN_BLOCKED` and the blocking operations are reported in `error.blockingOperations`. Leaving `LOST` atomically withdraws any active Durable Object failover move and invalidates undelivered failover fences. If a fence was already delivered to the target, the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation cannot still execute.",
         "tags": [
           "cells"
         ],
@@ -48698,7 +48709,7 @@
       "get": {
         "operationId": "get_d1_takeovers_by_takeoverId",
         "summary": "Get one D1 database takeover status",
-        "description": "Reports `PENDING` → `RUNNING` → `DONE`, or `FAILED` with `errorCode` and `errorMessage` while leaving the database unchanged. Reconciling on read advances an expired or failed op to `FAILED`. Requires `d1:read`.",
+        "description": "Reports `PENDING` → `RUNNING` → `DONE`, or `FAILED` with `errorCode` and `errorMessage` while leaving the database unchanged. `RUNNING` also covers background reconciliation of a delivered attempt whose writer outcome is unknown; `FAILED` is reserved for work proven not to have promoted a writer, or for a stale catalog epoch. A `RUNNING` takeover that carries `epoch`/`lsn` accepted a successful promotion but could not publish yet (for example a late destination-name conflict); reconciling on read or in the background completes the move and publication once the conflict clears and the target is `ACTIVE`. Requires `d1:read`.",
         "tags": [
           "management"
         ],
@@ -49509,7 +49520,7 @@
       "get": {
         "operationId": "get_extensions_nav",
         "summary": "List extension console navigation",
-        "description": "Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. The list is complete (at most 200 extensions) and never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.",
+        "description": "Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. Explicitly offline and stale registrations do not count toward the bounded read: entries come from the first 200 live registrations in extension-id order, with up to one further row read only as the truncation probe; `truncated` is true when such a further live registration exists. The response never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.",
         "tags": [
           "management"
         ],
@@ -49529,10 +49540,14 @@
                           "items": {
                             "$ref": "#/components/schemas/ExtensionNav"
                           }
+                        },
+                        "truncated": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "extensions"
+                        "extensions",
+                        "truncated"
                       ],
                       "additionalProperties": false
                     }
@@ -49558,7 +49573,9 @@
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-openflare-pagination": {
-          "kind": "complete"
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
         },
         "x-mcp": true
       }

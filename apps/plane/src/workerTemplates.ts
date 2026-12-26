@@ -8,6 +8,7 @@ import {
   type OfCellCapabilityKey,
 } from 'openflare-control'
 import { generatedId, sha256 } from './admin/context.js'
+import { findD1DestinationConflict, lockD1Name } from './d1Names.js'
 
 const sources = {
   hello:
@@ -395,6 +396,19 @@ export async function provisionTemplateResources(
         [b.resourceId, team, cell, title]
       )
     } else {
+      await lockD1Name(client, team, cell, title)
+      const reserved = await findD1DestinationConflict(client, {
+        teamId: team,
+        cellId: cell,
+        name: title,
+      })
+      if (reserved?.kind === 'takeover') {
+        throw new OfControlError(
+          409,
+          `D1 database name is reserved by an active takeover on this cell: ${title}`,
+          'OF_TEMPLATE_RESOURCE_CONFLICT'
+        )
+      }
       inserted = await client.query(
         `insert into plane_d1_databases(database_id,team_id,cluster_id,name)
             values($1,$2,$3,$4) on conflict do nothing`,

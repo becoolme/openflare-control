@@ -42,6 +42,7 @@ describe('scale profile selection and validation', () => {
         profile((p) => (p.trafficHosts = p.hostnames + 1)),
         /trafficHosts must not exceed hostnames/,
       ],
+      [profile((p) => (p.trafficHosts = p.hostnames - 7)), /must leave 8 spare hostnames/],
       [profile((p) => (p.trafficMinutesPerHour = 7)), /trafficMinutesPerHour must divide 60/],
       [profile((p) => (p.logDays = 6)), /logDays must be at least/],
       [

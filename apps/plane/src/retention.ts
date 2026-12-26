@@ -659,10 +659,15 @@ async function pruneRetentionPass(
         pool,
         (limit) => ({
           text: `delete from plane_d1_ops where id in (
-               select id from plane_d1_ops
-                where status <> 'PENDING'
-                  and created_at < now() - ($1::int * interval '1 day')
-                order by seq limit $2
+               select o.id from plane_d1_ops o
+                where o.status <> 'PENDING'
+                  and o.created_at < now() - ($1::int * interval '1 day')
+                  and not exists (
+                    select 1 from plane_d1_takeovers t
+                     where t.state in ('PENDING','RUNNING')
+                       and (t.takeover_id=o.takeover_id or t.op_id=o.id)
+                  )
+                order by o.seq limit $2
              )`,
           values: [cfg.opsRetentionDays, limit],
         }),
@@ -691,7 +696,10 @@ async function pruneRetentionPass(
   }
   // Expired PENDING ops normally can never be dispatched. Keep a one-day
   // grace for a late ACK, then reclaim them independently of the terminal-op
-  // window. A delivered confirmed Durable Object pre-deploy restore is the
+  // window. Ops in an active D1 takeover chain are the D1 exception on both
+  // paths: their results are the evidence reconciliation uses, and a delivered
+  // expired TAKEOVER can still be replayed or resumed by the target. A
+  // delivered confirmed Durable Object pre-deploy restore is the generic-cell
   // exception: it stays redeliverable after expiry so the controller can
   // replay a journaled outcome, and deleting it would reopen the duplicate
   // restore window while the host outcome is still unknown.
@@ -703,11 +711,16 @@ async function pruneRetentionPass(
             pool,
             (limit) => ({
               text: `delete from plane_d1_ops where id in (
-                   select id from plane_d1_ops
-                    where status='PENDING'
-                      and expires_at is not null
-                      and expires_at < now() - interval '1 day'
-                    order by seq limit $1
+                   select o.id from plane_d1_ops o
+                    where o.status='PENDING'
+                      and o.expires_at is not null
+                      and o.expires_at < now() - interval '1 day'
+                      and not exists (
+                        select 1 from plane_d1_takeovers t
+                         where t.state in ('PENDING','RUNNING')
+                           and (t.takeover_id=o.takeover_id or t.op_id=o.id)
+                      )
+                    order by o.seq limit $1
                  )`,
               values: [limit],
             }),

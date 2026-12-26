@@ -60,6 +60,7 @@ const STORAGE_ID = /^[0-9a-f]{64}$/
  * @property {number} sizeBytes
  * @property {number} lastUsedAt
  * @property {boolean} measurable
+ * @property {boolean} [corrupt]
  * @property {number | null} leaseExpiresAt
  * @property {boolean} metadataValid
  */
@@ -74,6 +75,8 @@ const STORAGE_ID = /^[0-9a-f]{64}$/
  * @property {number} remainingBytes
  * @property {boolean} overCapacity
  * @property {boolean} admitNewWrites
+ * @property {boolean} capacityEstablished
+ * @property {number} unmeasurableRetainedCount
  * @property {boolean} degraded
  * @property {number} enqueuedOwners
  */
@@ -128,7 +131,8 @@ function sameOwner(left, right) {
  * Read the small part of one metadata document that eviction needs. A
  * malformed document is not trusted: the owner is replaced by a per-state
  * placeholder so it can never match queued-owner protection, and the state is
- * marked unmeasurable (corrupt) so the planner selects it.
+ * marked corrupt so the planner selects it. Size measurability stays
+ * independent: a complete scan of corrupt state still establishes its bytes.
  *
  * @param {Record<string, unknown> | null} metadata
  * @param {string} storageId
@@ -147,7 +151,8 @@ function entryFromMetadata(metadata, storageId, now) {
       },
       sizeBytes: 0,
       lastUsedAt: now,
-      measurable: false,
+      measurable: true,
+      corrupt: true,
       leaseExpiresAt: null,
       metadataValid: false,
     }
@@ -189,7 +194,8 @@ function entryFromMetadata(metadata, storageId, now) {
       }),
     sizeBytes: 0,
     lastUsedAt: lastUsedAt ?? now,
-    measurable: metadataValid && state === 'idle',
+    measurable: true,
+    corrupt: !metadataValid || state !== 'idle',
     leaseExpiresAt,
     metadataValid,
   }
@@ -254,7 +260,8 @@ export class BuildCacheEvictionManager {
     /** @type {import('./cacheSlots.mjs').BuildCacheOwner[]} */
     this.protectedOwners = []
     this.protectedOwnersAvailable = false
-    this.admitWrites = true
+    // No pass has established capacity yet, so admission starts closed.
+    this.admitWrites = false
     /** @type {Promise<BuildCacheEvictionResult> | null} */
     this.inFlight = null
     /** @type {unknown} */
@@ -373,7 +380,12 @@ export class BuildCacheEvictionManager {
       this.counters.singleFlightSkips += 1
       return this.inFlight
     }
-    const pass = this.runPass(reason)
+    const pass = this.runPass(reason).catch((error) => {
+      // A scan or deletion-pass error leaves capacity unestablished. Keep the
+      // admission gate closed instead of reusing a stale successful result.
+      this.admitWrites = false
+      throw error
+    })
     this.inFlight = pass
     pass
       .then(
@@ -408,6 +420,7 @@ export class BuildCacheEvictionManager {
         sizeBytes: entry.sizeBytes,
         lastUsedAt: entry.lastUsedAt,
         measurable: entry.measurable,
+        corrupt: entry.corrupt,
         protected: protectedStorageIds.includes(entry.storageId),
       })),
       capBytes: this.capBytes,
@@ -446,10 +459,17 @@ export class BuildCacheEvictionManager {
       }
     }
 
-    const allDeleted = deleted === plan.evictions.length
-    const remainingBytes = allDeleted ? plan.remainingBytes : plan.totalBytes - freedBytes
-    const overCapacity = allDeleted ? plan.overCapacity : remainingBytes > this.capBytes
-    this.admitWrites = allDeleted ? plan.admitNewWrites : remainingBytes < this.capBytes
+    const remainingEntries = entries.filter((entry) => !deletedStorageIds.has(entry.storageId))
+    const unmeasurableRetainedCount = remainingEntries.filter(
+      (entry) => entry.measurable === false
+    ).length
+    const capacityEstablished = unmeasurableRetainedCount === 0
+    // Measured bytes are exact for measurable entries but only a lower bound
+    // for unmeasurable ones. Deletion outcomes therefore decide capacity from
+    // the entries that actually remain, not from the optimistic plan.
+    const remainingBytes = plan.totalBytes - freedBytes
+    const overCapacity = remainingBytes > this.capBytes || !capacityEstablished
+    this.admitWrites = capacityEstablished && remainingBytes < this.capBytes
 
     const degraded = !this.protectedOwnersAvailable
     this.counters.degradedPasses += degraded ? 1 : 0
@@ -457,9 +477,13 @@ export class BuildCacheEvictionManager {
     this.counters.evictions += deleted
     this.counters.freedBytes += freedBytes
 
-    if (overCapacity) {
+    if (!capacityEstablished) {
       this.logger.warn(
-        `build cache is over capacity: ${remainingBytes} of ${this.capBytes} bytes protected; new cache writes are refused`
+        `build cache capacity cannot be established: ${unmeasurableRetainedCount} retained owner state(s) are unmeasurable; new cache writes are refused`
+      )
+    } else if (overCapacity) {
+      this.logger.warn(
+        `build cache is over capacity: at least ${remainingBytes} of ${this.capBytes} bytes retained; new cache writes are refused`
       )
     }
     if (degraded) {
@@ -470,7 +494,7 @@ export class BuildCacheEvictionManager {
     this.logger.info(
       `cache eviction (${reason}): deleted ${deleted} of ${plan.evictions.length} owner states, ` +
         `freed ${freedBytes} bytes, remaining ${remainingBytes}, protected ${plan.protectedBytes}, ` +
-        `over capacity: ${overCapacity}, degraded: ${degraded}`
+        `unmeasurable retained: ${unmeasurableRetainedCount}, over capacity: ${overCapacity}, degraded: ${degraded}`
     )
 
     if (this.metrics !== null) {
@@ -492,7 +516,6 @@ export class BuildCacheEvictionManager {
             }
           }
         }
-        const remainingEntries = entries.filter((entry) => !deletedStorageIds.has(entry.storageId))
         this.metrics.setSnapshot({
           // Corrupt entries have no trustworthy owner (their placeholder
           // embeds a storage id fragment) and must never become metric
@@ -526,6 +549,8 @@ export class BuildCacheEvictionManager {
       remainingBytes,
       overCapacity,
       admitNewWrites: this.admitWrites,
+      capacityEstablished,
+      unmeasurableRetainedCount,
       degraded,
       enqueuedOwners: this.protectedOwners.length,
     }
@@ -565,7 +590,14 @@ export class BuildCacheEvictionManager {
       const stateDirectory = join(layout.stateDir, dirent.name)
       if (dirname(stateDirectory) !== layout.stateDir) continue
       // Never follow a symlink: a link named like a storage id is not state.
-      const stat = await lstat(stateDirectory).catch(() => null)
+      // A disappearing entry is a benign race, but any other stat failure
+      // means the scan is incomplete and must fail rather than omit usage.
+      const stat = await lstat(stateDirectory).catch((error) => {
+        if (isRecord(error) && /** @type {{ code?: unknown }} */ (error).code === 'ENOENT') {
+          return null
+        }
+        throw error
+      })
       if (stat === null || !stat.isDirectory() || stat.isSymbolicLink()) continue
 
       const metadataPath = join(layout.metaDir, `${dirent.name}.json`)
@@ -599,7 +631,7 @@ export class BuildCacheEvictionManager {
     let unreadable = false
 
     while (pending.length > 0) {
-      if (stats.length >= this.measureMaxEntries || this.clock.now() > deadline) {
+      if (this.clock.now() > deadline) {
         truncated = true
         break
       }
@@ -615,7 +647,8 @@ export class BuildCacheEvictionManager {
       for (const dirent of dirents) {
         // A single flat directory can hold far more entries than the cap, so
         // the bound must be re-checked inside the directory, not only before
-        // it is walked.
+        // it is walked. Directories count toward the traversal budget as well
+        // even though accountBuildCacheSize skips them for byte accounting.
         if (stats.length >= this.measureMaxEntries || this.clock.now() > deadline) {
           truncated = true
           break
@@ -628,16 +661,19 @@ export class BuildCacheEvictionManager {
           unreadable = true
           break
         }
-        if (stat.isDirectory()) {
-          pending.push(child)
-          continue
-        }
         stats.push({
           device: String(stat.dev),
           inode: String(stat.ino),
           allocatedBytes: Number(stat.blocks) * 512,
-          kind: stat.isSymbolicLink() ? 'symlink' : stat.isFile() ? 'file' : 'other',
+          kind: stat.isDirectory()
+            ? 'directory'
+            : stat.isSymbolicLink()
+              ? 'symlink'
+              : stat.isFile()
+                ? 'file'
+                : 'other',
         })
+        if (stat.isDirectory()) pending.push(child)
       }
       if (truncated || unreadable) break
     }

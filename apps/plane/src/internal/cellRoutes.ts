@@ -35,7 +35,8 @@ import {
   D1TakeoverRejected,
   D1_TAKEOVER_OP_KIND,
   applyD1TakeoverAck,
-  parseD1TakeoverDone,
+  reconcileD1Takeover,
+  reconcilePromotedD1TakeoversForCell,
 } from '../d1Takeover.js'
 
 import type { AppDeps } from '../routes.js'
@@ -259,6 +260,7 @@ export function registerInternalCellRoutes(
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
       const cellId = await authConverging(c, deps)
+      await reconcilePromotedD1TakeoversForCell(deps.pool, cellId, deps.signing)
       const ifNoneMatch = c.req.header('if-none-match')
       if (ifNoneMatch) {
         const latestRevision = await latestPublicationRevision(deps, cellId)
@@ -593,17 +595,60 @@ export function registerInternalCellRoutes(
       // what lets the job sweeper tell an expired op the cell never saw
       // (safe to expire) from one that may still ack late. The update is
       // coalesce-only, so re-offering a pending op never moves the stamp.
+      // A delivered TAKEOVER is different: expiry no longer proves the
+      // writer-side job did not start, so an active takeover's op stays
+      // redeliverable and its deadline rolls forward on each offer. That lets
+      // a restarted controller replay its journaled outcome — or safely rerun
+      // the manifest-resumable takeover — instead of answering EXPIRED before
+      // the target has had a chance to reconcile. The outer update repeats the
+      // eligibility predicate so a racing ack cannot be re-offered after the
+      // candidate CTE picked it but before this statement takes its row lock.
       const { rows: offered } = await deps.pool.query(
-        `update plane_d1_ops set delivered_at = coalesce(delivered_at, now())
-          where cell_id=$1 and status='PENDING'
-            and (expires_at is null or expires_at > now())
-            and id in (
-              select id from plane_d1_ops
-               where cell_id=$1 and status='PENDING'
-                 and (expires_at is null or expires_at > now())
-               order by seq limit $2
+        `with candidates as (
+           select p.id
+             from plane_d1_ops p
+            where p.cell_id=$1 and p.status='PENDING'
+              and (
+                p.expires_at is null or p.expires_at > now()
+                or (
+                  p.kind='TAKEOVER'
+                  and p.delivered_at is not null
+                  and exists (
+                    select 1 from plane_d1_takeovers t
+                     where t.op_id=p.id and t.state in ('PENDING','RUNNING')
+                  )
+                )
+              )
+            order by p.seq limit $2
+         )
+         update plane_d1_ops o
+            set delivered_at = coalesce(o.delivered_at, now()),
+                expires_at = case
+                  when o.kind='TAKEOVER'
+                       and exists (
+                         select 1 from plane_d1_takeovers t
+                          where t.op_id=o.id and t.state in ('PENDING','RUNNING')
+                       )
+                       and (o.expires_at is null or o.expires_at < now() + interval '1 hour')
+                    then now() + interval '1 hour'
+                  else o.expires_at
+                end
+           from candidates
+          where o.id=candidates.id
+            and o.cell_id=$1
+            and o.status='PENDING'
+            and (
+              o.expires_at is null or o.expires_at > now()
+              or (
+                o.kind='TAKEOVER'
+                and o.delivered_at is not null
+                and exists (
+                  select 1 from plane_d1_takeovers t
+                   where t.op_id=o.id and t.state in ('PENDING','RUNNING')
+                )
+              )
             )
-          returning id, seq, database_id, kind, payload, expires_at`,
+          returning o.id, o.seq, o.database_id, o.kind, o.payload, o.expires_at`,
         [cellId, limit]
       )
       const rows = [...offered].sort((a, b) => Number(a.seq) - Number(b.seq))
@@ -717,18 +762,10 @@ export function registerInternalCellRoutes(
             continue
           }
         }
-        if (pending?.kind === D1_TAKEOVER_OP_KIND && status === 'DONE') {
-          if (!signing) {
-            console.warn('[openflare-plane] TAKEOVER ack refused: signing is not configured')
-            malformed++
-            continue
-          }
-          const payload = pending.payload as { expectedEpoch?: unknown } | null
-          if (!parseD1TakeoverDone(payload?.expectedEpoch, ack.result)) {
-            console.warn('[openflare-plane] TAKEOVER acked without a valid writer result')
-            malformed++
-            continue
-          }
+        if (pending?.kind === D1_TAKEOVER_OP_KIND && status === 'DONE' && !signing) {
+          console.warn('[openflare-plane] TAKEOVER ack refused: signing is not configured')
+          malformed++
+          continue
         }
         let outcome: { acked: boolean; published: boolean }
         const ackError = typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null
@@ -808,6 +845,30 @@ export function registerInternalCellRoutes(
         }
         if (outcome.acked) acked++
         if (outcome.published) published++
+        // A duplicate DONE ack for a takeover already consumed by the plane is
+        // still a cell reconnect signal: if the promotion was preserved behind
+        // a late name conflict, retry reconciliation now that the cell is back.
+        if (!outcome.acked && status === 'DONE' && signing) {
+          const { rows: reconcileRows } = await deps.pool.query(
+            `select t.takeover_id, t.state
+               from plane_d1_ops o
+               join plane_d1_takeovers t on t.op_id=o.id
+              where o.cell_id=$1 and o.seq=$2 and o.kind=$3 and o.status='DONE'
+                and t.state in ('PENDING','RUNNING')
+                and t.epoch is not null and t.lsn is not null
+              limit 1`,
+            [cellId, seq, D1_TAKEOVER_OP_KIND]
+          )
+          const candidate = reconcileRows[0] as { takeover_id: string; state: string } | undefined
+          if (candidate) {
+            const view = await reconcileD1Takeover(
+              deps.pool,
+              String(candidate.takeover_id),
+              signing
+            )
+            if (view?.state === 'DONE') published++
+          }
+        }
       }
       return c.json({ data: { acked, malformed, published } })
     } catch (error) {

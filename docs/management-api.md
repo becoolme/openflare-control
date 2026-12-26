@@ -194,6 +194,12 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                                                                                                                        | cursor paginated (see above)                                                              | `data.nextCursor`        |
 | `GET /api/v1/backups/volumes/{volumeId}/restores`                                                                                                                                                                                                                                                       | 100 rows, newest first                                                                    | `data.truncated`         |
 | `GET /api/v1/system/extensions/{id}/credentials`                                                                                                                                                                                                                                                        | 200 rows, newest first, revoked included                                                  | `data.truncated`         |
+| `GET /api/v1/extensions/nav`                                                                                                                                                                                                                                                                            | 200 live registrations, ascending extension id; offline and stale rows excluded first     | `data.truncated`         |
+
+`GET /api/v1/backups/volumes` also accepts `volumeIds`, a comma-separated exact
+lookup of at most 200 volume IDs. The lookup filters both the volume list and
+orphan-archive list before their caps, so a detail page can inspect volumes
+that are outside the first 2,000 rows of the global inventory.
 
 ### Existing fixed caps without a truncation signal
 
@@ -380,9 +386,11 @@ from a re-run of the installer; an explicitly empty value remains an opt-out.
 `GET …/analytics` accepts `hostname`, `from`, `to` (epoch milliseconds),
 `granularity` (`minute`, `hour` or `day`) and `top` (1–50, default 10). The
 range defaults to the last 24 hours. Minute and hour granularity read the
-48-hour minute retention and are limited to a 48-hour range. Day granularity
-reads daily rollups and can cover 400 days; today is answered from the
-current minute buckets. Ranges are aligned outward to whole buckets. When
+48-hour minute retention and are limited to a 48-hour range; every total and
+dimension comes from those same aligned minute buckets, including when a
+completed day's rollup already exists. Day granularity reads daily rollups
+and can cover 400 days; today is answered from the current minute buckets.
+Ranges are aligned outward to whole buckets. When
 `hostname` is omitted, the fan-out is limited to 100 attached hostnames;
 above that cap the request is rejected and a hostname must be selected.
 
@@ -865,19 +873,19 @@ The approval is only as live as the principal that granted it. A code approved t
 
 ### Cells
 
-| Method | Path                                   | Purpose                                                                                                                                                    |
-| ------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness, reported `trainVersion` and placement-gate reason                                       |
-| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                                                                             |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                                                                              |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                                                                               |
-| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                      |
-| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                     |
-| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)                                                        |
-| POST   | `/api/v1/cells/{cellId}/declare-lost`  | `{expectLastPollBefore, reason}` declare disaster loss; audited, freshness-fenced and critical step-up                                                     |
-| POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending) |
-| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                          |
-| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                   |
+| Method | Path                                   | Purpose                                                                                                                                                                                                   |
+| ------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness, reported `trainVersion` and placement-gate reason                                                                                      |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                                                                                                                            |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                                                                                                                             |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                                                                                                                              |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                                                                     |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                                                                    |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`); refused with 409 `OF_CELL_DRAIN_BLOCKED` while an active D1 takeover reserves the cell as its target |
+| POST   | `/api/v1/cells/{cellId}/declare-lost`  | `{expectLastPollBefore, reason}` declare disaster loss; audited, freshness-fenced and critical step-up                                                                                                    |
+| POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending)                                                |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                                                                         |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                                                                  |
 
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
 
@@ -2714,11 +2722,24 @@ newest committed snapshot plus segment tail and take the database over:
   (`409 OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE`
   (`409 OF_CELL_NOT_ACTIVE`) and report `d1Takeover` (`409 OF_CELL_CAPABILITY_MISSING`
   with `cellId`). When both cells report a `d1Store` fingerprint they must
-  match (`409 OF_D1_STORE_MISMATCH`). Pending D1 work or another active
-  takeover on the same database is refused with `409 OF_D1_TAKEOVER_ACTIVE`.
-  `callerKey` is idempotent within the database: retrying the same key returns
-  the same takeover; a different key while one is active is refused. Requires
-  `d1:write`.
+  match (`409 OF_D1_STORE_MISMATCH`). The destination name is reserved on the
+  target cell while the takeover is active: an existing database with the same
+  team and name on the target, another active takeover reserving that
+  destination name, or a conflicting concurrent create or rename answers
+  `409 OF_D1_TAKEOVER_NAME_CONFLICT` before the target can pull the op. Create,
+  rename and takeover for the same destination name are serialized. Pending D1
+  work or another active takeover on the same database is refused with
+  `409 OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent within the database:
+  retrying the same key returns the same takeover; a different key while one
+  is active is refused. Requires `d1:write`.
+- While the takeover is `PENDING` or `RUNNING`, the target cell is reserved:
+  changing it to `DRAINING` is refused with `409 OF_CELL_DRAIN_BLOCKED` and
+  `error.blockingOperations` lists each active takeover (`kind`, `takeoverId`,
+  `databaseId`, `sourceCellId`, `state`). Drain attempts do not change the cell
+  status or record an audit event. After `DONE`, the target may drain; the
+  committed database placement and publication remain on the target, and a
+  Worker move that depends on it is blocked only by the draining target status
+  until the cell is set `ACTIVE` again.
 - `GET /api/v1/d1-takeovers/{takeoverId}` returns
   `{takeoverId, databaseId, sourceCellId, targetCellId, state, epoch, lsn, errorCode, errorMessage, createdAt, updatedAt}`,
   where `state` is `PENDING`, `RUNNING`, `DONE` or `FAILED`. Requires `d1:read`.
@@ -2728,13 +2749,47 @@ reports the new epoch and LSN. Only a `DONE` ack whose epoch is
 `expectedEpoch + 1` and that carries an `lsn` advances the takeover: in one
 transaction the database's `cluster_id` moves to the target cell, its writer
 epoch/LSN/address are applied with the same monotonic epoch compare-and-set as
-`PROMOTE`, and the target cell is published with the new writer. Replaying the
-ack is idempotent and publishes exactly once. A `FAILED` or `EXPIRED` op, or a
-stale epoch that loses the compare-and-set, marks the takeover `FAILED` and
-changes nothing; a retry starts a new takeover after the previous one is
-terminal. A Worker bound to a taken-over database may then be moved off the
-`LOST` source cell to the target cell; a binding to a database still on the
-lost cell keeps the `D1_CELL_LOCAL` blocker.
+`PROMOTE`, and the target cell is published with the new writer. A `DONE` ack
+for a target that is not `ACTIVE` (for example a cell left draining before
+upgrade) is refused without consuming the operation, so the acknowledged
+promotion can be retried after the target is reactivated. Replaying the ack is
+idempotent and publishes exactly once. If a destination-name conflict
+somehow appears after the target reported a successful promotion, the active
+takeover keeps the promoted `epoch`/`lsn` (and records
+`D1_TAKEOVER_NAME_CONFLICT`) and reconciliation on status reads and sweeps
+retries the move and publication after the conflicting target database is
+renamed or deleted and the target is `ACTIVE`; duplicate acknowledgements never
+publish twice.
+
+Expiry is not proof of non-execution after the target has pulled the op: the
+writer-side takeover job is asynchronous and can outlive the cell controller
+or its acknowledgement. Delivered takeover ops therefore remain redeliverable
+after their original deadline, with the deadline rolled forward on each offer,
+so a restarted controller can replay its durable outcome or safely resume the
+manifest-marked promotion. The job sweeper reconciles this in the background
+even when nobody reads the takeover status. It retains every op/result in the
+takeover chain until the takeover is terminal. A lost acknowledgement whose op
+is still pending is redelivered under the same op id; after an unknown terminal
+outcome it mints another `TAKEOVER` op with the same expected epoch. That
+consultation is the target/manifest check required
+before another promotion may be considered, so a fresh `callerKey` remains
+refused with `409 OF_D1_TAKEOVER_ACTIVE` while reconciliation is active. A
+retained well-formed `DONE` result is applied by the sweep through the same
+move-and-publish step as the acknowledgement, including the `ACTIVE` target
+rule and the late-conflict preservation above.
+
+A `FAILED` or `EXPIRED` outcome marks the takeover `FAILED` only when it
+proves no attempt in the chain started writer-side promotion work (for
+example the first op expired undelivered, the payload was refused before
+dispatch, or a fresh consultation found a manifest state incompatible with a
+promotion commit). A stale epoch that loses the control-plane compare-and-set
+also fails the takeover and changes nothing; a retry starts a new takeover
+after the previous one is terminal. Unknown outcomes — transport loss, a
+writer-side job lost across restart, a malformed/untrustworthy outcome body, a
+poll deadline, or a CAS/adoption error — stay `RUNNING` while reconciliation
+retries. A Worker bound to a taken-over database may then be moved off the
+`LOST` source cell to the target cell while the target is `ACTIVE`; a binding
+to a database still on the lost cell keeps the `D1_CELL_LOCAL` blocker.
 
 RPO: the target rebuilds from the object-store head, and every acknowledged
 writer commit is uploaded before the writer acknowledges it, so takeover

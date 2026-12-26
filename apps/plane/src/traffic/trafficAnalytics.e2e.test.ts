@@ -146,6 +146,15 @@ maybe('traffic analytics e2e', () => {
     expect(verified.status).toBe(200)
   }
 
+  async function addVerifiedHost(id: string, host: string) {
+    await pool.query(
+      `insert into plane_hostnames
+         (id, hostname, worker_id, status, kind, team_id, claimed_at, verified_at)
+       values ($1,$2,$3,'VERIFIED','CUSTOM',$4,'2020-01-01T00:00:00Z','2020-01-01T00:00:00Z')`,
+      [id, host, workerId, team]
+    )
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'))
@@ -411,6 +420,341 @@ maybe('traffic analytics e2e', () => {
     expect((data.totals as { requests: number }).requests).toBe(10)
     expect((data.points as Array<{ requests: number }>)[0]?.requests).toBe(10)
     expect((data.topPaths as unknown[]).length).toBe(2)
+  })
+
+  it('preserves UTC calendar dates across server time zones', async () => {
+    const originalTz = process.env.TZ
+    const readTrafficDays = async (host: string) => {
+      const { rows } = await pool.query(
+        `select to_char(day, 'YYYY-MM-DD') as day, requests, bytes_in, bytes_out, visitors,
+                claim_id, xmin::text as version
+           from plane_traffic_day
+          where hostname=$1
+          order by day`,
+        [host]
+      )
+      return rows as Array<Record<string, unknown>>
+    }
+    try {
+      const timeZones = [
+        ['UTC', '2026-04-12T00:00:00.000Z'],
+        ['Asia/Shanghai', '2026-04-11T16:00:00.000Z'],
+        ['America/Los_Angeles', '2026-04-12T07:00:00.000Z'],
+      ] as const
+      for (const [index, [timeZone, localMidnight]] of timeZones.entries()) {
+        process.env.TZ = timeZone
+        expect(new Date(2026, 3, 12).toISOString()).toBe(localMidnight)
+        const host = `tz-${index}-${suffix}.example.com`
+        const claimId = `hst_tz_${index}_${suffix}`
+        await pool.query(
+          `insert into plane_hostnames (id, hostname, worker_id, status, kind, team_id, claimed_at)
+           values ($1,$2,$3,'VERIFIED','CUSTOM',$4,'2020-01-01T00:00:00Z')`,
+          [claimId, host, workerId, team]
+        )
+        try {
+          await pool.query(
+            `insert into plane_traffic_day
+               (cell_id,hostname,day,requests,bytes_in,bytes_out,visitors,claim_id)
+             values ($1,$2,'2026-04-11',7,70,140,3,$3)`,
+            [cell, host, claimId]
+          )
+          const controlBefore = (await readTrafficDays(host)).find(
+            (row) => row.day === '2026-04-11'
+          )
+          expect(controlBefore).toMatchObject({
+            requests: '7',
+            bytes_in: '70',
+            bytes_out: '140',
+            visitors: '3',
+            claim_id: claimId,
+          })
+
+          const starts = [Date.UTC(2026, 3, 12, 12), Date.UTC(2026, 3, 12, 13)]
+          const ingested = await ingestAt(
+            starts.map((start) => windowSnapshot(start, { hostname: host })),
+            Date.UTC(2026, 3, 12, 14)
+          )
+          expect(ingested.windows).toBe(2)
+
+          const rollupNow = new Date('2026-04-13T01:00:00Z')
+          expect((await rollupTrafficDay(pool, rollupNow)).hosts).toBe(1)
+          const firstRows = await readTrafficDays(host)
+          expect(firstRows.find((row) => row.day === '2026-04-11')).toMatchObject({
+            requests: '7',
+            bytes_in: '70',
+            bytes_out: '140',
+            visitors: '3',
+            claim_id: claimId,
+            version: controlBefore?.version,
+          })
+          expect(firstRows.find((row) => row.day === '2026-04-12')).toMatchObject({
+            requests: '20',
+            bytes_in: '200',
+            bytes_out: '4000',
+            visitors: '2',
+            claim_id: claimId,
+          })
+          const dirty = await pool.query(
+            `select to_char(day, 'YYYY-MM-DD') as day
+               from plane_traffic_rollup_dirty
+              where hostname=$1`,
+            [host]
+          )
+          expect(dirty.rows).toEqual([])
+
+          expect((await rollupTrafficDay(pool, rollupNow)).hosts).toBe(1)
+          const repeatedRows = await readTrafficDays(host)
+          expect(repeatedRows.find((row) => row.day === '2026-04-11')).toMatchObject({
+            requests: '7',
+            version: controlBefore?.version,
+          })
+          expect(repeatedRows.find((row) => row.day === '2026-04-12')).toMatchObject({
+            requests: '20',
+            visitors: '2',
+          })
+
+          const data = await query(
+            `hostname=${host}&from=${Date.UTC(2026, 3, 12)}&to=${Date.UTC(2026, 3, 13)}&granularity=day&top=5`
+          )
+          expect((data.totals as { requests: number }).requests).toBe(20)
+          const points = data.points as Array<{ t: number; requests: number }>
+          expect(points).toHaveLength(1)
+          expect(points[0]).toMatchObject({ t: Date.UTC(2026, 3, 12), requests: 20 })
+        } finally {
+          await pool.query('delete from plane_hostnames where id=$1', [claimId])
+        }
+      }
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ
+      else process.env.TZ = originalTz
+    }
+  })
+
+  it('keeps partial-day minute and hour dimensions aligned after rollup', async () => {
+    const partialHost = `partial-${suffix}.example.com`
+    await addVerifiedHost(`hst_partial_${suffix}`, partialHost)
+    const enable = await call('PUT', `/api/v1/teams/${team}/analytics/settings`, {
+      projectId: project,
+      topPathsEnabled: true,
+    })
+    expect(enable.status).toBe(200)
+    const first = Date.UTC(2026, 3, 12, 12, 0, 0)
+    const second = Date.UTC(2026, 3, 12, 13, 0, 0)
+    expect(
+      (await ingestAt([windowSnapshot(first, { hostname: partialHost })], first + 60_000)).windows
+    ).toBe(1)
+    expect(
+      (
+        await ingestAt(
+          [windowSnapshot(second, { hostname: partialHost, visitors: ['c3'] })],
+          second + 60_000
+        )
+      ).windows
+    ).toBe(1)
+
+    const minuteQuery = `hostname=${partialHost}&from=${first}&to=${first + 60_000}&granularity=minute&top=5`
+    const hourQuery = `hostname=${partialHost}&from=${first}&to=${second}&granularity=hour&top=5`
+    const beforeMinute = await query(minuteQuery)
+    const beforeHour = await query(hourQuery)
+    for (const data of [beforeMinute, beforeHour]) {
+      expect(data.totals).toMatchObject({
+        requests: 10,
+        bytesIn: 100,
+        bytesOut: 2_000,
+        visitors: 2,
+      })
+      expect(data.points).toMatchObject([{ t: first, requests: 10, visitors: 2 }])
+      expect(data.hosts).toEqual([
+        {
+          hostname: partialHost,
+          requests: 10,
+          bytesIn: 100,
+          bytesOut: 2_000,
+          visitors: 2,
+          approximate: false,
+        },
+      ])
+      expect(data.topPaths).toEqual([
+        { path: '/users/:id', requests: 7, bytesOut: 1_800 },
+        { path: '/', requests: 3, bytesOut: 200 },
+      ])
+      expect(data.topCountries).toEqual([
+        { country: 'US', requests: 7 },
+        { country: 'DE', requests: 2 },
+        { country: 'unknown', requests: 1 },
+      ])
+    }
+
+    await rollupTrafficDay(pool, new Date(Date.UTC(2026, 3, 13, 1, 0, 0)))
+    const dayRow = await pool.query(
+      'select requests, visitors from plane_traffic_day where hostname=$1 and day=$2',
+      [partialHost, '2026-04-12']
+    )
+    expect(dayRow.rows[0]).toEqual({ requests: '20', visitors: '3' })
+    const minutes = await pool.query(
+      'select count(*)::int as n from plane_traffic_minute where hostname=$1',
+      [partialHost]
+    )
+    expect(minutes.rows[0].n).toBe(2)
+
+    expect(await query(minuteQuery)).toEqual(beforeMinute)
+    expect(await query(hourQuery)).toEqual(beforeHour)
+    const wholeDayQuery = `hostname=${partialHost}&from=${Date.UTC(2026, 3, 12)}&to=${Date.UTC(2026, 3, 13)}&granularity=day&top=5`
+    const wholeDay = await query(wholeDayQuery)
+    expect(wholeDay.totals).toMatchObject({ requests: 20, visitors: 3 })
+    expect(wholeDay.hosts).toEqual([
+      {
+        hostname: partialHost,
+        requests: 20,
+        bytesIn: 200,
+        bytesOut: 4_000,
+        visitors: 3,
+        approximate: false,
+      },
+    ])
+
+    await pool.query('delete from plane_traffic_minute where hostname=$1', [partialHost])
+    const prunedDay = await query(wholeDayQuery)
+    expect(prunedDay.totals).toMatchObject({ requests: 20, visitors: 3 })
+    expect(prunedDay.hosts).toEqual(wholeDay.hosts)
+    expect(prunedDay.topPaths).toEqual([
+      { path: '/users/:id', requests: 14, bytesOut: 3_600 },
+      { path: '/', requests: 6, bytesOut: 400 },
+    ])
+    expect(prunedDay.topCountries).toEqual([
+      { country: 'US', requests: 14 },
+      { country: 'DE', requests: 4 },
+      { country: 'unknown', requests: 2 },
+    ])
+  })
+
+  it('keeps a 24-hour window starting at noon limited to its hours', async () => {
+    const midnightHost = `midnight-${suffix}.example.com`
+    await addVerifiedHost(`hst_midnight_${suffix}`, midnightHost)
+    const enable = await call('PUT', `/api/v1/teams/${team}/analytics/settings`, {
+      projectId: project,
+      topPathsEnabled: true,
+    })
+    expect(enable.status).toBe(200)
+    const before = Date.UTC(2026, 3, 20, 6, 0, 0)
+    const insideDayOne = Date.UTC(2026, 3, 20, 13, 0, 0)
+    const insideDayTwo = Date.UTC(2026, 3, 21, 1, 0, 0)
+    const after = Date.UTC(2026, 3, 21, 20, 0, 0)
+    for (const [start, overrides] of [
+      [before, { requests: 100, visitors: ['d1'] }],
+      [insideDayOne, { visitors: ['a1', 'b2'] }],
+      [insideDayTwo, { visitors: ['c3'] }],
+      [after, { requests: 100, visitors: ['f4'] }],
+    ] as const) {
+      expect(
+        (
+          await ingestAt(
+            [windowSnapshot(start, { hostname: midnightHost, ...overrides })],
+            start + 60_000
+          )
+        ).windows
+      ).toBe(1)
+    }
+    const queryPath = `hostname=${midnightHost}&from=${Date.UTC(2026, 3, 20, 12)}&to=${Date.UTC(2026, 3, 21, 12)}&granularity=hour&top=5`
+    const firstRead = await query(queryPath)
+    expect(firstRead.totals).toMatchObject({ requests: 20, visitors: 3 })
+    expect(firstRead.points).toMatchObject([
+      { t: insideDayOne, requests: 10, visitors: 2 },
+      { t: insideDayTwo, requests: 10, visitors: 1 },
+    ])
+    expect(firstRead.hosts).toEqual([
+      {
+        hostname: midnightHost,
+        requests: 20,
+        bytesIn: 200,
+        bytesOut: 4_000,
+        visitors: 3,
+        approximate: false,
+      },
+    ])
+    expect(firstRead.topPaths).toEqual([
+      { path: '/users/:id', requests: 14, bytesOut: 3_600 },
+      { path: '/', requests: 6, bytesOut: 400 },
+    ])
+    expect(firstRead.topCountries).toEqual([
+      { country: 'US', requests: 14 },
+      { country: 'DE', requests: 4 },
+      { country: 'unknown', requests: 2 },
+    ])
+
+    await rollupTrafficDay(pool, new Date(Date.UTC(2026, 3, 22, 1, 0, 0)))
+    const rolled = await pool.query(
+      `select day::text as day, requests from plane_traffic_day
+        where hostname=$1 order by day`,
+      [midnightHost]
+    )
+    expect(rolled.rows).toEqual([
+      { day: '2026-04-20', requests: '110' },
+      { day: '2026-04-21', requests: '110' },
+    ])
+    expect(await query(queryPath)).toEqual(firstRead)
+  })
+
+  it('shows a late minute consistently before and after recomputation', async () => {
+    const lateHost = `late-${suffix}.example.com`
+    await addVerifiedHost(`hst_late_${suffix}`, lateHost)
+    const enable = await call('PUT', `/api/v1/teams/${team}/analytics/settings`, {
+      projectId: project,
+      topPathsEnabled: true,
+    })
+    expect(enable.status).toBe(200)
+    const first = Date.UTC(2026, 3, 22, 12, 0, 0)
+    const late = Date.UTC(2026, 3, 22, 14, 0, 0)
+    const rollupAt = new Date(Date.UTC(2026, 3, 23, 1, 0, 0))
+    expect(
+      (await ingestAt([windowSnapshot(first, { hostname: lateHost })], first + 60_000)).windows
+    ).toBe(1)
+    await rollupTrafficDay(pool, rollupAt)
+    expect(
+      (
+        await ingestAt(
+          [windowSnapshot(late, { hostname: lateHost, visitors: ['c3'] })],
+          late + 60_000
+        )
+      ).windows
+    ).toBe(1)
+    const dirty = await pool.query(
+      'select count(*)::int as n from plane_traffic_rollup_dirty where hostname=$1 and day=$2',
+      [lateHost, '2026-04-22']
+    )
+    expect(dirty.rows[0].n).toBe(1)
+
+    const lateQuery = `hostname=${lateHost}&from=${late}&to=${late + 60_000}&granularity=minute&top=5`
+    const before = await query(lateQuery)
+    expect(before.totals).toMatchObject({ requests: 10, visitors: 1 })
+    expect(before.points).toMatchObject([{ t: late, requests: 10, visitors: 1 }])
+    expect(before.hosts).toEqual([
+      {
+        hostname: lateHost,
+        requests: 10,
+        bytesIn: 100,
+        bytesOut: 2_000,
+        visitors: 1,
+        approximate: false,
+      },
+    ])
+    expect(before.topPaths).toEqual([
+      { path: '/users/:id', requests: 7, bytesOut: 1_800 },
+      { path: '/', requests: 3, bytesOut: 200 },
+    ])
+    expect(before.topCountries).toEqual([
+      { country: 'US', requests: 7 },
+      { country: 'DE', requests: 2 },
+      { country: 'unknown', requests: 1 },
+    ])
+
+    await rollupTrafficDay(pool, rollupAt)
+    const dayRow = await pool.query(
+      'select requests, visitors from plane_traffic_day where hostname=$1 and day=$2',
+      [lateHost, '2026-04-22']
+    )
+    expect(dayRow.rows[0]).toEqual({ requests: '20', visitors: '3' })
+    expect(await query(lateQuery)).toEqual(before)
   })
 
   it('re-rolls a complete day after late buckets and keeps dirty minutes through pruning', async () => {

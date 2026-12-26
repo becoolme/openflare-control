@@ -176,6 +176,7 @@ maybe('console extension pages (real plane + console + hello extension)', () => 
     const nav = await api(harness.consolePort, 'GET', '/api/v1/extensions/nav')
     expect(nav.status).toBe(200)
     expect(nav.body.data).toEqual({
+      truncated: false,
       extensions: [
         {
           id: ID,
@@ -354,7 +355,7 @@ maybe('console extension pages (real plane + console + hello extension)', () => 
     expect(offline.status).toBe(503)
     expect(JSON.parse(offline.text).error?.code).toBe('OF_EXTENSION_UNAVAILABLE')
     const nav = await api(harness.consolePort, 'GET', '/api/v1/extensions/nav')
-    expect(nav.body.data).toEqual({ extensions: [] })
+    expect(nav.body.data).toEqual({ extensions: [], truncated: false })
 
     await client.heartbeat('healthy')
     expect((await page(`/ext/${ID}/`)).status).toBe(200)

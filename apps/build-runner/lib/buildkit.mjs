@@ -2384,11 +2384,12 @@ export class BuildKitExecutor {
       this.cacheAdmission !== null &&
       !this.cacheAdmission.admitNewWrites()
     ) {
-      // The protected set alone fills the cache cap (§8.3 step 7, §8.5).
-      // Running without cache writes keeps the attached caches intact; it
-      // never evicts them to make room for this build.
+      // Admission is closed when protected state fills the cache cap or when
+      // measurement cannot establish capacity (§8.3 step 7, §8.5). Running
+      // without cache writes keeps the attached caches intact; it never evicts
+      // them to make room for this build.
       this.logger.warn(
-        'cache_over_capacity: protected cache state fills the cap; running this build without cache writes'
+        'cache_over_capacity: cache capacity is over the cap or cannot be established; running this build without cache writes'
       )
       cacheIdentity = null
     }
