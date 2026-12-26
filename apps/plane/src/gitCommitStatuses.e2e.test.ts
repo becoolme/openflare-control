@@ -139,7 +139,7 @@ maybe('commit status outbox', () => {
     const status = input()
     await enqueueGitCommitStatus(pool, status)
     const delivered = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
-    await finishGitCommitStatusDelivery(pool, delivered!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, delivered!.statusId, delivered!.claimId, 'runner-a', {
       delivered: true,
     })
 
@@ -229,7 +229,7 @@ maybe('commit status outbox', () => {
 
     const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(first?.attempts).toBe(1)
-    await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, first!.statusId, first!.claimId, 'runner-a', {
       delivered: false,
       error: 'forge returned HTTP 503',
       statusCode: 503,
@@ -247,7 +247,7 @@ maybe('commit status outbox', () => {
     )
     const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(second?.attempts).toBe(2)
-    await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
       delivered: false,
       error: 'forge returned HTTP 503',
       statusCode: 503,
