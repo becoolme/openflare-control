@@ -724,6 +724,66 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
   }
 })
 
+test('upgrade rolls back when re-registration is healthy but has no fresh heartbeat', async () => {
+  const deployment = await makeDeployment()
+  try {
+    const install = await makeJob(deployment.stateDir, 'sample')
+    const installFake = fakeExec({ repoDir: deployment.repoDir })
+    const installPlane = fakePlaneAdmin({
+      extensions: [{ id: 'sample', status: 'healthy', version: '0.1.0' }],
+    })
+    await performExtensionInstall(install.job, install.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', image: IMAGE_A, scopes: ['kv:read'], env: {} },
+        {
+          execTextImpl: installFake.execTextImpl,
+          planeAdmin: installPlane.admin,
+          registrationTimeoutMs: 100,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    assert.equal((await install.store.get(install.job.id)).status, 'SUCCEEDED')
+    const overridePath = join(deployment.configRoot, 'extensions', 'sample', 'extension.yml')
+    const previousOverride = await readFile(overridePath, 'utf8')
+
+    const upgrade = await makeJob(deployment.stateDir, 'sample')
+    upgrade.job.kind = 'extension.upgrade'
+    await upgrade.store.save(upgrade.job)
+    const stalePlane = fakePlaneAdmin({
+      extensions: [
+        {
+          id: 'sample',
+          status: 'healthy',
+          version: '2.0.0',
+          lastHeartbeatAt: '2025-12-31T00:00:00.000Z',
+        },
+      ],
+    })
+    await performExtensionUpgrade(upgrade.job, upgrade.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', image: IMAGE_B },
+        {
+          execTextImpl: fakeExec({ repoDir: deployment.repoDir }).execTextImpl,
+          planeAdmin: stalePlane.admin,
+          registrationTimeoutMs: 15,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    const failedJob = await upgrade.store.get(upgrade.job.id)
+    assert.equal(failedJob.status, 'FAILED')
+    assert.match(failedJob.error, /did not register healthy/)
+    assert.match(failedJob.error, /without a fresh healthy heartbeat/)
+    assert.equal(await readFile(overridePath, 'utf8'), previousOverride)
+    assert.equal(stalePlane.state.revoked.length, 0)
+  } finally {
+    await rm(deployment.root, { recursive: true, force: true })
+  }
+})
+
 test('remove stops the service, deregisters the extension, keeps config unless purged', async () => {
   const deployment = await makeDeployment()
   try {
@@ -1194,4 +1254,27 @@ test('registration wait requires a fresh healthy heartbeat after the upgrade flo
   assert.equal(entry.version, '2.0.0')
   assert.equal(entry.lastHeartbeatAt, '2026-01-01T00:00:00.040Z')
   assert.equal(calls, 4)
+
+  await assert.rejects(
+    waitForExtensionRegistration({
+      planeAdmin: {
+        async listExtensions() {
+          return [
+            {
+              id: 'sample',
+              status: 'healthy',
+              lastSeenAt: '2026-01-01T00:00:00.050Z',
+              lastHeartbeatAt: '2025-12-31T23:59:59.000Z',
+            },
+          ]
+        },
+      },
+      id: 'sample',
+      since,
+      timeoutMs: 0,
+      pollIntervalMs: 1,
+      sleepImpl: async () => {},
+    }),
+    /did not register healthy within 0ms: last status healthy without a fresh healthy heartbeat/
+  )
 })

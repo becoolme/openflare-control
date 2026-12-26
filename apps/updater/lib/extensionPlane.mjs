@@ -276,17 +276,21 @@ export async function waitForExtensionRegistration({
     const entry = extensions.find((candidate) => candidate?.id === id)
     if (entry) {
       const status = String(entry.status ?? '').toLowerCase()
-      if (status === 'healthy' && healthyReportFresh(entry, since)) return entry
+      const fresh = healthyReportFresh(entry, since)
+      if (status === 'healthy' && fresh) return entry
       last = {
         status: status || 'unknown',
         reason: entry.statusReason ?? null,
+        staleHealthy: status === 'healthy' && !fresh,
       }
     } else {
       last = null
     }
     if (now() >= deadline) {
       const detail = last
-        ? `last status ${last.status}${last.reason ? ` (${last.reason})` : ''}`
+        ? `last status ${last.status}${last.reason ? ` (${last.reason})` : ''}${
+            last.staleHealthy ? ' without a fresh healthy heartbeat' : ''
+          }`
         : 'the extension is not registered'
       throw new ExtensionPlaneError(
         `extension ${id} did not register healthy within ${timeoutMs}ms: ${detail}`
