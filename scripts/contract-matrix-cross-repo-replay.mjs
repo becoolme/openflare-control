@@ -441,10 +441,12 @@ if (!existsSync(storageListFixtureFile)) {
     storageListOptions.cases.r2 = Array.isArray(storageFixture.r2) ? storageFixture.r2.length : 0
     if (!problems.length) {
       const buildResult = runCapture(
-        'build openflare-control for storage list options',
+        'build plane dependencies for storage list options',
         root,
         'pnpm',
-        ['--filter', 'openflare-control', 'build'],
+        // The plane route test imports both workspace packages through their
+        // built entries, the same pair the CI plane job builds.
+        ['--filter', 'openflare-control', '--filter', 'openflare-app-build', 'build'],
         {},
         180_000
       )
