@@ -49,9 +49,9 @@ function sumBytes(states: readonly State[]): number {
 /**
  * Plan one eviction pass. Never selects an attached or queued entry.
  *
- * Order: TTL-expired oldest-first, unmeasurable idle states, the optional
- * per-owner byte and identity-count ceilings, then global LRU down to the
- * target. If protected state alone exceeds the hard cap, the plan refuses new
+ * Order: TTL-expired oldest-first, corrupt or unmeasurable idle states, the
+ * optional per-owner byte and identity-count ceilings, then global LRU down to
+ * the target. If protected state alone exceeds the hard cap, the plan refuses new
  * cache writes instead of deleting it.
  *
  * The measured size of an unmeasurable state is only a lower bound. When such
@@ -121,7 +121,12 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
   for (const state of expired) evict(state, 'ttl')
 
   const corrupt = states
-    .filter((state) => !state.deleted && !state.protected && state.entry.measurable === false)
+    .filter(
+      (state) =>
+        !state.deleted &&
+        !state.protected &&
+        (state.entry.corrupt === true || state.entry.measurable === false)
+    )
     .sort(olderFirst)
   for (const state of corrupt) evict(state, 'corrupt')
 

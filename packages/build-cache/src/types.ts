@@ -249,8 +249,10 @@ export interface BuildCacheEvictionEntry {
   readonly sizeBytes: number
   /** Epoch milliseconds of the last attach or build completion. */
   readonly lastUsedAt: number
-  /** False means the directory could not be fully measured and is eviction-eligible when idle. */
+  /** False means the directory could not be fully measured. */
   readonly measurable?: boolean
+  /** True means the state is corrupt and eviction-eligible when idle, independent of size measurement. */
+  readonly corrupt?: boolean
   readonly protected?: boolean
 }
 

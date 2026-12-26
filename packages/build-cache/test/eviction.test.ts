@@ -150,19 +150,38 @@ describe('eviction planning', () => {
     expect(result.remainingBytes).toBe(10)
   })
 
-  it('fails closed when protected state is only partially measured', () => {
+  it('evicts corrupt state without treating its complete measurement as unknown', () => {
+    const result = plan([
+      entry(1, { corrupt: true, measurable: true, lastUsedAt: NOW - HOUR }),
+      entry(2, { corrupt: true, measurable: true, protected: true }),
+    ])
+
+    expect(result.evictions).toMatchObject([{ storageId: id(1), reason: 'corrupt' }])
+    expect(result.remainingBytes).toBe(10)
+    expect(result.capacityEstablished).toBe(true)
+    expect(result.unmeasurableRetainedCount).toBe(0)
+    expect(result.admitNewWrites).toBe(true)
+  })
+
+  it('fails closed while preserving protected and queued partial measurements', () => {
     const result = plan(
       [
         entry(1, { sizeBytes: 64, measurable: false, protected: true }),
-        entry(2, { sizeBytes: 32 }),
+        entry(2, { sizeBytes: 32, measurable: false }),
+        entry(3, { sizeBytes: 16, measurable: false, owner: OTHER_OWNER }),
       ],
-      { capBytes: 192, targetBytes: 128 }
+      {
+        capBytes: 192,
+        targetBytes: 128,
+        protectedStorageIds: [id(2)],
+        queuedOwners: [OTHER_OWNER],
+      }
     )
 
     expect(result.evictions).toEqual([])
-    expect(result.remainingBytes).toBe(96)
+    expect(result.remainingBytes).toBe(112)
     expect(result.capacityEstablished).toBe(false)
-    expect(result.unmeasurableRetainedCount).toBe(1)
+    expect(result.unmeasurableRetainedCount).toBe(3)
     expect(result.overCapacity).toBe(true)
     expect(result.targetMet).toBe(false)
     expect(result.admitNewWrites).toBe(false)

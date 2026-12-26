@@ -60,6 +60,7 @@ const STORAGE_ID = /^[0-9a-f]{64}$/
  * @property {number} sizeBytes
  * @property {number} lastUsedAt
  * @property {boolean} measurable
+ * @property {boolean} [corrupt]
  * @property {number | null} leaseExpiresAt
  * @property {boolean} metadataValid
  */
@@ -130,7 +131,8 @@ function sameOwner(left, right) {
  * Read the small part of one metadata document that eviction needs. A
  * malformed document is not trusted: the owner is replaced by a per-state
  * placeholder so it can never match queued-owner protection, and the state is
- * marked unmeasurable (corrupt) so the planner selects it.
+ * marked corrupt so the planner selects it. Size measurability stays
+ * independent: a complete scan of corrupt state still establishes its bytes.
  *
  * @param {Record<string, unknown> | null} metadata
  * @param {string} storageId
@@ -149,7 +151,8 @@ function entryFromMetadata(metadata, storageId, now) {
       },
       sizeBytes: 0,
       lastUsedAt: now,
-      measurable: false,
+      measurable: true,
+      corrupt: true,
       leaseExpiresAt: null,
       metadataValid: false,
     }
@@ -191,7 +194,8 @@ function entryFromMetadata(metadata, storageId, now) {
       }),
     sizeBytes: 0,
     lastUsedAt: lastUsedAt ?? now,
-    measurable: metadataValid && state === 'idle',
+    measurable: true,
+    corrupt: !metadataValid || state !== 'idle',
     leaseExpiresAt,
     metadataValid,
   }
@@ -416,6 +420,7 @@ export class BuildCacheEvictionManager {
         sizeBytes: entry.sizeBytes,
         lastUsedAt: entry.lastUsedAt,
         measurable: entry.measurable,
+        corrupt: entry.corrupt,
         protected: protectedStorageIds.includes(entry.storageId),
       })),
       capBytes: this.capBytes,
@@ -585,7 +590,14 @@ export class BuildCacheEvictionManager {
       const stateDirectory = join(layout.stateDir, dirent.name)
       if (dirname(stateDirectory) !== layout.stateDir) continue
       // Never follow a symlink: a link named like a storage id is not state.
-      const stat = await lstat(stateDirectory).catch(() => null)
+      // A disappearing entry is a benign race, but any other stat failure
+      // means the scan is incomplete and must fail rather than omit usage.
+      const stat = await lstat(stateDirectory).catch((error) => {
+        if (isRecord(error) && /** @type {{ code?: unknown }} */ (error).code === 'ENOENT') {
+          return null
+        }
+        throw error
+      })
       if (stat === null || !stat.isDirectory() || stat.isSymbolicLink()) continue
 
       const metadataPath = join(layout.metaDir, `${dirent.name}.json`)
