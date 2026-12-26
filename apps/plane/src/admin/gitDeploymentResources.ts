@@ -73,6 +73,7 @@ import {
   type DurableObjectClassDeclaration,
 } from './gitDeploymentExtras.js'
 import { type AdminDeps, generatedId, parse, readJson, resourceId } from './context.js'
+import { findD1DestinationConflict, lockD1Name } from '../d1Names.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
@@ -328,6 +329,19 @@ function d1Spec(client: PoolClient, scope: Scope): NamedResourceSpec {
     validName: (value) => SERVICE_RESOURCE_NAME.test(value),
     seedPrefix: 'd1',
     insert: async (id, value) => {
+      await lockD1Name(client, scope.teamId, scope.cellId, value)
+      const nameConflict = await findD1DestinationConflict(client, {
+        teamId: scope.teamId,
+        cellId: scope.cellId,
+        name: value,
+      })
+      if (nameConflict) {
+        conflict(
+          nameConflict.kind === 'takeover'
+            ? `D1 database name is reserved by an active takeover on this cell: ${value}`
+            : `D1 database name already exists on this cell: ${value}`
+        )
+      }
       await client.query(
         `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
          values ($1,$2,$3,$4) on conflict (database_id) do nothing`,

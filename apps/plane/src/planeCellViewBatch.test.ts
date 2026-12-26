@@ -294,7 +294,12 @@ maybeDb('cell snapshot indexes on a live database', () => {
       )
       const viewPlan = viewIds.rows.map((row) => row['QUERY PLAN']).join('\n')
       expect(viewPlan).toContain('plane_workers_cluster')
-      expect(viewPlan).toContain('plane_worker_moves_active')
+      // Both active-move partial indexes (`plane_worker_moves_active` and
+      // `plane_worker_moves_one_active`) carry the same state predicate and
+      // neither keys on target_cell_id, so on near-empty tables the planner's
+      // pick between them is arbitrary. Either keeps the scan bounded to
+      // active moves; the property under test is that no full scan is used.
+      expect(viewPlan).toMatch(/plane_worker_moves_(one_)?active/)
 
       const hostnames = await pool.query<{ 'QUERY PLAN': string }>(
         `explain select worker_id, hostname from plane_hostnames

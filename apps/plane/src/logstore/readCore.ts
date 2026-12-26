@@ -93,6 +93,13 @@ export const MAX_STATS_BUCKETS = 10_000
 export const MAX_STATS_GROUPS = 1_000
 export const MAX_STATS_ROWS = 100_000
 export const MAX_INVOCATION_PAGE_LIMIT = 1_000
+/**
+ * Smallest invocation candidate batch read from a day stream. Tiny pages would
+ * otherwise need one refill round for every one or two already-returned
+ * spanning calls; the floor keeps refill round-trips bounded while still
+ * scaling with large pages (capped by MAX_INVOCATION_PAGE_LIMIT).
+ */
+const MIN_INVOCATION_CANDIDATE_BATCH = 128
 
 export class LogWhereError extends Error {
   constructor(message: string) {
@@ -604,67 +611,69 @@ export function scanForExportLogs(
   return { logs: out, hasMore, positions, days }
 }
 
-export function invocationPageLogs(
+interface InvocationOrderKey {
+  ts: number
+  invocationId: string
+}
+
+type InvocationCandidate = InvocationOrderKey
+
+interface InvocationDayStream {
+  day: string
+  position: InvocationOrderKey | null
+  exhausted: boolean
+  batchSize: number
+}
+
+/** SQLite's BINARY text ordering. Invocation streams and cursor comparisons
+ * are evaluated inside SQLite, so the JavaScript merge must use the same
+ * ordering; locale-aware collation orders common mixed-case ids differently
+ * and can make a cursor skip rows. */
+function compareSqliteText(a: string, b: string): number {
+  if (a === b) return 0
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+}
+
+/** Newest-first invocation ordering: finish time descending, then invocation
+ * id descending as the deterministic cursor tie-break. A positive result means
+ * `a` is older than `b` and therefore appears after it in the result list. */
+function compareInvocationOrder(a: InvocationOrderKey, b: InvocationOrderKey): number {
+  return b.ts - a.ts || compareSqliteText(b.invocationId, a.invocationId)
+}
+
+function invocationSummaryOrderKey(row: InvocationSummary): InvocationOrderKey {
+  return { ts: row.finishedAtMs, invocationId: row.invocationId }
+}
+
+function rankInvocationSummaries(
+  rows: InvocationSummary[],
+  cursor: InvocationOrderKey | null
+): InvocationSummary[] {
+  return rows
+    .filter((row) => !cursor || compareInvocationOrder(invocationSummaryOrderKey(row), cursor) > 0)
+    .sort((a, b) =>
+      compareInvocationOrder(invocationSummaryOrderKey(a), invocationSummaryOrderKey(b))
+    )
+}
+
+function invocationGroupKey(row: InvocationSummary): string {
+  return `${row.teamId}:${row.invocationId}`
+}
+
+/** Exact cross-day aggregation for one bounded batch of candidate ids. The
+ * grouped/window query runs once per day file, never once per invocation, and
+ * the id list travels as one JSON array so SQLite's bound-variable limit does
+ * not force the batch to be split. */
+function aggregateInvocationCandidates(
   access: LogReadAccess,
-  q: LogQueryInput & { cursor?: string },
-  policy: LogReadPolicy
-): InvocationPage {
-  assertAggregationWindow(q, policy.nowMs)
-  if (!Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > MAX_INVOCATION_PAGE_LIMIT) {
-    throw new LogWhereError(`limit must be an integer between 1 and ${MAX_INVOCATION_PAGE_LIMIT}`)
-  }
-  let cursor: { ts: number; invocationId: string } | null = null
-  if (q.cursor) {
-    const sep = q.cursor.indexOf(':')
-    const ts = sep > 0 ? Number(q.cursor.slice(0, sep)) : Number.NaN
-    const invocationId = sep > 0 ? q.cursor.slice(sep + 1) : ''
-    if (!Number.isSafeInteger(ts) || !invocationId)
-      throw new LogWhereError('Invalid invocation cursor')
-    cursor = { ts, invocationId }
-  }
-  const filter = compileFilters({ ...q, invocationId: undefined })
-  const direction: 'asc' | 'desc' = 'desc'
-  const days = relevantDays(access, { ...q, before: undefined, after: undefined }, direction)
-
-  // Phase 1: candidate selection in SQL. Per day, keep only the newest
-  // `limit + 1` invocation groups (strictly after the cursor, when one is
-  // given). A group in the global top `limit + 1` attains its finished
-  // time in some day file, where its rank cannot exceed its global rank,
-  // so the per-day limit never drops a page member. This replaces the
-  // previous scan that built one Map entry per invocation in the window.
-  const candidateIds = new Set<string>()
-  for (const day of days) {
-    const db = access.existing(day)
-    if (!db) continue
-    const having = cursor ? 'having max(ts_ms) < ? or (max(ts_ms) = ? and invocation_id < ?)' : ''
-    const params: SqlValue[] = cursor
-      ? [...filter.params, cursor.ts, cursor.ts, cursor.invocationId, q.limit + 1]
-      : [...filter.params, q.limit + 1]
-    const rows = db
-      .prepare(
-        `select invocation_id, max(ts_ms) as finished
-           from logs
-          where invocation_id is not null and ${filter.sql}
-          group by invocation_id, cell_id, worker_id, team_id
-          ${having}
-          order by finished desc, invocation_id desc
-          limit ?`
-      )
-      .all(...params) as unknown as Array<{ invocation_id: string }>
-    for (const row of rows) candidateIds.add(String(row.invocation_id))
-  }
-  if (!candidateIds.size) return { invocations: [], hasMore: false, nextCursor: null }
-
-  // Phase 2: exact aggregation for the candidates only, so an invocation
-  // spanning several day files still reports the merged counts, times and
-  // outcome even when its row in one day fell outside that day's phase 1
-  // selection. One grouped/window query per day file selects both the
-  // aggregate counts and the newest matching outcome row, avoiding a query
-  // per candidate invocation. Candidate ids are passed as one JSON array so
-  // SQLite's bound-variable limit never forces extra passes over a day.
+  days: readonly string[],
+  filter: { sql: string; params: SqlValue[] },
+  candidateIds: readonly string[]
+): Map<string, InvocationSummary> {
   const groups = new Map<string, InvocationSummary>()
+  if (!candidateIds.length) return groups
   const outcomeTsByKey = new Map<string, number>()
-  const candidateJson = JSON.stringify([...candidateIds])
+  const candidateJson = JSON.stringify(candidateIds)
   for (const day of days) {
     const db = access.existing(day)
     if (!db) continue
@@ -754,19 +763,130 @@ export function invocationPageLogs(
       }
     }
   }
-  const sorted = [...groups.values()].sort(
-    (a, b) => b.finishedAtMs - a.finishedAtMs || b.invocationId.localeCompare(a.invocationId)
-  )
-  let start = 0
-  if (cursor) {
-    start = sorted.findIndex(
-      (row) =>
-        row.finishedAtMs < cursor.ts ||
-        (row.finishedAtMs === cursor.ts && row.invocationId < cursor.invocationId)
+  return groups
+}
+
+/** Read the next bounded batch from one day's local invocation stream. The
+ * stream is ordered by the finish time visible in this day. `position` is a
+ * lexical position in that ordering, initially the global page cursor: a call
+ * whose global finish is after the cursor attains that same finish in one day
+ * file, so filtering the local streams this way cannot discard a row that
+ * belongs on the next page. It can retain already-returned spanning calls as
+ * false positives, which is why callers refill below. */
+function invocationCandidateBatch(
+  db: DatabaseSync,
+  filter: { sql: string; params: SqlValue[] },
+  position: InvocationOrderKey | null,
+  limit: number
+): InvocationCandidate[] {
+  const having = position ? 'having max(ts_ms) < ? or (max(ts_ms) = ? and invocation_id < ?)' : ''
+  const params: SqlValue[] = position
+    ? [...filter.params, position.ts, position.ts, position.invocationId, limit]
+    : [...filter.params, limit]
+  const rows = db
+    .prepare(
+      `select invocation_id, max(ts_ms) as finished
+         from logs
+        where invocation_id is not null and ${filter.sql}
+        group by invocation_id, cell_id, worker_id, team_id
+        ${having}
+        order by finished desc, invocation_id desc
+        limit ?`
     )
-    if (start < 0) start = sorted.length
+    .all(...params) as unknown as Array<{ invocation_id: string; finished: number }>
+  return rows.map((row) => ({
+    invocationId: String(row.invocation_id),
+    ts: Number(row.finished),
+  }))
+}
+
+export function invocationPageLogs(
+  access: LogReadAccess,
+  q: LogQueryInput & { cursor?: string },
+  policy: LogReadPolicy
+): InvocationPage {
+  assertAggregationWindow(q, policy.nowMs)
+  if (!Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > MAX_INVOCATION_PAGE_LIMIT) {
+    throw new LogWhereError(`limit must be an integer between 1 and ${MAX_INVOCATION_PAGE_LIMIT}`)
   }
-  const slice = sorted.slice(start, start + q.limit + 1)
+  let cursor: InvocationOrderKey | null = null
+  if (q.cursor) {
+    const sep = q.cursor.indexOf(':')
+    const ts = sep > 0 ? Number(q.cursor.slice(0, sep)) : Number.NaN
+    const invocationId = sep > 0 ? q.cursor.slice(sep + 1) : ''
+    if (!Number.isSafeInteger(ts) || !invocationId)
+      throw new LogWhereError('Invalid invocation cursor')
+    cursor = { ts, invocationId }
+  }
+  const filter = compileFilters({ ...q, invocationId: undefined })
+  const direction: 'asc' | 'desc' = 'desc'
+  const days = relevantDays(access, { ...q, before: undefined, after: undefined }, direction)
+  const targetCount = q.limit + 1
+
+  // Candidate discovery walks each day file in bounded batches. A fixed
+  // per-day `limit + 1` selection is not sufficient: rows of a spanning call
+  // in an older day can survive that day's local cursor comparison even after
+  // the call's later cross-day finish has already been returned, occupying
+  // every candidate slot and hiding older calls. Refilling must still be
+  // bounded, so each round reads at most one batch per day, aggregates that
+  // batch exactly with one query per day, and retains only the current best
+  // `targetCount` exact summaries. An exact summary outside that set already
+  // has `targetCount` exact rows ahead of it and can never re-enter the page
+  // window as more candidates are discovered.
+  // The first read stays at the page size: in the common no-refill case it
+  // is already enough. Once a stream has to be refilled, widen its following
+  // batches so a tiny page does not cause one full scan for every false
+  // positive left behind by already-returned spanning calls.
+  const refillBatchSize = Math.max(targetCount, MIN_INVOCATION_CANDIDATE_BATCH)
+  const streams: InvocationDayStream[] = days.map((day) => ({
+    day,
+    position: cursor,
+    exhausted: false,
+    batchSize: targetCount,
+  }))
+  const exactGroups = new Map<string, InvocationSummary>()
+
+  for (;;) {
+    const ranked = rankInvocationSummaries([...exactGroups.values()], cursor).slice(0, targetCount)
+    const boundary = ranked.length === targetCount ? ranked[targetCount - 1]! : null
+    const boundaryKey = boundary ? invocationSummaryOrderKey(boundary) : null
+    const refill = streams.filter((stream) => {
+      if (stream.exhausted) return false
+      if (!boundaryKey || !stream.position) return true
+      // Once a stream has advanced to (or beyond) the current boundary, every
+      // local invocation that could sort ahead of that boundary has been
+      // offered to exact aggregation. Otherwise it may still hide one.
+      return compareInvocationOrder(stream.position, boundaryKey) < 0
+    })
+    if (!refill.length) break
+
+    const batchIds = new Set<string>()
+    for (const stream of refill) {
+      const db = access.existing(stream.day)
+      if (!db) {
+        stream.exhausted = true
+        continue
+      }
+      const rows = invocationCandidateBatch(db, filter, stream.position, stream.batchSize)
+      if (rows.length < stream.batchSize) stream.exhausted = true
+      stream.batchSize = refillBatchSize
+      if (rows.length) stream.position = rows.at(-1)!
+      for (const row of rows) batchIds.add(row.invocationId)
+    }
+
+    const knownIds = new Set([...exactGroups.values()].map((row) => row.invocationId))
+    const newIds = [...batchIds].filter((invocationId) => !knownIds.has(invocationId))
+    if (!newIds.length) continue
+    const aggregated = aggregateInvocationCandidates(access, days, filter, newIds)
+    for (const [key, row] of aggregated) exactGroups.set(key, row)
+
+    const keep = rankInvocationSummaries([...exactGroups.values()], cursor).slice(0, targetCount)
+    exactGroups.clear()
+    for (const row of keep) exactGroups.set(invocationGroupKey(row), row)
+  }
+
+  const sorted = rankInvocationSummaries([...exactGroups.values()], cursor)
+  const slice = sorted.slice(0, targetCount)
   const page = slice.slice(0, q.limit)
   const last = page.at(-1)
   return {

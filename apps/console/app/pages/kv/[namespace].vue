@@ -576,6 +576,66 @@ async function chooseBulkFile(event: Event) {
   bulkReading.value = false
   bulkText.value = text
 }
+const BULK_WRITE_OPTIONS = new Set([
+  'key',
+  'value',
+  'expiration',
+  'expirationTtl',
+  'expiration_ttl',
+  'metadata',
+])
+function normalizeBulkWriteEntries(
+  items: unknown[]
+): { entries: Record<string, unknown>[] } | { error: string } {
+  const entries: Record<string, unknown>[] = []
+  for (const [index, item] of items.entries()) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      return { error: t('kvDetail.error.bulkEntryObject', { index }) }
+    }
+    const raw = item as Record<string, unknown>
+    for (const option of Object.keys(raw)) {
+      // `base64: false` is a no-op (Cloudflare bulk files, CLI); drop it.
+      if (option === 'base64') {
+        if (raw.base64 === false) continue
+        return { error: t('kvDetail.error.bulkBase64', { index }) }
+      }
+      if (!BULK_WRITE_OPTIONS.has(option)) {
+        return { error: t('kvDetail.error.bulkEntryUnknown', { index, option }) }
+      }
+    }
+    const entry: Record<string, unknown> = { ...raw }
+    delete entry.base64
+    if (Object.hasOwn(entry, 'expiration_ttl')) {
+      if (Object.hasOwn(entry, 'expirationTtl')) {
+        return { error: t('kvDetail.error.bulkEntryAliasConflict', { index }) }
+      }
+      entry.expirationTtl = entry.expiration_ttl
+      delete entry.expiration_ttl
+    }
+    if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
+      return { error: t('kvDetail.error.bulkEntryTtlConflict', { index }) }
+    }
+    if (entry.expirationTtl !== undefined) {
+      const ttl = entry.expirationTtl
+      if (typeof ttl !== 'number' || !Number.isSafeInteger(ttl) || ttl < 60) {
+        return { error: t('kvDetail.error.bulkEntryTtl', { index }) }
+      }
+    }
+    if (entry.expiration !== undefined) {
+      const expiration = entry.expiration
+      if (
+        typeof expiration !== 'number' ||
+        !Number.isSafeInteger(expiration) ||
+        expiration <= 0 ||
+        expiration < Math.ceil((Date.now() + 60_000) / 1000)
+      ) {
+        return { error: t('kvDetail.error.bulkEntryExpiration', { index }) }
+      }
+    }
+    entries.push(entry)
+  }
+  return { entries }
+}
 async function submitBulk() {
   if (bulkReading.value) return
   bulkError.value = ''
@@ -595,9 +655,14 @@ async function submitBulk() {
     return
   }
   const write = bulkMode.value === 'write'
-  if (write && items.some((item) => (item as { base64?: unknown })?.base64 === true)) {
-    bulkError.value = t('kvDetail.error.bulkBase64')
-    return
+  let writeEntries: Record<string, unknown>[] = []
+  if (write) {
+    const normalized = normalizeBulkWriteEntries(items)
+    if ('error' in normalized) {
+      bulkError.value = normalized.error
+      return
+    }
+    writeEntries = normalized.entries
   }
   // Mirror the plane's KV key rules so the preview never promises deletions
   // the server would reject wholesale: non-empty strings, not "." or "..",
@@ -624,7 +689,7 @@ async function submitBulk() {
     return
   }
   const deleteKeys = write ? null : [...bulkDeleteKeys.value]
-  const op = await runOp(bulkAction, write ? t('kvDetail.op.write') : t('kvDetail.op.delete'), write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: items } : { keys: deleteKeys }, { inlineErrors: true })
+  const op = await runOp(bulkAction, write ? t('kvDetail.op.write') : t('kvDetail.op.delete'), write ? 'KV_BULK_PUT' : 'KV_BULK_DELETE', write ? { entries: writeEntries } : { keys: deleteKeys }, { inlineErrors: true })
   if (!op) return
   if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }

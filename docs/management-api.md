@@ -380,9 +380,11 @@ from a re-run of the installer; an explicitly empty value remains an opt-out.
 `GET …/analytics` accepts `hostname`, `from`, `to` (epoch milliseconds),
 `granularity` (`minute`, `hour` or `day`) and `top` (1–50, default 10). The
 range defaults to the last 24 hours. Minute and hour granularity read the
-48-hour minute retention and are limited to a 48-hour range. Day granularity
-reads daily rollups and can cover 400 days; today is answered from the
-current minute buckets. Ranges are aligned outward to whole buckets. When
+48-hour minute retention and are limited to a 48-hour range; every total and
+dimension comes from those same aligned minute buckets, including when a
+completed day's rollup already exists. Day granularity reads daily rollups
+and can cover 400 days; today is answered from the current minute buckets.
+Ranges are aligned outward to whole buckets. When
 `hostname` is omitted, the fan-out is limited to 100 attached hostnames;
 above that cap the request is rejected and a hostname must be selected.
 
@@ -2695,11 +2697,16 @@ newest committed snapshot plus segment tail and take the database over:
   (`409 OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE`
   (`409 OF_CELL_NOT_ACTIVE`) and report `d1Takeover` (`409 OF_CELL_CAPABILITY_MISSING`
   with `cellId`). When both cells report a `d1Store` fingerprint they must
-  match (`409 OF_D1_STORE_MISMATCH`). Pending D1 work or another active
-  takeover on the same database is refused with `409 OF_D1_TAKEOVER_ACTIVE`.
-  `callerKey` is idempotent within the database: retrying the same key returns
-  the same takeover; a different key while one is active is refused. Requires
-  `d1:write`.
+  match (`409 OF_D1_STORE_MISMATCH`). The destination name is reserved on the
+  target cell while the takeover is active: an existing database with the same
+  team and name on the target, another active takeover reserving that
+  destination name, or a conflicting concurrent create or rename answers
+  `409 OF_D1_TAKEOVER_NAME_CONFLICT` before the target can pull the op. Create,
+  rename and takeover for the same destination name are serialized. Pending D1
+  work or another active takeover on the same database is refused with
+  `409 OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent within the database:
+  retrying the same key returns the same takeover; a different key while one
+  is active is refused. Requires `d1:write`.
 - `GET /api/v1/d1-takeovers/{takeoverId}` returns
   `{takeoverId, databaseId, sourceCellId, targetCellId, state, epoch, lsn, errorCode, errorMessage, createdAt, updatedAt}`,
   where `state` is `PENDING`, `RUNNING`, `DONE` or `FAILED`. Requires `d1:read`.
@@ -2710,12 +2717,17 @@ reports the new epoch and LSN. Only a `DONE` ack whose epoch is
 transaction the database's `cluster_id` moves to the target cell, its writer
 epoch/LSN/address are applied with the same monotonic epoch compare-and-set as
 `PROMOTE`, and the target cell is published with the new writer. Replaying the
-ack is idempotent and publishes exactly once. A `FAILED` or `EXPIRED` op, or a
-stale epoch that loses the compare-and-set, marks the takeover `FAILED` and
-changes nothing; a retry starts a new takeover after the previous one is
-terminal. A Worker bound to a taken-over database may then be moved off the
-`LOST` source cell to the target cell; a binding to a database still on the
-lost cell keeps the `D1_CELL_LOCAL` blocker.
+ack is idempotent and publishes exactly once. If a destination-name conflict
+somehow appears after the target reported a successful promotion, the active
+takeover keeps the promoted `epoch`/`lsn` (and records
+`D1_TAKEOVER_NAME_CONFLICT`) and reconciliation on status reads and sweeps
+retries the move and publication after the conflicting target database is
+renamed or deleted; duplicate acknowledgements never publish twice. A `FAILED`
+or `EXPIRED` op, or a stale epoch that loses the compare-and-set, marks the
+takeover `FAILED` and changes nothing; a retry starts a new takeover after the
+previous one is terminal. A Worker bound to a taken-over database may then be
+moved off the `LOST` source cell to the target cell; a binding to a database
+still on the lost cell keeps the `D1_CELL_LOCAL` blocker.
 
 RPO: the target rebuilds from the object-store head, and every acknowledged
 writer commit is uploaded before the writer acknowledges it, so takeover
