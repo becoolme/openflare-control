@@ -440,6 +440,15 @@ if (!existsSync(storageListFixtureFile)) {
     storageListOptions.cases.kv = Array.isArray(storageFixture.kv) ? storageFixture.kv.length : 0
     storageListOptions.cases.r2 = Array.isArray(storageFixture.r2) ? storageFixture.r2.length : 0
     if (!problems.length) {
+      const buildResult = runCapture(
+        'build openflare-control for storage list options',
+        root,
+        'pnpm',
+        ['--filter', 'openflare-control', 'build'],
+        {},
+        180_000
+      )
+      requireOk(buildResult)
       const managementResult = runCapture(
         'typescript storage list options contract',
         root,
@@ -492,7 +501,9 @@ if (!existsSync(storageListFixtureFile)) {
                 process.env.OPENFLARE_CARGO_OFFLINE === '1'
                   ? 'true'
                   : process.env.CARGO_NET_OFFLINE,
-              CARGO_TARGET_DIR: path.join(runtimeHarness, 'target'),
+              ...(process.env.CARGO_TARGET_DIR
+                ? {}
+                : { CARGO_TARGET_DIR: path.join(runtimeHarness, 'target') }),
             },
             600_000
           )
