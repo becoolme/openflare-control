@@ -70,6 +70,56 @@ maybe('applySchema', () => {
     ])
   })
 
+  it('backfills commit order on an existing plane event log', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const schema = `plane_events_upgrade_${suffix}`
+    await pool.query(`create schema ${schema}`)
+    const upgradePool = new Pool({
+      connectionString: url,
+      options: `-c search_path=${schema},public`,
+    })
+    try {
+      await upgradePool.query(`
+        create table plane_events (
+          seq bigserial primary key,
+          kind text not null,
+          resource_kind text not null,
+          resource_id text not null,
+          team_id text,
+          payload jsonb not null default '{}'::jsonb,
+          created_at timestamptz not null default now()
+        );
+        create table plane_event_retention (
+          id boolean primary key default true check (id),
+          floor_seq bigint not null default 1 check (floor_seq >= 1),
+          updated_at timestamptz not null default now()
+        );
+        insert into plane_event_retention (id, floor_seq) values (true, 5);
+        insert into plane_events (kind, resource_kind, resource_id)
+        values ('legacy.event', 'test', 'one'), ('legacy.event', 'test', 'two');
+      `)
+      await applySchema(upgradePool)
+      const migrated = await upgradePool.query(
+        `select resource_id, commit_seq from plane_events order by commit_seq`
+      )
+      expect(migrated.rows).toEqual([
+        { resource_id: 'one', commit_seq: '1' },
+        { resource_id: 'two', commit_seq: '2' },
+      ])
+      await upgradePool.query(
+        `insert into plane_events (kind, resource_kind, resource_id)
+         values ('legacy.event', 'test', 'three')`
+      )
+      const next = await upgradePool.query(
+        `select commit_seq from plane_events where resource_id = 'three'`
+      )
+      expect(next.rows[0]?.commit_seq).toBe('5')
+    } finally {
+      await upgradePool.end().catch(() => undefined)
+      await pool.query(`drop schema if exists ${schema} cascade`)
+    }
+  })
+
   it('adds missing indexes for R2 bucket scoping and auth expiry retention scans', async () => {
     // Simulate a database created before these indexes existed; boot must add
     // them without rebuilding the tables.

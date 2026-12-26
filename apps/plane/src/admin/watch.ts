@@ -150,7 +150,7 @@ async function fetchWatchEvents(
   teams: readonly string[] | null
 ): Promise<PlaneEventRow[]> {
   const values: unknown[] = [String(since)]
-  const where = ['seq > $1::bigint']
+  const where = ['commit_seq > $1::bigint']
   if (kinds) {
     values.push(kinds)
     where.push(`kind = any($${values.length}::text[])`)
@@ -161,10 +161,10 @@ async function fetchWatchEvents(
   }
   values.push(WATCH_PAGE_LIMIT)
   const { rows: events } = await deps.pool.query<PlaneEventRow>(
-    `select seq, kind, resource_kind, resource_id, team_id, payload, created_at
+    `select commit_seq as seq, kind, resource_kind, resource_id, team_id, payload, created_at
        from plane_events
       where ${sqlFragment(where.join(' and '))}
-      order by seq asc
+      order by commit_seq asc
       limit $${sqlFragment(values.length)}`,
     values
   )

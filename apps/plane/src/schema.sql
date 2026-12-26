@@ -6686,13 +6686,23 @@ create trigger plane_render_inputs_cells_status after update of status on plane_
 
 -- Cursor-based watch log (GET /api/v1/watch). Append-only: mutations are
 -- refused by the guard trigger below; only the retention sweep deletes rows,
--- setting `openflare.events_prune` locally for its transaction. Rows are
--- written in the same transaction as the state change they describe, never
--- through an out-of-band queue. `team_id` is null for cell/platform-wide
--- events; team-scoped principals only read rows whose team_id matches one of
--- their grants.
+-- setting `openflare.events_prune` locally for its transaction, and the
+-- deferred commit trigger assigns `commit_seq`. Rows are written in the same
+-- transaction as the state change they describe, never through an out-of-band
+-- queue. `team_id` is null for cell/platform-wide events; team-scoped
+-- principals only read rows whose team_id matches one of their grants.
+--
+-- `seq` is the row identity allocated on INSERT. Watch ordering and cursors
+-- use `commit_seq`, assigned from a sequence by a DEFERRABLE INITIALLY
+-- DEFERRED constraint trigger at commit time while holding a transaction
+-- advisory lock. Commit order therefore matches commit_seq order across both
+-- application writers and SQL trigger writers, so a cursor can never pass a
+-- row whose transaction is still able to commit earlier. Rollbacks leave a
+-- gap in commit_seq, which Watch tolerates because it pages over `>` without
+-- assuming contiguous values.
 create table if not exists plane_events (
   seq bigserial primary key,
+  commit_seq bigint,
   kind text not null,
   resource_kind text not null,
   resource_id text not null,
@@ -6701,13 +6711,10 @@ create table if not exists plane_events (
   created_at timestamptz not null default now()
 );
 create index if not exists plane_events_created_at on plane_events (created_at);
-create index if not exists plane_events_kind_seq on plane_events (kind, seq);
-create index if not exists plane_events_team_seq on plane_events (team_id, seq)
-  where team_id is not null;
 
--- Lowest seq still reachable by watch. The retention sweep advances it in
--- the same transaction that deletes rows, so no rolled-back event insert can
--- move the boundary and make a live cursor look expired.
+-- Lowest commit_seq still reachable by watch. The retention sweep advances it
+-- in the same transaction that deletes rows, so no rolled-back event insert
+-- can move the boundary and make a live cursor look expired.
 create table if not exists plane_event_retention (
   id boolean primary key default true check (id),
   floor_seq bigint not null default 1 check (floor_seq >= 1),
@@ -6715,18 +6722,93 @@ create table if not exists plane_event_retention (
 );
 insert into plane_event_retention (id) values (true) on conflict (id) do nothing;
 
+drop trigger if exists plane_events_immutable on plane_events;
+drop trigger if exists plane_events_commit_order on plane_events;
+create sequence if not exists plane_events_commit_seq_seq;
+
+-- Upgrades from the insert-ordered log keep the existing sequence as each
+-- row's commit position and continue the new commit sequence after every old
+-- value, including pruned rows' retention floor.
+do $$
+begin
+  if not exists (
+    select 1 from pg_attribute
+     where attrelid = 'plane_events'::regclass
+       and attname = 'commit_seq'
+       and not attisdropped
+  ) then
+    alter table plane_events add column commit_seq bigint;
+    update plane_events set commit_seq = seq where commit_seq is null;
+    perform setval(
+      'plane_events_commit_seq_seq',
+      greatest(
+        coalesce((select max(seq) from plane_events), 0),
+        coalesce((select floor_seq - 1 from plane_event_retention where id=true), 0),
+        coalesce(
+          pg_sequence_last_value(pg_get_serial_sequence('plane_events', 'seq')::regclass),
+          0
+        )
+      ) + 1,
+      false
+    );
+  end if;
+end
+$$;
+
+create unique index if not exists plane_events_commit_seq_key on plane_events (commit_seq);
+create index if not exists plane_events_kind_commit_seq on plane_events (kind, commit_seq);
+create index if not exists plane_events_team_commit_seq on plane_events (team_id, commit_seq)
+  where team_id is not null;
+drop index if exists plane_events_kind_seq;
+drop index if exists plane_events_team_seq;
+
 create or replace function plane_events_guard() returns trigger
 language plpgsql as $$
 begin
   if tg_op = 'DELETE' and coalesce(current_setting('openflare.events_prune', true), '') = 'on' then
     return old;
   end if;
+  if tg_op = 'UPDATE'
+     and coalesce(current_setting('openflare.event_commit_seq', true), '') = 'on'
+     and old.commit_seq is null
+     and new.commit_seq is not null
+     and new.seq = old.seq
+     and new.kind = old.kind
+     and new.resource_kind = old.resource_kind
+     and new.resource_id = old.resource_id
+     and new.team_id is not distinct from old.team_id
+     and new.payload is not distinct from old.payload
+     and new.created_at = old.created_at then
+    return new;
+  end if;
   raise exception 'plane_events is append-only' using errcode = '42501';
 end
 $$;
-drop trigger if exists plane_events_immutable on plane_events;
 create trigger plane_events_immutable before update or delete on plane_events
   for each row execute function plane_events_guard();
+
+-- Serialize the deferred commit work, then assign the event's position in
+-- commit order. The transaction advisory lock is released only after this
+-- transaction becomes visible, so another committing writer cannot receive a
+-- lower commit_seq while its row is still uncommitted. Trigger writers go
+-- through the same table trigger as appendPlaneEvent.
+create or replace function plane_events_assign_commit_seq() returns trigger
+language plpgsql as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('openflare-plane-event-commit'));
+  perform set_config('openflare.event_commit_seq', 'on', true);
+  update plane_events
+     set commit_seq = nextval('plane_events_commit_seq_seq')
+   where seq = new.seq
+     and commit_seq is null;
+  perform set_config('openflare.event_commit_seq', 'off', true);
+  return null;
+end
+$$;
+create constraint trigger plane_events_commit_order
+  after insert on plane_events
+  deferrable initially deferred
+  for each row execute function plane_events_assign_commit_seq();
 
 -- Cell operations arrive from many resource endpoints but all share these
 -- two tables. A trigger records creation and status transitions inside the
