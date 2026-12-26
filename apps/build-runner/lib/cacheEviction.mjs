@@ -631,7 +631,7 @@ export class BuildCacheEvictionManager {
     let unreadable = false
 
     while (pending.length > 0) {
-      if (stats.length >= this.measureMaxEntries || this.clock.now() > deadline) {
+      if (this.clock.now() > deadline) {
         truncated = true
         break
       }
@@ -647,7 +647,8 @@ export class BuildCacheEvictionManager {
       for (const dirent of dirents) {
         // A single flat directory can hold far more entries than the cap, so
         // the bound must be re-checked inside the directory, not only before
-        // it is walked.
+        // it is walked. Directories count toward the traversal budget as well
+        // even though accountBuildCacheSize skips them for byte accounting.
         if (stats.length >= this.measureMaxEntries || this.clock.now() > deadline) {
           truncated = true
           break
@@ -660,16 +661,19 @@ export class BuildCacheEvictionManager {
           unreadable = true
           break
         }
-        if (stat.isDirectory()) {
-          pending.push(child)
-          continue
-        }
         stats.push({
           device: String(stat.dev),
           inode: String(stat.ino),
           allocatedBytes: Number(stat.blocks) * 512,
-          kind: stat.isSymbolicLink() ? 'symlink' : stat.isFile() ? 'file' : 'other',
+          kind: stat.isDirectory()
+            ? 'directory'
+            : stat.isSymbolicLink()
+              ? 'symlink'
+              : stat.isFile()
+                ? 'file'
+                : 'other',
         })
+        if (stat.isDirectory()) pending.push(child)
       }
       if (truncated || unreadable) break
     }
