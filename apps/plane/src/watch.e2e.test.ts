@@ -59,6 +59,61 @@ maybe('watch endpoint e2e', () => {
     return call('GET', `/api/v1/watch${query ? `?${query}` : ''}`, undefined, headers)
   }
 
+  async function watchWithPool(appPool: Pool, query: string) {
+    const res = await buildApp(appPool).request(`/api/v1/watch?${query}`, {
+      headers: adminAuth,
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  /** Wrap the pool so `run` executes once immediately after the first read
+   * that returns the retention floor and head (between the head read and the
+   * ordered page query on a split implementation, after the snapshot read
+   * otherwise). */
+  function raceAfterHeadRead(run: () => Promise<unknown>) {
+    let armed = true
+    const racingPool = new Proxy(pool, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return async (...args: any[]) => {
+            const result = await (target.query as any)(...args)
+            if (
+              armed &&
+              Array.isArray(result.rows) &&
+              result.rows.length > 0 &&
+              Object.prototype.hasOwnProperty.call(result.rows[0], 'floor_seq')
+            ) {
+              armed = false
+              await run()
+            }
+            return result
+          }
+        }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    return {
+      racingPool: racingPool as unknown as Pool,
+      triggered: () => !armed,
+    }
+  }
+
+  function expectCompleteOrExpired(
+    result: { status: number; body: any },
+    resourceIds: string[]
+  ): void {
+    expect([200, 410], JSON.stringify(result)).toContain(result.status)
+    if (result.status === 200) {
+      expect(result.body.data.events.map((event: any) => event.resourceId)).toEqual(resourceIds)
+    } else {
+      expect(result.body.error.code).toBe('OF_WATCH_CURSOR_EXPIRED')
+      expect(Number.isSafeInteger(result.body.error.cursor)).toBe(true)
+      expect(result.body.error.headCursor).toBe(result.body.error.cursor)
+    }
+  }
+
   async function publishAndAck(
     status: 'APPLIED' | 'REJECTED' = 'APPLIED',
     capabilities?: Record<string, boolean>
@@ -203,12 +258,13 @@ maybe('watch endpoint e2e', () => {
     expect(nextDelivered.body.data.events[0].seq).toBeGreaterThan(event.seq)
   })
 
-  it('does not skip an event committed between an empty read and the head recheck', async () => {
+  it('does not skip an event committed after an empty snapshot read', async () => {
     const head = (await watch('')).body.data.cursor as number
     const resourceId = `${cell}:race-${randomUUID()}`
     let armed = true
-    // Commit a matching event right after the first empty page read, before
-    // the handler rechecks the head: the long poll must still deliver it.
+    // Commit a matching event right after the first empty snapshot read: the
+    // long poll must keep its pre-commit cursor and deliver the event on the
+    // next poll.
     const racingPool = new Proxy(pool, {
       get(target, prop) {
         if (prop === 'query') {
@@ -218,7 +274,7 @@ maybe('watch endpoint e2e', () => {
               armed &&
               typeof args[0] === 'string' &&
               args[0].includes('order by commit_seq asc') &&
-              result.rows.length === 0
+              result.rows.every((row: any) => row.seq === null || row.seq === undefined)
             ) {
               armed = false
               await appendPlaneEvent(target, {
@@ -243,6 +299,147 @@ maybe('watch endpoint e2e', () => {
     expect(res.status, JSON.stringify(body)).toBe(200)
     expect(armed).toBe(false)
     expect(body.data.events.map((event: any) => event.resourceId)).toEqual([resourceId])
+  })
+
+  it('returns a whole page or 410 when retention removes the start of a nonempty page', async () => {
+    const since = (await watch('')).body.data.cursor as number
+    const kind = `watch.partial.${suffix}`
+    const first = `${cell}:partial-1-${randomUUID()}`
+    const second = `${cell}:partial-2-${randomUUID()}`
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: first,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: second,
+      payload: { cellId: cell },
+    })
+    const race = raceAfterHeadRead(() => prunePlaneEvents(pool, { maxRows: 1, budgetMs: 0 }))
+    const result = await watchWithPool(race.racingPool, `kinds=${kind}&since=${since}`)
+    expect(race.triggered()).toBe(true)
+    expectCompleteOrExpired(result, [first, second])
+  })
+
+  it('returns a whole page or 410 when retention removes every event in the page', async () => {
+    const since = (await watch('')).body.data.cursor as number
+    const kind = `watch.full.${suffix}`
+    const first = `${cell}:full-1-${randomUUID()}`
+    const second = `${cell}:full-2-${randomUUID()}`
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: first,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: second,
+      payload: { cellId: cell },
+    })
+    const race = raceAfterHeadRead(() => prunePlaneEvents(pool, { maxRows: 0, budgetMs: 0 }))
+    const result = await watchWithPool(race.racingPool, `kinds=${kind}&since=${since}`)
+    expect(race.triggered()).toBe(true)
+    expectCompleteOrExpired(result, [first, second])
+  })
+
+  it('does not hide a pruned matching event behind filtered nonmatching tails', async () => {
+    const since = (await watch('')).body.data.cursor as number
+    const wanted = `watch.wanted.${suffix}`
+    const other = `watch.other.${suffix}`
+    const first = `${cell}:wanted-1-${randomUUID()}`
+    const middle = `${cell}:other-${randomUUID()}`
+    const last = `${cell}:wanted-2-${randomUUID()}`
+    await appendPlaneEvent(pool, {
+      kind: wanted,
+      resourceKind: 'test',
+      resourceId: first,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind: other,
+      resourceKind: 'test',
+      resourceId: middle,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind: wanted,
+      resourceKind: 'test',
+      resourceId: last,
+      payload: { cellId: cell },
+    })
+    // Keep the nonmatching middle row and the final matching row; only the
+    // first matching row is removed.
+    const race = raceAfterHeadRead(() => prunePlaneEvents(pool, { maxRows: 2, budgetMs: 0 }))
+    const result = await watchWithPool(race.racingPool, `kinds=${wanted}&since=${since}`)
+    expect(race.triggered()).toBe(true)
+    expectCompleteOrExpired(result, [first, last])
+  })
+
+  it('treats a cursor at the retention floor boundary as live', async () => {
+    const kind = `watch.boundary.${suffix}`
+    const first = `${cell}:boundary-1-${randomUUID()}`
+    const second = `${cell}:boundary-2-${randomUUID()}`
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: first,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: second,
+      payload: { cellId: cell },
+    })
+    const { rows: seqRows } = await pool.query(
+      'select commit_seq from plane_events where kind=$1 order by commit_seq asc',
+      [kind]
+    )
+    const firstSeq = Number(seqRows[0].commit_seq)
+    const secondSeq = Number(seqRows[1].commit_seq)
+    // Deleting through the first event sets floor_seq to firstSeq + 1, so
+    // floor - 1 equals the cursor itself.
+    await prunePlaneEvents(pool, { maxRows: 1, budgetMs: 0 })
+    const boundary = await watch(`kinds=${kind}&since=${firstSeq}`)
+    expect(boundary.status, JSON.stringify(boundary.body)).toBe(200)
+    expect(boundary.body.data.events.map((event: any) => event.resourceId)).toEqual([second])
+    expect(boundary.body.data.cursor).toBe(secondSeq)
+
+    const expired = await watch(`kinds=${kind}&since=${firstSeq - 1}`)
+    expect(expired.status, JSON.stringify(expired.body)).toBe(410)
+    expect(expired.body.error.code).toBe('OF_WATCH_CURSOR_EXPIRED')
+  })
+
+  it('keeps a sweep ending exactly at the cursor live during a page poll', async () => {
+    const kind = `watch.boundary.race.${suffix}`
+    const first = `${cell}:boundary-race-1-${randomUUID()}`
+    const second = `${cell}:boundary-race-2-${randomUUID()}`
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: first,
+      payload: { cellId: cell },
+    })
+    await appendPlaneEvent(pool, {
+      kind,
+      resourceKind: 'test',
+      resourceId: second,
+      payload: { cellId: cell },
+    })
+    const { rows: seqRows } = await pool.query(
+      'select commit_seq from plane_events where kind=$1 order by commit_seq asc',
+      [kind]
+    )
+    const firstSeq = Number(seqRows[0].commit_seq)
+    const race = raceAfterHeadRead(() => prunePlaneEvents(pool, { maxRows: 1, budgetMs: 0 }))
+    const result = await watchWithPool(race.racingPool, `kinds=${kind}&since=${firstSeq}`)
+    expect(race.triggered()).toBe(true)
+    expectCompleteOrExpired(result, [second])
   })
 
   it('pages reverse commits and kind filters across two connections', async () => {

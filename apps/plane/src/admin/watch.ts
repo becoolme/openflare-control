@@ -3,7 +3,7 @@ import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { type AdminDeps, parse, rows } from './context.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
-import { mapPlaneEvent, readPlaneEventHead, type PlaneEventRow } from '../planeEvents.js'
+import { mapPlaneEvent, planeEventHead, type PlaneEventRow } from '../planeEvents.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 export const WATCH_PAGE_LIMIT = 200
@@ -143,14 +143,30 @@ async function reauthorizeWatchAfterWait(c: Context, deps: AdminDeps): Promise<v
   }
 }
 
-async function fetchWatchEvents(
+interface WatchSnapshotRow {
+  floor_seq: string | number | null
+  max_seq: string | number | null
+  seq: string | number | null
+  kind: string | null
+  resource_kind: string | null
+  resource_id: string | null
+  team_id: string | null
+  payload: unknown
+  created_at: Date | string | null
+}
+
+/** Read the retention floor, safe head and page in one statement so they all
+ * come from the same snapshot. A retention sweep either commits before the
+ * snapshot (advancing the floor) or after it (leaving the page rows visible),
+ * so a nonempty page cannot silently miss pruned rows. */
+async function readWatchSnapshot(
   deps: AdminDeps,
-  since: number,
+  since: number | null,
   kinds: readonly string[] | null,
   teams: readonly string[] | null
-): Promise<PlaneEventRow[]> {
-  const values: unknown[] = [String(since)]
-  const where = ['commit_seq > $1::bigint']
+): Promise<{ head: number; floor: number; events: PlaneEventRow[] }> {
+  const values: unknown[] = [since === null ? null : String(since)]
+  const where = ['commit_seq > coalesce($1::bigint, (select max_seq from head))']
   if (kinds) {
     values.push(kinds)
     where.push(`kind = any($${values.length}::text[])`)
@@ -160,15 +176,40 @@ async function fetchWatchEvents(
     where.push(`team_id = any($${values.length}::text[])`)
   }
   values.push(WATCH_PAGE_LIMIT)
-  const { rows: events } = await deps.pool.query<PlaneEventRow>(
-    `select commit_seq as seq, kind, resource_kind, resource_id, team_id, payload, created_at
-       from plane_events
-      where ${sqlFragment(where.join(' and '))}
-      order by commit_seq asc
-      limit $${sqlFragment(values.length)}`,
+  const { rows } = await deps.pool.query<WatchSnapshotRow>(
+    `with head as (
+       select (select floor_seq from plane_event_retention where id=true) as floor_seq,
+              (select max(commit_seq) from plane_events) as max_seq
+     ), page as (
+       select commit_seq as seq, kind, resource_kind, resource_id, team_id, payload, created_at
+         from plane_events
+        where ${sqlFragment(where.join(' and '))}
+        order by commit_seq asc
+        limit $${sqlFragment(values.length)}
+     )
+     select h.floor_seq, h.max_seq,
+            p.seq, p.kind, p.resource_kind, p.resource_id, p.team_id, p.payload, p.created_at
+       from head h
+       left join page p on true
+      order by p.seq asc`,
     values
   )
-  return events
+  const first = rows[0]
+  const { head, floor } = planeEventHead(first?.floor_seq, first?.max_seq)
+  const events: PlaneEventRow[] = []
+  for (const row of rows) {
+    if (row.seq === null) continue
+    events.push({
+      seq: row.seq,
+      kind: row.kind ?? '',
+      resource_kind: row.resource_kind ?? '',
+      resource_id: row.resource_id ?? '',
+      team_id: row.team_id ?? null,
+      payload: row.payload ?? {},
+      created_at: row.created_at ?? '',
+    })
+  }
+  return { head, floor, events }
 }
 
 export function registerWatch(app: Hono, deps: AdminDeps): void {
@@ -183,25 +224,16 @@ export function registerWatch(app: Hono, deps: AdminDeps): void {
     let delayMs = 100
     let waited = false
     for (;;) {
-      const headInfo = await readPlaneEventHead(deps.pool)
-      if (cursor === null) cursor = headInfo.head
-      if (cursor < headInfo.floor - 1) throw new WatchCursorExpiredError(headInfo.head)
-      let events = await fetchWatchEvents(deps, cursor, kinds, teams)
-      // An empty result may race a retention sweep that deleted rows after
-      // the head read: recheck the floor so a missing event cannot be
-      // silently skipped by advancing the cursor. The recheck only guards the
-      // floor: its head may include an event committed after the fetch above,
-      // so advancing the cursor to it would skip that event.
-      if (events.length === 0) {
-        const after = await readPlaneEventHead(deps.pool)
-        if (cursor < after.floor - 1) throw new WatchCursorExpiredError(after.head)
-      }
+      const snapshot = await readWatchSnapshot(deps, cursor, kinds, teams)
+      if (cursor === null) cursor = snapshot.head
+      if (cursor < snapshot.floor - 1) throw new WatchCursorExpiredError(snapshot.head)
+      let events = snapshot.events
       const lastEvent = events.at(-1)
       const lastSeq = lastEvent === undefined ? undefined : Number(lastEvent.seq)
       const nextCursor =
         events.length === WATCH_PAGE_LIMIT && lastSeq !== undefined
           ? lastSeq
-          : Math.max(cursor, headInfo.head, lastSeq ?? cursor)
+          : Math.max(cursor, snapshot.head, lastSeq ?? cursor)
       if (events.length > 0 || Date.now() >= deadline || signal?.aborted) {
         if (waited) {
           await reauthorizeWatchAfterWait(c, deps)
@@ -216,7 +248,7 @@ export function registerWatch(app: Hono, deps: AdminDeps): void {
           data: { events: events.map(mapPlaneEvent), cursor: nextCursor },
         })
       }
-      cursor = Math.max(cursor, headInfo.head)
+      cursor = Math.max(cursor, snapshot.head)
       waited = true
       await sleepUnlessAborted(delayMs, signal)
       delayMs = Math.min(delayMs * 2, 500)
