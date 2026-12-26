@@ -191,6 +191,13 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * reserves the next epoch for itself. Absent ⇒ the plane refuses a Durable
    * Object failover onto it. */
   'doFailoverFence',
+  /** `WorkerDesired.placementGeneration` is understood: the cell fences
+   * shared object-store Cron leases by the worker's cross-cell placement
+   * generation. An older cell rejects the unknown field via
+   * `deny_unknown_fields` and refuses the WHOLE snapshot, so the plane omits
+   * the field for cells that do not report it; lease handover after a move
+   * then falls back to lease expiry. */
+  'placementGeneration',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

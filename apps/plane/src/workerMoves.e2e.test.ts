@@ -670,6 +670,26 @@ maybe('worker moves between cells e2e', () => {
     const secondCutover = await latestPublication(cellA)
     expect(secondCutover.cause).toBe(`WORKER_MOVE_CUTOVER:${secondMoveId}`)
     expect(desiredWorkerFromEnvelope(secondCutover.envelope, workerId).placementGeneration).toBe(2)
+
+    // A cell that does not report the capability would reject the unknown
+    // field and refuse the whole snapshot, so the plane omits it there.
+    const { placementGeneration: _omitted, ...capsWithoutGeneration } = ALL_CAPS
+    await provisionCell(cellA, capsWithoutGeneration)
+    try {
+      await deployWorker(cellA, name, {
+        versionId: `v-generation-nocap-${suffix}`,
+        label: `generation-nocap-${suffix}`,
+      })
+      const withoutCap = desiredWorkerFromEnvelope(
+        (await latestPublication(cellA)).envelope,
+        workerId
+      )
+      expect(withoutCap).not.toBeNull()
+      expect('placementGeneration' in withoutCap).toBe(false)
+      expect(await generationOf()).toBe(2)
+    } finally {
+      await provisionCell(cellA, ALL_CAPS)
+    }
   })
 
   it('fails on a rejected or expired target publication without moving routing', async () => {

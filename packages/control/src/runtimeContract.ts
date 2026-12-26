@@ -166,6 +166,14 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#1396',
   },
   {
+    // `WorkerDesired.placementGeneration` exists in the pinned runtime but no
+    // ACK bit advertises it yet (becoolme/openflare#1401). Older cells reject
+    // the unknown field, so until a pin bump reports the bit the plane omits
+    // the generation and Cron lease handover falls back to lease expiry.
+    name: 'placementGeneration',
+    issue: 'becoolme/openflare#1401',
+  },
+  {
     // The opt-in node updater container reports this bit along with
     // trainVersion once its runtime-facing integration lands; the plane
     // already refuses NODE_UPGRADE ops unless the cell reports it.
