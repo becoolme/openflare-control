@@ -7,7 +7,9 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Hono } from 'hono'
 import { Pool } from 'pg'
+import { OfControlError } from 'openflare-control'
 import { createSecretsCipher } from './secretsCipher.js'
 import { GIT_DEPLOYMENT_STATUSES, type GitDeploymentStatus } from './gitDeployments.js'
 import {
@@ -20,8 +22,11 @@ import {
   mapGitCommitStatus,
   summarizeGitCommitStatuses,
   sweepGitCommitStatusOutbox,
+  type GitCommitStatusInput,
 } from './gitCommitStatuses.js'
 import { secretContexts } from './secretContexts.js'
+import { registerGitCommitStatuses } from './admin/gitCommitStatuses.js'
+import type { AdminDeps } from './admin/context.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -94,9 +99,17 @@ maybe('commit status outbox', () => {
     expect(delivered).not.toBeNull()
     // The runner mints the GitHub status token from the delivery's installation.
     expect(delivered?.installationId).toBe('424242')
-    await finishGitCommitStatusDelivery(pool, delivered!.statusId, 'runner-a', {
-      delivered: true,
-    })
+    expect(
+      await finishGitCommitStatusDelivery(
+        pool,
+        delivered!.statusId,
+        delivered!.claimId,
+        'runner-a',
+        {
+          delivered: true,
+        }
+      )
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
     const afterDelivery = await pool.query(
       'select status, delivered_digest, payload_digest, attempts from plane_git_commit_statuses'
     )
@@ -126,7 +139,7 @@ maybe('commit status outbox', () => {
     const status = input()
     await enqueueGitCommitStatus(pool, status)
     const delivered = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
-    await finishGitCommitStatusDelivery(pool, delivered!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, delivered!.statusId, delivered!.claimId, 'runner-a', {
       delivered: true,
     })
 
@@ -216,7 +229,7 @@ maybe('commit status outbox', () => {
 
     const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(first?.attempts).toBe(1)
-    await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, first!.statusId, first!.claimId, 'runner-a', {
       delivered: false,
       error: 'forge returned HTTP 503',
       statusCode: 503,
@@ -234,7 +247,7 @@ maybe('commit status outbox', () => {
     )
     const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(second?.attempts).toBe(2)
-    await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
       delivered: false,
       error: 'forge returned HTTP 503',
       statusCode: 503,
@@ -293,8 +306,10 @@ maybe('commit status outbox', () => {
       targetUrl: 'https://console.example.test/apps/web',
     })
     expect(
-      await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', { delivered: true })
-    ).toBe('delivered')
+      await finishGitCommitStatusDelivery(pool, first!.statusId, first!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
     const deliveredPending = await deliveryRow(first!.externalId)
 
     const success = input({
@@ -315,8 +330,10 @@ maybe('commit status outbox', () => {
     const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(second?.statusId).toBe(first!.statusId)
     expect(
-      await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', { delivered: true })
-    ).toBe('delivered')
+      await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
 
     // A repeated success is the same payload: no new attempt and no new row.
     await enqueueGitCommitStatus(pool, success)
@@ -331,9 +348,13 @@ maybe('commit status outbox', () => {
       commitSha: failedCommit,
     })
     const failedPending = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
-    await finishGitCommitStatusDelivery(pool, failedPending!.statusId, 'runner-a', {
-      delivered: true,
-    })
+    await finishGitCommitStatusDelivery(
+      pool,
+      failedPending!.statusId,
+      failedPending!.claimId,
+      'runner-a',
+      { delivered: true }
+    )
     await enqueueGitCommitStatus(pool, {
       ...success,
       commitSha: failedCommit,
@@ -349,8 +370,10 @@ maybe('commit status outbox', () => {
       targetUrl: 'https://console.example.test/apps/web',
     })
     expect(
-      await finishGitCommitStatusDelivery(pool, failed!.statusId, 'runner-a', { delivered: true })
-    ).toBe('delivered')
+      await finishGitCommitStatusDelivery(pool, failed!.statusId, failed!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
   })
 
   it('creates one outbox row for every deployment state', async () => {
@@ -390,12 +413,12 @@ maybe('commit status outbox', () => {
     const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(first?.attempts).toBe(1)
     expect(
-      await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', {
+      await finishGitCommitStatusDelivery(pool, first!.statusId, first!.claimId, 'runner-a', {
         delivered: false,
         error: 'forge returned HTTP 503',
         statusCode: 503,
       })
-    ).toBe('pending')
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'pending' })
 
     const retry = await deliveryRow(first!.externalId)
     expect(retry).toMatchObject({ status: 'pending', attempts: 1, last_status_code: 503 })
@@ -411,11 +434,11 @@ maybe('commit status outbox', () => {
     expect(second?.statusId).toBe(first!.statusId)
     expect(second?.attempts).toBe(2)
     expect(
-      await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', {
+      await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
         delivered: true,
         statusCode: 201,
       })
-    ).toBe('delivered')
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
     expect(
       (await pool.query('select status, delivered_at from plane_git_commit_statuses')).rows[0]
     ).toMatchObject({ status: 'delivered' })
@@ -487,9 +510,15 @@ maybe('commit status outbox', () => {
         expect(delivery.connection?.baseUrl).toBe('https://git.example.test')
         expect(delivery.connection?.token).toBe('forge-token-0123456789abcdef')
       }
-      await finishGitCommitStatusDelivery(pool, delivery.statusId, 'forge-runner', {
-        delivered: true,
-      })
+      await finishGitCommitStatusDelivery(
+        pool,
+        delivery.statusId,
+        delivery.claimId,
+        'forge-runner',
+        {
+          delivered: true,
+        }
+      )
     }
     expect(seen.sort()).toEqual(['gitea', 'gitlab'])
   })
@@ -512,10 +541,399 @@ maybe('commit status outbox', () => {
     expect(timestampMs(row.rows[0].pending_since)).toBe(timestampMs(queued.pending_since))
   })
 
+  it('rejects stale success and failure results in both orders on the same status id', async () => {
+    let scenario = 0
+    for (const staleResult of [{ delivered: true }, { delivered: false, permanent: true }]) {
+      for (const timing of ['before', 'after'] as const) {
+        scenario += 1
+        const pending: GitCommitStatusInput = input({
+          commitSha: sha(),
+          state: 'pending',
+          description: 'deployment queued',
+        })
+        const success: GitCommitStatusInput = {
+          ...pending,
+          state: 'success',
+          description: 'deployment succeeded',
+        }
+        await enqueueGitCommitStatus(pool, pending)
+        const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+        expect(first).not.toBeNull()
+        await enqueueGitCommitStatus(pool, success)
+        const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+        expect(second?.statusId).toBe(first!.statusId)
+        expect(second?.state).toBe('success')
+        expect(second?.claimId).not.toBe(first!.claimId)
+
+        const expectStaleRejected = async () => {
+          const stale = await finishGitCommitStatusDelivery(
+            pool,
+            first!.statusId,
+            first!.claimId,
+            'runner-a',
+            staleResult
+          )
+          expect(stale).toMatchObject({
+            outcome: 'rejected',
+            recorded: false,
+            reason: 'superseded',
+          })
+        }
+
+        if (timing === 'before') {
+          await expectStaleRejected()
+          const inFlight = await deliveryRow(first!.externalId)
+          expect(inFlight).toMatchObject({
+            status: 'sending',
+            state: 'success',
+            claim_id: second!.claimId,
+            attempts: 1,
+          })
+          expect(inFlight?.delivered_digest).toBeNull()
+        }
+
+        const currentResult = staleResult.delivered
+          ? { delivered: false, error: `forge refused ${scenario}`, permanent: true }
+          : { delivered: true }
+        const settled = await finishGitCommitStatusDelivery(
+          pool,
+          second!.statusId,
+          second!.claimId,
+          'runner-a',
+          currentResult
+        )
+        expect(settled).toMatchObject({
+          outcome: 'settled',
+          recorded: true,
+          status: staleResult.delivered ? 'failed' : 'delivered',
+        })
+        if (timing === 'after') await expectStaleRejected()
+
+        const row = await deliveryRow(first!.externalId)
+        expect(row).toMatchObject({
+          status: staleResult.delivered ? 'failed' : 'delivered',
+          state: 'success',
+          claim_id: second!.claimId,
+          attempts: 1,
+        })
+        expect(row?.delivered_digest).toBe(
+          staleResult.delivered ? null : String(row?.payload_digest)
+        )
+      }
+    }
+  })
+
+  it('rejects an expired claim and lets the same runner settle a fresh claim', async () => {
+    await enqueueGitCommitStatus(
+      pool,
+      input({ state: 'success', description: 'deployment succeeded' })
+    )
+    const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(first).not.toBeNull()
+    await pool.query(
+      "update plane_git_commit_statuses set lease_expires_at=now() - interval '1 second' where status_id=$1",
+      [first!.statusId]
+    )
+
+    const expired = await finishGitCommitStatusDelivery(
+      pool,
+      first!.statusId,
+      first!.claimId,
+      'runner-a',
+      { delivered: true }
+    )
+    expect(expired).toMatchObject({ outcome: 'rejected', recorded: false, reason: 'expired' })
+    let row = await deliveryRow(first!.externalId)
+    expect(row).toMatchObject({ status: 'sending', claim_id: first!.claimId })
+    expect(row?.delivered_digest).toBeNull()
+
+    expect(await sweepGitCommitStatusOutbox(pool)).toMatchObject({ reclaimed: 1 })
+    const afterSweep = await finishGitCommitStatusDelivery(
+      pool,
+      first!.statusId,
+      first!.claimId,
+      'runner-a',
+      { delivered: true }
+    )
+    expect(afterSweep).toMatchObject({ outcome: 'rejected', recorded: false })
+
+    const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(second?.statusId).toBe(first!.statusId)
+    expect(second?.claimId).not.toBe(first!.claimId)
+    expect(second?.attempts).toBe(2)
+    expect(
+      await finishGitCommitStatusDelivery(pool, second!.statusId, first!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'rejected', recorded: false, reason: 'superseded' })
+    expect(
+      await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
+    row = await deliveryRow(first!.externalId)
+    expect(row).toMatchObject({ status: 'delivered', attempts: 2, claim_id: second!.claimId })
+    expect(row?.delivered_digest).toBe(row?.payload_digest)
+  })
+
+  it('rebinds claims when a payload returns to a previous state', async () => {
+    const pending: GitCommitStatusInput = input({
+      state: 'pending',
+      description: 'deployment queued',
+    })
+    const success: GitCommitStatusInput = {
+      ...pending,
+      state: 'success',
+      description: 'deployment succeeded',
+    }
+    await enqueueGitCommitStatus(pool, pending)
+    const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    await finishGitCommitStatusDelivery(pool, first!.statusId, first!.claimId, 'runner-a', {
+      delivered: true,
+    })
+    const pendingDigest = (await deliveryRow(first!.externalId))?.delivered_digest
+
+    await enqueueGitCommitStatus(pool, success)
+    const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(second).toMatchObject({ statusId: first!.statusId, state: 'success' })
+    expect(second?.claimId).not.toBe(first!.claimId)
+
+    // Returning to the earlier payload while the newer one is in flight resets
+    // the row and invalidates the newer claim.
+    await enqueueGitCommitStatus(pool, pending)
+    let row = await deliveryRow(first!.externalId)
+    expect(row).toMatchObject({
+      status: 'pending',
+      state: 'pending',
+      attempts: 0,
+      claim_id: null,
+    })
+    expect(row?.delivered_digest).toBe(pendingDigest)
+    expect(
+      await finishGitCommitStatusDelivery(pool, second!.statusId, second!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'rejected', recorded: false })
+    row = await deliveryRow(first!.externalId)
+    expect(row).toMatchObject({ status: 'pending', attempts: 0 })
+    expect(row?.delivered_digest).toBe(pendingDigest)
+
+    const third = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(third?.statusId).toBe(first!.statusId)
+    expect(third?.claimId).not.toBe(second!.claimId)
+    expect(
+      await finishGitCommitStatusDelivery(pool, third!.statusId, third!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
+    row = await deliveryRow(first!.externalId)
+    expect(row?.delivered_digest).toBe(row?.payload_digest)
+
+    // After success was delivered too, returning to pending still queues a new
+    // delivery even though delivered_digest already equals the pending digest.
+    await enqueueGitCommitStatus(pool, success)
+    const fourth = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    await finishGitCommitStatusDelivery(pool, fourth!.statusId, fourth!.claimId, 'runner-a', {
+      delivered: true,
+    })
+    const successDigest = (await deliveryRow(first!.externalId))?.delivered_digest
+    expect(successDigest).not.toBe(pendingDigest)
+    await enqueueGitCommitStatus(pool, pending)
+    row = await deliveryRow(first!.externalId)
+    expect(row).toMatchObject({
+      status: 'pending',
+      state: 'pending',
+      attempts: 0,
+      claim_id: null,
+    })
+    expect(row?.delivered_digest).toBe(successDigest)
+    expect(row?.payload_digest).toBe(pendingDigest)
+    const fifth = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(fifth?.claimId).not.toBe(third!.claimId)
+    expect(
+      await finishGitCommitStatusDelivery(pool, fifth!.statusId, fifth!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
+  })
+
+  it('preserves idempotent retries of an already recorded result', async () => {
+    await enqueueGitCommitStatus(pool, input())
+    const claimed = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(
+      await finishGitCommitStatusDelivery(pool, claimed!.statusId, claimed!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'delivered' })
+    const deliveredRow = await deliveryRow(claimed!.externalId)
+    expect(
+      await finishGitCommitStatusDelivery(pool, claimed!.statusId, claimed!.claimId, 'runner-a', {
+        delivered: true,
+      })
+    ).toMatchObject({ outcome: 'replayed', recorded: false, status: 'delivered' })
+    expect(await deliveryRow(claimed!.externalId)).toMatchObject({
+      status: 'delivered',
+      attempts: 1,
+      delivered_at: deliveredRow?.delivered_at,
+    })
+
+    await enqueueGitCommitStatus(
+      pool,
+      input({
+        commitSha: claimed!.commitSha,
+        state: 'success',
+        description: 'deployment succeeded',
+      })
+    )
+    const failedClaim = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(
+      await finishGitCommitStatusDelivery(
+        pool,
+        failedClaim!.statusId,
+        failedClaim!.claimId,
+        'runner-a',
+        { delivered: false, error: 'forge rejected token', permanent: true }
+      )
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'failed' })
+    expect(
+      await finishGitCommitStatusDelivery(
+        pool,
+        failedClaim!.statusId,
+        failedClaim!.claimId,
+        'runner-a',
+        { delivered: false, error: 'forge rejected token', permanent: true }
+      )
+    ).toMatchObject({ outcome: 'replayed', recorded: false, status: 'failed' })
+    expect(await deliveryRow(claimed!.externalId)).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+    })
+
+    await enqueueGitCommitStatus(
+      pool,
+      input({
+        commitSha: claimed!.commitSha,
+        state: 'error',
+        description: 'deployment errored',
+      })
+    )
+    const retryClaim = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(
+      await finishGitCommitStatusDelivery(
+        pool,
+        retryClaim!.statusId,
+        retryClaim!.claimId,
+        'runner-a',
+        { delivered: false, error: 'forge returned HTTP 503', statusCode: 503 }
+      )
+    ).toMatchObject({ outcome: 'settled', recorded: true, status: 'pending' })
+    const pendingRow = await deliveryRow(claimed!.externalId)
+    expect(
+      await finishGitCommitStatusDelivery(
+        pool,
+        retryClaim!.statusId,
+        retryClaim!.claimId,
+        'runner-a',
+        { delivered: false, error: 'forge returned HTTP 503', statusCode: 503 }
+      )
+    ).toMatchObject({ outcome: 'replayed', recorded: false, status: 'pending' })
+    expect(await deliveryRow(claimed!.externalId)).toMatchObject({
+      status: 'pending',
+      attempts: 1,
+      next_attempt_at: pendingRow?.next_attempt_at,
+    })
+  })
+
+  it('requires the claim identity on the result route and rejects stale claims', async () => {
+    const app = new Hono()
+    app.onError((error, c) => {
+      if (error instanceof OfControlError) {
+        return c.json(
+          { error: { code: error.errorCode, message: error.message } },
+          error.status as 400
+        )
+      }
+      return c.json({ error: { code: 'INTERNAL_ERROR' } }, 500)
+    })
+    registerGitCommitStatuses(app, {
+      pool,
+      secrets: createSecretsCipher(CIPHER_KEY),
+    } as unknown as AdminDeps)
+    interface RouteResponse {
+      data?: { delivery: { statusId: string; claimId: string } }
+      error?: { code?: string }
+    }
+    const post = async (path: string, body: unknown) => {
+      const response = await app.request(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return { status: response.status, body: (await response.json()) as RouteResponse }
+    }
+
+    const pending = input({ state: 'pending', description: 'deployment queued' })
+    await enqueueGitCommitStatus(pool, pending)
+    const firstClaim = await post('/api/internal/git-deploy/commit-statuses/claim', {
+      runnerId: 'runner-a',
+    })
+    const first = firstClaim.body.data!.delivery
+    expect(first.claimId).toMatch(/^cl[a-z0-9]{32}$/)
+    await enqueueGitCommitStatus(pool, {
+      ...pending,
+      state: 'success',
+      description: 'deployment succeeded',
+    })
+    const secondClaim = await post('/api/internal/git-deploy/commit-statuses/claim', {
+      runnerId: 'runner-a',
+    })
+    const second = secondClaim.body.data!.delivery
+    expect(second.statusId).toBe(first.statusId)
+    expect(second.claimId).not.toBe(first.claimId)
+
+    const resultPath = `/api/internal/git-deploy/commit-statuses/${first.statusId}/result`
+    expect((await post(resultPath, { runnerId: 'runner-a', delivered: true })).status).toBe(400)
+    const stale = await post(resultPath, {
+      runnerId: 'runner-a',
+      claimId: first.claimId,
+      delivered: true,
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.body.error?.code).toBe('OF_GIT_STATUS_CLAIM_REJECTED')
+
+    const settled = await post(resultPath, {
+      runnerId: 'runner-a',
+      claimId: second.claimId,
+      delivered: true,
+    })
+    expect(settled).toMatchObject({
+      status: 200,
+      body: { data: { status: 'delivered', recorded: true } },
+    })
+    const replay = await post(resultPath, {
+      runnerId: 'runner-a',
+      claimId: second.claimId,
+      delivered: true,
+    })
+    expect(replay).toMatchObject({
+      status: 200,
+      body: { data: { status: 'delivered', recorded: false } },
+    })
+    expect(
+      (
+        await post(resultPath, {
+          runnerId: 'runner-a',
+          claimId: first.claimId,
+          delivered: true,
+        })
+      ).status
+    ).toBe(409)
+  })
+
   it('surfaces delivery state and a count summary for the deployment detail view', async () => {
     await enqueueGitCommitStatus(pool, input())
     const claimed = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
-    await finishGitCommitStatusDelivery(pool, claimed!.statusId, 'runner-a', {
+    await finishGitCommitStatusDelivery(pool, claimed!.statusId, claimed!.claimId, 'runner-a', {
       delivered: false,
       error: 'forge unavailable',
       permanent: true,
