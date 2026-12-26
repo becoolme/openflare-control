@@ -25,6 +25,8 @@ const EXEMPT: Record<string, string> = {
     'A warning that appears only when an alert fires; a placeholder would announce a problem.',
   'app/components/shell/SideNav.vue':
     'Feature entries join the menu once installation state resolves; the rest of it works meanwhile.',
+  'app/components/shell/WayForward.vue':
+    'Suggested pages follow installation state as it resolves; the search button works meanwhile.',
   'app/components/R2PublicAccessDialog.vue':
     'Re-reads the bucket after a change; the dialog already shows it and is disabled while busy.',
   'app/components/WorkerObservabilitySettings.vue':

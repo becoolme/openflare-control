@@ -23,6 +23,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepStuckJobs } from './jobSweeper.js'
+import { WorkerMoveDoFailoverInactiveError, startWorkerMove } from './workerMoves.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -184,14 +185,19 @@ maybe('durable object failover e2e', () => {
 
   async function latestPublication(cellId: string): Promise<any | null> {
     const { rows } = await pool.query(
-      `select revision, payload_digest, envelope_digest, ack_status, cause
+      `select revision, payload_digest, envelope_digest, ack_status, cause, envelope
          from plane_publications where cell_id=$1 order by revision desc limit 1`,
       [cellId]
     )
     return rows[0] ?? null
   }
 
-  async function ackPublication(cellId: string, publication: any, partial = false) {
+  async function ackPublication(
+    cellId: string,
+    publication: any,
+    partial = false,
+    workerId?: string
+  ) {
     const acked = await call('POST', `/api/internal/clusters/${cellId}/of/desired/ack`, {
       revision: Number(publication.revision),
       payloadDigest: publication.payload_digest,
@@ -202,7 +208,12 @@ maybe('durable object failover e2e', () => {
             status: 'PARTIAL',
             reason: 'tenant-failed',
             tenantFailures: [
-              { tenant: team, code: 'do-placement', detail: 'placement: lease held' },
+              {
+                tenant: team,
+                ...(workerId ? { workerIds: [workerId] } : {}),
+                code: 'launch-failed',
+                detail: 'do-placement-unavailable',
+              },
             ],
           }
         : { status: 'APPLIED' }),
@@ -236,7 +247,7 @@ maybe('durable object failover e2e', () => {
     expect(started.state).toBe('MOVING')
     const targetPub = await latestPublication(target)
     expect(targetPub.cause).toBe(`WORKER_MOVE_TARGET:${started.moveId}`)
-    await ackPublication(target, targetPub, true)
+    await ackPublication(target, targetPub, true, workerId)
     const fencing = await status(started.failoverId)
     expect(fencing.state).toBe('FENCING')
     expect(fencing.classes.map((entry: any) => entry.className)).toEqual(classNames)
@@ -265,7 +276,13 @@ maybe('durable object failover e2e', () => {
   }
 
   async function markLost(cellId: string) {
-    await pool.query(`update plane_cells set status='LOST' where cell_id=$1`, [cellId])
+    await pool.query(
+      `update plane_cells
+          set status='LOST', lost_generation=lost_generation+1,
+              lost_reason='test loss', lost_declared_by='test', lost_declared_at=now()
+        where cell_id=$1`,
+      [cellId]
+    )
   }
 
   beforeAll(async () => {
@@ -291,7 +308,12 @@ maybe('durable object failover e2e', () => {
   })
 
   afterEach(async () => {
-    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+    await pool.query(
+      `update plane_cells
+          set status='ACTIVE', lost_reason=null, lost_declared_by=null, lost_declared_at=null
+        where cell_id=$1`,
+      [lost]
+    )
   })
 
   afterAll(async () => {
@@ -377,6 +399,79 @@ maybe('durable object failover e2e', () => {
     ).toBe(0)
   })
 
+  it('does not start a move after its failover has been settled', async () => {
+    const workerId = await deployDoWorker(lost, 'settled-start', ['Room'])
+    await markLost(lost)
+    const failoverId = `dof_settled_${suffix}`
+    const moveId = `wmv_settled_${suffix}`
+    await pool.query(
+      `insert into plane_do_failovers
+         (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
+          state, source_lost_generation, finished_at)
+       values ($1,$2,$3,$4,$5,$6,'FAILED',1,now())`,
+      [failoverId, workerId, team, 'settled-start', lost, target]
+    )
+
+    await expect(
+      startWorkerMove(
+        { pool, signing },
+        {
+          sourceCellId: lost,
+          targetCellId: target,
+          teamId: team,
+          name: 'settled-start',
+          moveId,
+          idempotencyKey: `settled-${suffix}`,
+          actor: { kind: 'system', id: 'test' },
+          doFailoverId: failoverId,
+        }
+      )
+    ).rejects.toBeInstanceOf(WorkerMoveDoFailoverInactiveError)
+
+    const generation = await pool.query(
+      'select lost_generation from plane_cells where cell_id=$1',
+      [lost]
+    )
+    const staleFailoverId = `dof_stale_${suffix}`
+    await pool.query(
+      `insert into plane_do_failovers
+         (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
+          state, source_lost_generation)
+       values ($1,$2,$3,$4,$5,$6,'MOVING',$7)`,
+      [
+        staleFailoverId,
+        workerId,
+        team,
+        'settled-start',
+        lost,
+        target,
+        Number(generation.rows[0].lost_generation) - 1,
+      ]
+    )
+    await expect(
+      startWorkerMove(
+        { pool, signing },
+        {
+          sourceCellId: lost,
+          targetCellId: target,
+          teamId: team,
+          name: 'settled-start',
+          moveId: `wmv_stale_${suffix}`,
+          idempotencyKey: `stale-${suffix}`,
+          actor: { kind: 'system', id: 'test' },
+          doFailoverId: staleFailoverId,
+        }
+      )
+    ).rejects.toBeInstanceOf(WorkerMoveDoFailoverInactiveError)
+    expect(await moveCount(workerId)).toBe(0)
+    await pool.query(
+      `update plane_do_failovers
+          set state='FAILED', finished_at=now(), updated_at=now()
+        where failover_id=$1`,
+      [staleFailoverId]
+    )
+  })
+
   it('moves the Worker at once and finishes without fences when the target takes over', async () => {
     const workerId = await deployDoWorker(lost, 'chat', ['Lobby', 'Room'])
     await markLost(lost)
@@ -423,6 +518,163 @@ maybe('durable object failover e2e', () => {
     expect(await fenceOps(target, workerId)).toEqual([])
     expect(await workerCell(workerId)).toBe(target)
     expect((await call('GET', `/api/v1/worker-moves/${moveId}`)).body.data.state).toBe('DONE')
+  })
+
+  it('withdraws a pending move atomically when the source cell is readmitted', async () => {
+    const workerId = await deployDoWorker(lost, 'readmit-moving', ['Room'])
+    await markLost(lost)
+    const started = await startFailover('readmit-moving')
+    expect(started.state).toBe('MOVING')
+    expect((await call('GET', `/api/v1/worker-moves/${started.moveId}`)).body.data.state).toBe(
+      'PENDING'
+    )
+
+    const readmitted = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect(readmitted.body.data.publicationRevision).toEqual(expect.any(Number))
+
+    const failed = await status(started.failoverId)
+    expect(failed).toMatchObject({ state: 'FAILED', failedClass: null })
+    expect(failed.reason).toContain('Source cell was readmitted')
+    const move = await call('GET', `/api/v1/worker-moves/${started.moveId}`)
+    expect(move.body.data).toMatchObject({ state: 'FAILED' })
+    expect(move.body.data.reason).toContain('Source cell was readmitted')
+    expect(await workerCell(workerId)).toBe(lost)
+    expect(await fenceOps(target, workerId)).toEqual([])
+
+    const cleanup = await latestPublication(target)
+    expect(cleanup.cause).toBe(`WORKER_MOVE_ABORT:${started.moveId}`)
+    const targetWorkerIds = (cleanup.envelope.payload.tenants ?? []).flatMap((tenant: any) =>
+      (tenant.workers ?? []).map((worker: any) => worker.workerId)
+    )
+    expect(targetWorkerIds).not.toContain(workerId)
+  })
+
+  it('invalidates an undelivered fence atomically when the source cell is readmitted', async () => {
+    const { workerId, failoverId, moveId, fencing } = await startFencing('readmit-fencing', [
+      'Room',
+    ])
+    const opId = fencing.classes[0].opId as string
+
+    const readmitted = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect((await status(failoverId)).state).toBe('FAILED')
+    expect((await call('GET', `/api/v1/worker-moves/${moveId}`)).body.data.state).toBe('FAILED')
+    const invalidated = await pool.query('select status,error from plane_cell_ops where id=$1', [
+      opId,
+    ])
+    expect(invalidated.rows[0]).toMatchObject({ status: 'EXPIRED' })
+    expect(invalidated.rows[0].error).toContain('invalidated: durable object failover ended')
+    expect(await workerCell(workerId)).toBe(lost)
+  })
+
+  it('does not fence on an unrelated partial target publication', async () => {
+    const workerId = await deployDoWorker(lost, 'unrelated-partial', ['Room'])
+    await markLost(lost)
+    const started = await startFailover('unrelated-partial')
+    const movePub = await latestPublication(target)
+    expect(movePub.cause).toBe(`WORKER_MOVE_TARGET:${started.moveId}`)
+
+    // A later target-wide publication can be PARTIAL for reasons that have
+    // nothing to do with this failover. The move reconciler tracks it, but
+    // the failover must still require evidence from its own move publication.
+    await deployDoWorker(target, 'plain-target', [])
+    const unrelatedPub = await latestPublication(target)
+    expect(unrelatedPub.cause).not.toBe(`WORKER_MOVE_TARGET:${started.moveId}`)
+    await ackPublication(target, unrelatedPub, true)
+
+    const waiting = await status(started.failoverId)
+    expect(waiting.state).toBe('MOVING')
+    expect(await fenceOps(target, workerId)).toEqual([])
+    const tracked = await pool.query(
+      'select target_publication_revision from plane_worker_moves where move_id=$1',
+      [started.moveId]
+    )
+    expect(Number(tracked.rows[0].target_publication_revision)).toBe(Number(unrelatedPub.revision))
+
+    // The active run is invalidated before the source may serve again.
+    const readmitted = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect((await status(started.failoverId)).state).toBe('FAILED')
+  })
+
+  it('does not fence a run admitted for an earlier loss generation', async () => {
+    const workerId = await deployDoWorker(lost, 'old-generation', ['Room'])
+    await markLost(lost)
+    const started = await startFailover('old-generation')
+    const movePub = await latestPublication(target)
+    expect(movePub.cause).toBe(`WORKER_MOVE_TARGET:${started.moveId}`)
+    await ackPublication(target, movePub, true, workerId)
+
+    // Simulate the narrow race/legacy shape the generation guard exists for:
+    // the run is still active although its original loss declaration ended,
+    // and the cell has since been declared lost again. The evidence is real,
+    // but it belongs to the earlier declaration and must not fence it.
+    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+    await markLost(lost)
+
+    const stale = await status(started.failoverId)
+    expect(stale.state).toBe('FAILED')
+    expect(stale.reason).toContain('Source cell was readmitted')
+    const move = await call('GET', `/api/v1/worker-moves/${started.moveId}`)
+    expect(move.body.data.state).toBe('FAILED')
+    expect(await fenceOps(target, workerId)).toEqual([])
+
+    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+  })
+
+  it('blocks readmission while a delivered fence can execute, then permits a fresh loss', async () => {
+    const { workerId, failoverId, fencing } = await startFencing('reloss', ['Room'])
+    const opId = fencing.classes[0].opId as string
+    await pulledSeq(target, opId)
+
+    const blocked = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(blocked.status, JSON.stringify(blocked.body)).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_CELL_DO_FAILOVER_FENCE_ACTIVE')
+    expect((await status(failoverId)).state).toBe('FENCING')
+
+    // Once the signed payload deadline plus execution grace has passed, an
+    // in-memory copy can no longer start. Readmission invalidates the ledger
+    // copy and withdraws the first loss declaration's move.
+    await pool.query(
+      `update plane_cell_ops set expires_at=now() - interval '21 minutes' where id=$1`,
+      [opId]
+    )
+    const readmitted = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect((await status(failoverId)).state).toBe('FAILED')
+    const invalidated = await pool.query('select status,error from plane_cell_ops where id=$1', [
+      opId,
+    ])
+    expect(invalidated.rows[0].status).toBe('EXPIRED')
+    expect(invalidated.rows[0].error).toContain('invalidated: durable object failover ended')
+
+    // A second loss is a new declaration generation. It admits a fresh run;
+    // the expired first fence plays no part in it.
+    const firstGeneration = await pool.query(
+      'select source_lost_generation from plane_do_failovers where failover_id=$1',
+      [failoverId]
+    )
+    await markLost(lost)
+    const restarted = await startFailover('reloss')
+    expect(restarted.failoverId).not.toBe(failoverId)
+    const secondGeneration = await pool.query(
+      'select source_lost_generation from plane_do_failovers where failover_id=$1',
+      [restarted.failoverId]
+    )
+    expect(Number(secondGeneration.rows[0].source_lost_generation)).toBeGreaterThan(
+      Number(firstGeneration.rows[0].source_lost_generation)
+    )
+    const secondPub = await latestPublication(target)
+    expect(secondPub.cause).toBe(`WORKER_MOVE_TARGET:${restarted.moveId}`)
+    await ackPublication(target, secondPub, true, workerId)
+    expect((await status(restarted.failoverId)).state).toBe('FENCING')
+    expect((await fenceOps(target, workerId)).some((op) => op.id !== opId)).toBe(true)
+
+    // Leave no active run behind for the shared sweeper tests.
+    const cleared = await call('PUT', `/api/v1/cells/${lost}/status`, { status: 'ACTIVE' })
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
+    expect((await status(restarted.failoverId)).state).toBe('FAILED')
   })
 
   it('fences every class once the target applies partially, then finishes the move', async () => {
@@ -508,7 +760,7 @@ maybe('durable object failover e2e', () => {
     expect(retry.failoverId).not.toBe(failoverId)
     expect(retry.state).toBe('MOVING')
     expect(retry.moveId).not.toBe(moveId)
-    await ackPublication(target, await latestPublication(target), true)
+    await ackPublication(target, await latestPublication(target), true, workerId)
     const fencingAgain = await status(retry.failoverId)
     await ackOp(target, fencingAgain.classes[0].opId, {
       status: 'FAILED',
@@ -526,7 +778,7 @@ maybe('durable object failover e2e', () => {
       (await pool.query('select state from plane_do_failovers where failover_id=$1', [failoverId]))
         .rows[0].state
     const targetPub = await latestPublication(target)
-    await ackPublication(target, targetPub, true)
+    await ackPublication(target, targetPub, true, workerId)
     await sweepStuckJobs(pool, { workerMoveSigning: signing })
     expect(await state()).toBe('FENCING')
     const [op] = await fenceOps(target, workerId)

@@ -162,9 +162,6 @@
     "components/SettingsPlatform.vue": {
       "raw-error-text": 10
     },
-    "components/shell/TopBar.vue": {
-      "raw-enum-text": 1
-    },
     "components/StandalonePublicAccess.vue": {
       "operator-hint": 1
     },

@@ -202,6 +202,84 @@ maybe('applySchema', () => {
     }
   })
 
+  it('backfills Durable Object failover loss generations on upgrade', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const schema = `do_loss_upgrade_${suffix}`
+    await pool.query(`create schema ${schema}`)
+    const upgradePool = new Pool({
+      connectionString: url,
+      options: `-c search_path=${schema},public`,
+    })
+    try {
+      await upgradePool.query(`
+        create table plane_cells (
+          cell_id text primary key,
+          cluster_id text not null unique,
+          revision bigint not null default 0 check (revision >= 0),
+          capabilities jsonb,
+          created_at timestamptz not null default now(),
+          status text not null default 'ACTIVE',
+          lost_reason text,
+          lost_declared_by text,
+          lost_declared_at timestamptz
+        );
+        create table plane_do_failovers (
+          failover_id text primary key,
+          worker_id text not null,
+          team_id text not null,
+          worker_name text not null,
+          source_cell_id text not null,
+          target_cell_id text not null,
+          state text not null default 'MOVING'
+            check (state in ('MOVING','FENCING','DONE','FAILED')),
+          reason text,
+          failed_class text,
+          move_id text,
+          idempotency_key text,
+          actor_kind text,
+          actor_id text,
+          submitter_kind text,
+          submitter_id text,
+          submitter_label text,
+          created_at timestamptz not null default now(),
+          updated_at timestamptz not null default now(),
+          finished_at timestamptz
+        );
+        insert into plane_cells (cell_id, cluster_id, status, lost_declared_at)
+        values ('src', 'src', 'LOST', '2026-01-01T00:00:00Z');
+        insert into plane_do_failovers
+          (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id, created_at)
+        values
+          ('dof_after', 'team:after', 'team', 'after', 'src', 'tgt', '2026-01-02T00:00:00Z'),
+          ('dof_before', 'team:before', 'team', 'before', 'src', 'tgt', '2025-12-31T00:00:00Z');
+      `)
+
+      await applySchema(upgradePool)
+
+      const cell = await upgradePool.query(
+        'select lost_generation from plane_cells where cell_id=$1',
+        ['src']
+      )
+      expect(cell.rows[0]?.lost_generation).toBe('0')
+      const rows = await upgradePool.query(
+        `select failover_id, source_lost_generation from plane_do_failovers order by failover_id`
+      )
+      expect(rows.rows).toEqual([
+        { failover_id: 'dof_after', source_lost_generation: '0' },
+        { failover_id: 'dof_before', source_lost_generation: null },
+      ])
+      const column = await upgradePool.query(
+        `select is_nullable, column_default from information_schema.columns
+          where table_schema=$1 and table_name='plane_cells' and column_name='lost_generation'`,
+        [schema]
+      )
+      expect(column.rows[0]).toMatchObject({ is_nullable: 'NO', column_default: '0' })
+    } finally {
+      await upgradePool.end().catch(() => undefined)
+      await pool.query(`drop schema if exists ${schema} cascade`)
+    }
+  })
+
   it('increments worker placement generation on any cell update without allowing a decrease', async () => {
     await applySchema(pool)
     const suffix = Math.random().toString(16).slice(2, 10)
