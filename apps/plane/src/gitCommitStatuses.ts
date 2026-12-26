@@ -141,6 +141,8 @@ export interface GitCommitStatusInput {
 
 export interface GitCommitStatusDeliveryRow {
   statusId: string
+  /** Fresh identity of this claim; required to report its delivery result. */
+  claimId: string
   externalId: string
   provider: string
   repoOwner: string
@@ -299,6 +301,10 @@ function newStatusId(): string {
   return `cs${randomBytes(12).toString('hex')}`
 }
 
+function newClaimId(): string {
+  return `cl${randomBytes(16).toString('hex')}`
+}
+
 /**
  * Enqueue or refresh one status row. A row whose payload digest is unchanged
  * is left alone (including its delivered/failed state), so reconciler passes
@@ -337,6 +343,7 @@ export async function enqueueGitCommitStatus(
        attempts = 0,
        next_attempt_at = now(),
        lease_expires_at = null,
+       claim_id = null,
        runner_id = null,
        last_error = null,
        last_status_code = null,
@@ -530,6 +537,7 @@ export async function claimNextGitCommitStatusDelivery(
   const forgeProviders = options.connectionCipher
     ? providers.filter((provider) => provider !== 'github')
     : []
+  const claimId = newClaimId()
   const claimed = await pool.query(
     `with due as (
        select status_id from plane_git_commit_statuses
@@ -540,15 +548,17 @@ export async function claimNextGitCommitStatusDelivery(
         for update skip locked)
      update plane_git_commit_statuses s
         set status = 'sending', attempts = s.attempts + 1, updated_at = now(),
-            runner_id = $1, lease_expires_at = now() + make_interval(secs => $2::int)
+            runner_id = $1, lease_expires_at = now() + make_interval(secs => $2::int),
+            claim_id = $4
        from due where s.status_id = due.status_id
      returning s.*`,
-    [runnerId, Math.ceil(LEASE_MS / 1000), forgeProviders]
+    [runnerId, Math.ceil(LEASE_MS / 1000), forgeProviders, claimId]
   )
   const row = claimed.rows[0] as SqlRow | undefined
   if (!row) return null
   const delivery: GitCommitStatusDelivery = {
     statusId: text(row.status_id),
+    claimId: text(row.claim_id),
     externalId: text(row.external_id),
     provider: text(row.provider),
     repoOwner: text(row.repo_owner),
@@ -593,61 +603,93 @@ function truncateError(textValue: string | null | undefined): string | null {
   return textValue.length > 500 ? `${textValue.slice(0, 500)}…` : textValue
 }
 
+export type GitCommitStatusFinishOutcome =
+  | { outcome: 'settled'; recorded: true; status: 'delivered' | 'failed' | 'pending' }
+  | { outcome: 'replayed'; recorded: false; status: 'delivered' | 'failed' | 'pending' }
+  | { outcome: 'not_found'; recorded: false; status: null }
+  | {
+      outcome: 'rejected'
+      recorded: false
+      status: string
+      reason: 'superseded' | 'expired' | 'runner_mismatch'
+    }
+
 /**
- * Record a claimed delivery. A failed attempt retries with exponential
- * backoff until `max_attempts` or a permanent failure. Returns the resulting
- * row status.
+ * Record the result of one exact claim. The update can only settle the row
+ * while that claim is still current, belongs to this runner and holds an
+ * unexpired lease. A result replayed for the claim that already settled the
+ * row is idempotent; a superseded, expired or foreign claim is rejected.
+ * A failed attempt retries with exponential backoff until `max_attempts` or
+ * a permanent failure.
  */
 export async function finishGitCommitStatusDelivery(
   db: Queryable,
   statusId: string,
+  claimId: string,
   runnerId: string,
   result: GitCommitStatusDeliveryResult
-): Promise<'delivered' | 'failed' | 'pending' | 'sending'> {
+): Promise<GitCommitStatusFinishOutcome> {
   if (result.delivered) {
     const { rows } = await db.query(
       `update plane_git_commit_statuses
           set status='delivered', delivered_digest=payload_digest, delivered_at=now(),
-              lease_expires_at=null, last_error=null, last_status_code=$3, updated_at=now()
-        where status_id=$1 and runner_id=$2 and status='sending'
+              lease_expires_at=null, last_error=null, last_status_code=$4, updated_at=now()
+        where status_id=$1 and claim_id=$2 and runner_id=$3 and status='sending'
+          and lease_expires_at > now()
         returning status`,
-      [statusId, runnerId, result.statusCode ?? null]
+      [statusId, claimId, runnerId, result.statusCode ?? null]
     )
-    return (text(rows[0]?.status) || 'sending') as 'delivered' | 'sending'
+    if (rows[0]) return { outcome: 'settled', recorded: true, status: 'delivered' }
+  } else {
+    const { rows } = await db.query(
+      `update plane_git_commit_statuses
+          set status = case
+                when $4::boolean or attempts >= max_attempts then 'failed'
+                else 'pending'
+              end,
+              next_attempt_at = now() + make_interval(secs => least($5::int, $6::int * power(2, greatest(attempts - 1, 0)))::int),
+              lease_expires_at=null, last_error=$7, last_status_code=$8, updated_at=now()
+        where status_id=$1 and claim_id=$2 and runner_id=$3 and status='sending'
+          and lease_expires_at > now()
+        returning status`,
+      [
+        statusId,
+        claimId,
+        runnerId,
+        result.permanent === true,
+        MAX_BACKOFF_S,
+        BASE_BACKOFF_S,
+        truncateError(result.error) ?? 'delivery failed',
+        result.statusCode ?? null,
+      ]
+    )
+    const status = text(rows[0]?.status)
+    if (status === 'failed' || status === 'pending') {
+      return { outcome: 'settled', recorded: true, status }
+    }
   }
-  const { rows } = await db.query(
-    `update plane_git_commit_statuses
-        set status = case
-              when $3::boolean or attempts >= max_attempts then 'failed'
-              else 'pending'
-            end,
-            next_attempt_at = now() + make_interval(secs => least($4::int, $5::int * power(2, greatest(attempts - 1, 0)))::int),
-            lease_expires_at=null, last_error=$6, last_status_code=$7, updated_at=now()
-      where status_id=$1 and runner_id=$2 and status='sending'
-      returning status`,
-    [
-      statusId,
-      runnerId,
-      result.permanent === true,
-      MAX_BACKOFF_S,
-      BASE_BACKOFF_S,
-      truncateError(result.error) ?? 'delivery failed',
-      result.statusCode ?? null,
-    ]
-  )
-  return (text(rows[0]?.status) || 'failed') as 'failed' | 'pending'
-}
 
-/** Whether a delivery row is currently claimed (used by route idempotency). */
-export async function gitCommitStatusDeliveryStatus(
-  db: Queryable,
-  statusId: string
-): Promise<string | null> {
   const { rows } = await db.query(
-    'select status from plane_git_commit_statuses where status_id=$1',
+    `select status, claim_id, runner_id from plane_git_commit_statuses where status_id=$1`,
     [statusId]
   )
-  return rows[0] ? text(rows[0].status) : null
+  const row = rows[0] as SqlRow | undefined
+  if (!row) return { outcome: 'not_found', recorded: false, status: null }
+  const status = text(row.status)
+  const currentClaim = nullableText(row.claim_id)
+  const currentRunner = nullableText(row.runner_id)
+  if (currentClaim === claimId && currentRunner === runnerId) {
+    if (status === 'delivered' || status === 'failed' || status === 'pending') {
+      return { outcome: 'replayed', recorded: false, status }
+    }
+    // The row is still sending under this claim but the lease predicate above
+    // refused it, so the lease expired (or was swept while we raced).
+    return { outcome: 'rejected', recorded: false, status, reason: 'expired' }
+  }
+  if (status === 'sending' && currentClaim === claimId) {
+    return { outcome: 'rejected', recorded: false, status, reason: 'runner_mismatch' }
+  }
+  return { outcome: 'rejected', recorded: false, status, reason: 'superseded' }
 }
 
 export interface CommitStatusSweepResult {
@@ -665,7 +707,7 @@ export async function sweepGitCommitStatusOutbox(db: Queryable): Promise<CommitS
     `update plane_git_commit_statuses
         set status = case when attempts >= max_attempts then 'failed' else 'pending' end,
             last_error = coalesce(last_error, 'delivery lease expired'),
-            lease_expires_at = null, next_attempt_at = now(), updated_at = now()
+            lease_expires_at = null, claim_id = null, next_attempt_at = now(), updated_at = now()
       where status = 'sending' and lease_expires_at < now()`
   )
   const expired = await db.query(

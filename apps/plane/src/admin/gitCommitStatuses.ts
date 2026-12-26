@@ -5,7 +5,6 @@ import { OfControlError } from 'openflare-control'
 import {
   claimNextGitCommitStatusDelivery,
   finishGitCommitStatusDelivery,
-  gitCommitStatusDeliveryStatus,
   mapGitCommitStatus,
   summarizeGitCommitStatuses,
   type GitCommitStatusDto,
@@ -19,6 +18,7 @@ const claimBody = z.object({ runnerId }).strict()
 const resultBody = z
   .object({
     runnerId,
+    claimId: z.string().regex(/^cl[a-z0-9]{32}$/),
     delivered: z.boolean(),
     error: z.string().max(1000).optional(),
     statusCode: z.number().int().min(0).max(599).optional(),
@@ -73,21 +73,32 @@ export function registerGitCommitStatuses(app: Hono, deps: AdminDeps): void {
   app.post('/api/internal/git-deploy/commit-statuses/:statusId/result', async (c) => {
     const id = parse(statusId, c.req.param('statusId'))
     const body = parse(resultBody, await readJson(c, 16 * 1024))
-    const current = await gitCommitStatusDeliveryStatus(deps.pool, id)
-    if (current === null) {
+    const finished = await finishGitCommitStatusDelivery(
+      deps.pool,
+      id,
+      body.claimId,
+      body.runnerId,
+      {
+        delivered: body.delivered,
+        error: body.error,
+        statusCode: body.statusCode,
+        permanent: body.permanent,
+      }
+    )
+    if (finished.outcome === 'not_found') {
       throw new OfControlError(404, 'Commit status delivery not found', 'OF_GIT_STATUS_NOT_FOUND')
     }
-    // A lost success response makes the runner replay its result. The row is
-    // already terminal, so report it without applying the outcome twice.
-    if (current !== 'sending') {
-      return c.json({ data: { status: current, recorded: false } })
+    if (finished.outcome === 'rejected') {
+      throw new OfControlError(
+        409,
+        `Commit status claim is no longer active (${finished.reason})`,
+        'OF_GIT_STATUS_CLAIM_REJECTED'
+      )
     }
-    const status = await finishGitCommitStatusDelivery(deps.pool, id, body.runnerId, {
-      delivered: body.delivered,
-      error: body.error,
-      statusCode: body.statusCode,
-      permanent: body.permanent,
+    // A lost success response makes the runner replay its recorded result with
+    // the same claim identity; report it without applying the outcome twice.
+    return c.json({
+      data: { status: finished.status, recorded: finished.recorded },
     })
-    return c.json({ data: { status, recorded: true } })
   })
 }

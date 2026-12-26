@@ -4993,6 +4993,7 @@ create table if not exists plane_git_commit_statuses (
   max_attempts integer not null default 8 check (max_attempts between 1 and 100),
   next_attempt_at timestamptz not null default now(),
   lease_expires_at timestamptz,
+  claim_id text check (claim_id is null or claim_id ~ '^cl[a-z0-9]{32}$'),
   runner_id text check (runner_id is null or length(runner_id) <= 128),
   last_error text check (last_error is null or length(last_error) <= 1000),
   last_status_code integer check (last_status_code is null or last_status_code between 0 and 599),
@@ -5004,6 +5005,18 @@ create index if not exists plane_git_commit_statuses_due
   on plane_git_commit_statuses (status, next_attempt_at);
 create index if not exists plane_git_commit_statuses_deployment
   on plane_git_commit_statuses (deployment_id, created_at desc);
+alter table plane_git_commit_statuses add column if not exists claim_id text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_commit_statuses_claim_id_check'
+  ) then
+    alter table plane_git_commit_statuses
+      add constraint plane_git_commit_statuses_claim_id_check
+      check (claim_id is null or claim_id ~ '^cl[a-z0-9]{32}$');
+  end if;
+end $$;
 
 -- Webhook receipt outcomes gain the preview lifecycle results and the
 -- changed-file routing result. The original inline check is replaced by a

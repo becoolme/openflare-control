@@ -1657,6 +1657,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_GIT_STATUS_CLAIM_REJECTED",
+      "meaning": "Commit status result was refused because its claim is superseded, expired, or held by another runner.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_GIT_STATUS_NOT_CLAIMED",
       "meaning": "",
       "stability": "undecided",
