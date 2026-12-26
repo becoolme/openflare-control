@@ -32,6 +32,26 @@ export function d1NameConflictError(message: string): OfControlError {
   return new OfControlError(409, message, 'OF_D1_TAKEOVER_NAME_CONFLICT')
 }
 
+/** Reject source-side changes (rename, delete) while a takeover owns the database. */
+export async function assertNoActiveD1Takeover(
+  client: Queryable,
+  databaseId: string
+): Promise<void> {
+  const { rows: active } = await client.query(
+    `select takeover_id from plane_d1_takeovers
+      where database_id=$1 and state in ('PENDING','RUNNING') limit 1`,
+    [databaseId]
+  )
+  const takeover = active[0] as Row | undefined
+  if (takeover) {
+    throw new OfControlError(
+      409,
+      `D1 database has an active takeover: ${String(takeover.takeover_id)}`,
+      'OF_D1_TAKEOVER_ACTIVE'
+    )
+  }
+}
+
 export interface D1DestinationConflict {
   kind: 'database' | 'takeover'
   id: string
