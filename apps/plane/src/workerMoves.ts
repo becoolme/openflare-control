@@ -1341,7 +1341,9 @@ async function reconcileTargetAppliedStep(
 
     if (currentClusterId === move.sourceCellId) {
       const moved = await client.query(
-        'update plane_workers set cluster_id=$3 where id=$1 and cluster_id=$2',
+        `update plane_workers
+            set cluster_id=$3, placement_generation=placement_generation+1
+          where id=$1 and cluster_id=$2`,
         [move.workerId, move.sourceCellId, move.targetCellId]
       )
       if ((moved.rowCount ?? 0) === 0) {

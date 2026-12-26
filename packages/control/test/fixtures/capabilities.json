@@ -45,6 +45,7 @@
   "serviceProps",
   "standaloneContainers",
   "standaloneContainersPublicTcp",
+  "storageDomain",
   "storagePurge",
   "streamingTailConsumers",
   "tailConsumers",

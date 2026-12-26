@@ -70,6 +70,61 @@ maybe('applySchema', () => {
     ])
   })
 
+  it('increments worker placement generation on any cell update without allowing a decrease', async () => {
+    await applySchema(pool)
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const workerId = `placement-generation-${suffix}`
+    const generationOf = async () => {
+      const { rows } = await pool.query(
+        'select placement_generation from plane_workers where id=$1',
+        [workerId]
+      )
+      return Number(rows[0]?.placement_generation)
+    }
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [workerId, `pgen-team-${suffix}`, `pgen-a-${suffix}`, 'pgen']
+    )
+    try {
+      expect(await generationOf()).toBe(0)
+      await pool.query('update plane_workers set cluster_id=$2 where id=$1', [
+        workerId,
+        `pgen-b-${suffix}`,
+      ])
+      expect(await generationOf()).toBe(1)
+
+      // A generation that was already emitted must never regress, even before
+      // the next cell change; the trigger restores the high-water mark.
+      await pool.query('update plane_workers set placement_generation=0 where id=$1', [workerId])
+      expect(await generationOf()).toBe(1)
+
+      // The trigger is also the backstop for a future writer that changes the
+      // cell while forgetting the generation, and it repairs a decrease there.
+      await pool.query(
+        'update plane_workers set cluster_id=$2, placement_generation=0 where id=$1',
+        [workerId, `pgen-c-${suffix}`]
+      )
+      expect(await generationOf()).toBe(2)
+
+      await pool.query('update plane_workers set cluster_id=cluster_id where id=$1', [workerId])
+      expect(await generationOf()).toBe(2)
+
+      await pool.query(
+        'update plane_workers set placement_generation=9007199254740991 where id=$1',
+        [workerId]
+      )
+      await expect(
+        pool.query('update plane_workers set cluster_id=$2 where id=$1', [
+          workerId,
+          `pgen-d-${suffix}`,
+        ])
+      ).rejects.toThrow('plane_workers_placement_generation_check')
+    } finally {
+      await pool.query('delete from plane_workers where id=$1', [workerId])
+    }
+  })
+
   it('adds missing indexes for R2 bucket scoping and auth expiry retention scans', async () => {
     // Simulate a database created before these indexes existed; boot must add
     // them without rebuilding the tables.
