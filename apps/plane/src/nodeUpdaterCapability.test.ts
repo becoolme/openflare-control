@@ -41,7 +41,26 @@ describe('mergeCellControllerCapabilities', () => {
     expect(mergeCellControllerCapabilities(['nodeUpdater'], ack)).toEqual(ack)
   })
 
+  it('cannot set or clear the placement hold through a controller ACK', () => {
+    expect(mergeCellControllerCapabilities(null, { ...ack, trainVersionVerified: false })).toEqual(
+      ack
+    )
+    expect(
+      mergeCellControllerCapabilities(
+        { trainVersionVerified: false },
+        { ...ack, trainVersionVerified: true }
+      )
+    ).toEqual({
+      ...ack,
+      trainVersionVerified: false,
+    })
+  })
+
   it('names exactly the keys the node updater route writes', () => {
-    expect([...UPDATER_OWNED_CAPABILITY_KEYS]).toEqual(['nodeUpdater', 'trainVersion'])
+    expect([...UPDATER_OWNED_CAPABILITY_KEYS]).toEqual([
+      'nodeUpdater',
+      'trainVersion',
+      'trainVersionVerified',
+    ])
   })
 })
