@@ -44,6 +44,7 @@ function close() {
 
 // Counts remain authoritative when the operator cannot list every Worker.
 const workers = ref<string[]>([])
+const loadingWorkers = ref(false)
 watch(
   () => props.target,
   async (target, _, onCleanup) => {
@@ -52,12 +53,13 @@ watch(
       active = false
     })
     workers.value = []
+    loadingWorkers.value = Boolean(target?.bindings)
     if (!target || !target.bindings) return
     const result = await consoleApi<{ cells: { cellId: string }[] }>('/api/v1/cells').catch(
       () => null
     )
     for (const cell of result?.cells ?? []) {
-      if (!active || workers.value.length >= target.bindings) return
+      if (!active || workers.value.length >= target.bindings) break
       const list = await consoleApi<{ bindings: GitRepositoryBindingInfo[] }>(
         `/api/v1/cells/${encodeURIComponent(cell.cellId)}/git-deploy/bindings`
       ).catch(() => null)
@@ -68,6 +70,7 @@ watch(
           workers.value.push(`${binding.cellId} / ${binding.teamId} / ${binding.workerName}`)
       }
     }
+    if (active) loadingWorkers.value = false
   },
   { immediate: true }
 )
@@ -119,6 +122,7 @@ async function confirmRemove() {
       <ul v-if="workers.length"
         ><li v-for="worker in workers" :key="worker">{{ worker }}</li></ul
       >
+      <UiSkeleton v-if="loadingWorkers" :lines="1" />
       <span
         v-if="error"
         role="alert"
