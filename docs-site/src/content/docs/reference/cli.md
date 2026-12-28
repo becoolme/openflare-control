@@ -291,9 +291,10 @@ of kv bulk put|delete [json-file|-] (--namespace-id <id> | --namespace <title|id
 ```
 
 - `--namespace` resolves a unique title or id and fails when it is ambiguous. `--namespace-id` uses the id directly.
-- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. Values must be UTF-8 and at most 1 MiB through the control plane. `--expiration-ttl` must be at least 60 seconds, `--expiration` must be at least 60 seconds in the future, and they cannot be combined.
+- `put` takes an inline value, `--path <file>` or `--path -`, or standard input when neither is given. A UTF-8 value can contain up to 1 MiB before JSON encoding. `--expiration-ttl` must be at least 60 seconds, `--expiration` must be at least 60 seconds in the future, and they cannot be combined.
 - `get` returns a UTF-8 `value` view and a lossless `valueBase64`.
-- `bulk put` reads a JSON array of 1-1000 objects with string `key` and `value` (plus optional expiration and metadata); `bulk delete` reads 1-1000 keys. Each value is at most 1 MiB and decoded values total at most 8 MiB. Duplicate keys are rejected up front. Batches are validated as a whole, but they are not atomic once writes start.
+- `bulk put` reads a JSON array of 1-1000 objects with string `key` and `value` (plus optional expiration and metadata); `bulk delete` reads 1-1000 keys. The CLI reads up to 8 MiB of bulk JSON input including whitespace. Each decoded value is limited to 1 MiB and the decoded total to 8 MiB. Duplicate keys are rejected up front. Batches are validated as a whole, but they are not atomic once writes start.
+- Single and bulk KV operations must fit in a **1 MiB serialized JSON request**, including keys, metadata, escaping and the operation envelope. Even a single 1 MiB value exceeds this limit. Split large batches before submission.
 - Every command also accepts `--wait-ms` and `--profile`.
 
 ### R2
@@ -310,7 +311,7 @@ of r2 object delete <key> [key...] --bucket <name>
 - `put` takes a small inline body, `--file <path>` or `--file -`, or standard input. File and stdin bodies are binary-safe. `--metadata` must be a JSON object whose values are strings.
 - `get` prints JSON including `bodyBase64`. With `--output <path>` the exact bytes are written (mode `0600`) and the body fields are omitted from the JSON; `--output -` writes only the raw bytes to standard output.
 - `delete` accepts up to 1000 keys.
-- A single control-plane object operation is limited to 4 MiB at the cell, and the plane caps each serialized JSON request at 1 MiB. Because bodies are base64-encoded, the practical object size through the CLI is well under 1 MiB. Use the S3-compatible runtime path from a worker for larger objects.
+- Object uploads accept up to **4 MiB of raw bytes**. The R2 operation endpoint allows **6 MiB of serialized JSON**, including the base64 body, key and metadata. Use the S3-compatible API for larger uploads.
 
 ### D1
 

@@ -90,15 +90,22 @@ const deliveriesAction = useAction()
 const busyChannels = reactive<Record<string, boolean>>({})
 const channelBusy = (channel: Channel) => busyChannels[channel.id] === true
 async function withChannelBusy<T>(channel: Channel, run: () => Promise<T>): Promise<T | undefined> {
-  if (channelBusy(channel)) return undefined
+  const epoch = generation
+  if ((channel.teamId ?? '') !== scope.value || channelBusy(channel)) return undefined
   busyChannels[channel.id] = true
   try {
-    return await run()
+    const result = await run()
+    return epoch === generation ? result : undefined
   } finally {
-    busyChannels[channel.id] = false
+    if (epoch === generation) busyChannels[channel.id] = false
   }
 }
-const { data: catalog, pending: catalogPending, error: catalogError, refresh: refreshCatalog } = useLazyAsyncData('notification-event-types', () =>
+const {
+  data: catalog,
+  pending: catalogPending,
+  error: catalogError,
+  refresh: refreshCatalog,
+} = useLazyAsyncData('notification-event-types', () =>
   consoleApi<{ smtpConfigured: boolean; eventTypes: EventType[] }>(
     '/api/v1/notifications/event-types'
   )
@@ -109,7 +116,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   () => consoleApi<Channel[]>(base.value),
   { watch: [base] }
 )
-const channels = computed(() => data.value ?? [])
+const channels = computed(() =>
+  (data.value ?? []).filter((channel) => (channel.teamId ?? '') === scope.value)
+)
 const smtpConfigured = computed(() => catalog.value?.smtpConfigured === true)
 // Team channels only see team-scoped events; global channels see everything.
 const eventTypes = computed(() =>
@@ -148,7 +157,31 @@ const createDirty = computed(() => {
     Object.values(picked).some(Boolean)
   )
 })
-useDirtyGuard(createDirty, { contextSensitive: false })
+const { confirmDiscard } = useDirtyGuard(createDirty, { contextSensitive: false })
+let generation = 0
+let secretRequest = 0
+let deliveryRequest = 0
+let formGeneration = 0
+let scopeRequest = 0
+async function switchScope(next: unknown) {
+  if (typeof next !== 'string') return
+  const request = ++scopeRequest
+  if (
+    next === scope.value ||
+    (createDirty.value && !(await confirmDiscard())) ||
+    request !== scopeRequest
+  )
+    return
+  generation++
+  closeForm()
+  revealed.value = null
+  copied.value = false
+  openDeliveries.value = null
+  deliveries.value = []
+  channelConfirm.value = null
+  for (const id of Object.keys(busyChannels)) delete busyChannels[id]
+  scope.value = next
+}
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
 const URL_PLACEHOLDERS: Record<string, string> = {
@@ -162,14 +195,13 @@ const URL_PLACEHOLDERS: Record<string, string> = {
   lark: 'https://open.larksuite.com/open-apis/bot/v2/hook/…',
   mattermost: 'https://mattermost.example/hooks/…',
 }
-const urlPlaceholder = computed(
-  () => URL_PLACEHOLDERS[kind.value] ?? URL_PLACEHOLDERS.webhook!
-)
+const urlPlaceholder = computed(() => URL_PLACEHOLDERS[kind.value] ?? URL_PLACEHOLDERS.webhook!)
 const urlHint = computed(() =>
   t(`notifications.hint.${URL_PLACEHOLDERS[kind.value] ? kind.value : 'webhook'}`)
 )
 
 function resetForm() {
+  formGeneration++
   editing.value = null
   kind.value = 'webhook'
   name.value = ''
@@ -208,6 +240,7 @@ function submitChannel() {
 }
 
 async function saveChannel(channel: Channel) {
+  const form = formGeneration
   createError.value = null
   const body: Record<string, unknown> = { name: name.value, events: pickedEvents() }
   if (channel.kind === 'email') body.recipients = splitRecipients(recipients.value)
@@ -222,6 +255,7 @@ async function saveChannel(channel: Channel) {
       { success: t('notifications.channelSaved', { name: name.value }) }
     )
   )
+  if (form !== formGeneration) return
   if (saved === undefined) {
     createError.value = editAction.error.value
     return
@@ -231,6 +265,8 @@ async function saveChannel(channel: Channel) {
 }
 
 async function createChannel() {
+  const form = formGeneration
+  const token = ++secretRequest
   createError.value = null
   const events = pickedEvents()
   const body =
@@ -250,11 +286,13 @@ async function createChannel() {
       }),
     { success: t('notifications.channelCreated') }
   )
+  if (form !== formGeneration) return
   if (created === undefined) {
     createError.value = createAction.error.value
     return
   }
-  if (created.secret) revealed.value = { name: created.name, secret: created.secret }
+  if (created.secret && token === secretRequest)
+    revealed.value = { name: created.name, secret: created.secret }
   closeForm()
   await refresh()
 }
@@ -263,6 +301,7 @@ const channelPath = (channel: Channel) => `${base.value}/${encodeURIComponent(ch
 
 async function toggle(channel: Channel) {
   if (channelBusy(channel)) return
+  const epoch = generation
   await withChannelBusy(channel, () =>
     toggleAction.run(
       () =>
@@ -277,7 +316,7 @@ async function toggle(channel: Channel) {
       }
     )
   )
-  await refresh()
+  if (epoch === generation) await refresh()
 }
 
 async function sendTest(channel: Channel) {
@@ -346,6 +385,7 @@ async function confirmChannelAction() {
   if (!pending || channelConfirmPending.value) return
   const channel = pending.channel
   if (pending.kind === 'rotate') {
+    const token = ++secretRequest
     const result = await withChannelBusy(channel, () =>
       rotateAction.run(
         () =>
@@ -357,7 +397,7 @@ async function confirmChannelAction() {
     )
     if (result === undefined) return
     channelConfirm.value = null
-    revealed.value = { name: channel.name, secret: result.secret }
+    if (token === secretRequest) revealed.value = { name: channel.name, secret: result.secret }
     return
   }
   const done = await withChannelBusy(channel, () =>
@@ -377,17 +417,20 @@ async function confirmChannelAction() {
 }
 
 async function revealSecret(channel: Channel) {
+  const token = ++secretRequest
   const result = await withChannelBusy(channel, () =>
     revealAction.run(() =>
       consoleApi<{ secret: string }>(`${channelPath(channel)}/reveal-secret`, { method: 'POST' })
     )
   )
-  if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
+  if (result !== undefined && token === secretRequest)
+    revealed.value = { name: channel.name, secret: result.secret }
 }
 
 const openDeliveries = ref<string | null>(null)
 const deliveries = ref<Delivery[]>([])
 async function showDeliveries(channel: Channel) {
+  const token = ++deliveryRequest
   if (openDeliveries.value === channel.id) {
     openDeliveries.value = null
     return
@@ -395,7 +438,7 @@ async function showDeliveries(channel: Channel) {
   const list = await withChannelBusy(channel, () =>
     deliveriesAction.run(() => consoleApi<Delivery[]>(`${channelPath(channel)}/deliveries`))
   )
-  if (list === undefined) return
+  if (list === undefined || token !== deliveryRequest) return
   deliveries.value = list
   openDeliveries.value = channel.id
 }
@@ -403,7 +446,10 @@ async function showDeliveries(channel: Channel) {
 const fmtDate = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const copied = ref(false)
 async function copySecret(secret: string) {
-  if (!(await copy(secret))) {
+  const epoch = generation
+  const ok = await copy(secret)
+  if (epoch !== generation) return
+  if (!ok) {
     copied.value = false
     return
   }
@@ -431,12 +477,12 @@ async function copySecret(secret: string) {
 
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
       <span class="muted sm">{{ t('notifications.scope') }}</span>
-      <UiSelect v-model="scope" :aria-label="t('notifications.scopeAria')" style="width: 260px">
+      <UiSelect :model-value="scope" @update:model-value="switchScope" :aria-label="t('notifications.scopeAria')" style="width: 260px">
         <option value="">{{ t('notifications.installationWide') }}</option>
         <option v-if="teamsPending && !teams.length" disabled value="__loading">{{ t('common.loading') }}</option>
         <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
-      <UiButton v-if="!scope && activeTeam" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
+      <UiButton v-if="!scope && activeTeam" @click="switchScope(activeTeam)">{{ t('notifications.useActiveTeam') }}</UiButton>
     </div>
 
     <div v-if="teamsError" role="alert" data-test="notification-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">

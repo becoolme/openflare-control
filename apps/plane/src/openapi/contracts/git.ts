@@ -752,6 +752,12 @@ export const gitContracts: Record<string, OperationContract> = {
       '404 `OF_GIT_BINDING_NOT_FOUND` when the Worker has no binding. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
     response: z.looseObject({ binding: WorkerGitBinding }),
   },
+  [`DELETE ${W}/git-deploy/binding`]: {
+    summary: 'Remove a paused Worker repository binding',
+    description:
+      'Pass the binding ID in If-Match. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.',
+    response: z.object({ deleted: z.boolean() }),
+  },
   [`PUT ${W}/git-deploy/binding`]: {
     summary: 'Connect a Worker to a git repository',
     description:

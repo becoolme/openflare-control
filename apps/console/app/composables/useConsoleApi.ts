@@ -1117,6 +1117,13 @@ export function apiGitBinding(cell: string, teamId: string, name: string) {
   )
 }
 
+export function apiUnbindWorkerGit(cell: string, teamId: string, name: string, bindingId: string) {
+  return consoleApi<{ deleted: boolean }>(`${workerGitDeployPath(cell, teamId, name)}/binding`, {
+    method: 'DELETE',
+    headers: { 'If-Match': bindingId },
+  })
+}
+
 export function apiPutGitBinding(
   cell: string,
   teamId: string,

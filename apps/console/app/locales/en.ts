@@ -3006,10 +3006,12 @@ export const en = {
   'deployHook.secretParamsHint':
     'Append ?env=<environment>&build=latest|current&cache=0|1 to choose parameters per call.',
   'workerGitDeploy.connectRepository': 'Connect repository',
-  'workerGitDeploy.disconnect': 'Disconnect',
-  'workerGitDeploy.disconnectConfirm': 'Confirm disconnect',
+  'workerGitDeploy.disconnect': 'Pause',
+  'workerGitDeploy.disconnectConfirm': 'Confirm pause',
   'workerGitDeploy.disconnectConfirmText':
-    'Disconnect {repository} ({branch})? Pushes will stop deploying.',
+    'Pause {repository} ({branch})? Pushes will stop deploying.',
+  'workerGitDeploy.unbind': 'Unbind',
+  'workerGitDeploy.unbindPrompt': 'Unbind {repository} and delete its build variables?',
   'workerGitDeploy.connect': 'Connect',
   'workerGitDeploy.connectionInactive': 'Git connection is not active.',
   'workerGitDeploy.installationInactive': 'GitHub installation is not active.',
@@ -7171,9 +7173,9 @@ export const en = {
   'gitProviders.removeBody':
     'It leaves this list and can no longer back new repository bindings. Past deployments keep their history.',
   'gitProviders.removeBlockedOne':
-    '1 repository binding still uses it. Disconnect that binding before deleting.',
+    '1 repository binding still uses it. Pause and unbind the Worker in Settings first.',
   'gitProviders.removeBlockedMany':
-    '{count} repository bindings still use it. Disconnect them before deleting.',
+    '{count} repository bindings still use it. Pause and unbind each Worker in Settings first.',
   'gitProviders.removed': 'Deleted {name}',
   'workers.templateUnavailableAdmin': 'Cell {cell} lacks {missing}.',
   'containerMigration.timestampsWithTerminal':

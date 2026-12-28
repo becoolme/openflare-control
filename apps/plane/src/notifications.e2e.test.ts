@@ -85,6 +85,7 @@ maybe('notifications e2e', () => {
   }
   const api = (method: string, path: string, body?: unknown) => call(app, method, path, body)
 
+  let hold: ((send: (code: number) => void) => void) | undefined
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -114,6 +115,12 @@ maybe('notifications e2e', () => {
           headers: req.headers,
           body: Buffer.concat(chunks).toString('utf8'),
         })
+        if (hold) {
+          const next = hold
+          hold = undefined
+          next((code) => res.writeHead(code).end())
+          return
+        }
         res.writeHead(status).end()
       })
     })
@@ -628,6 +635,48 @@ maybe('notifications e2e', () => {
     })
     expect(recipients.status).toBe(400)
   })
+
+  it.each([200, 400])(
+    'ignores a late HTTP %i after another sender reclaims the lease',
+    async (oldCode) => {
+      await api('POST', globalChannels, {
+        kind: 'webhook',
+        name: 'race',
+        url: `${base}/race`,
+        events: ['deploy.failed'],
+      })
+      await enqueueNotification(pool, {
+        type: 'deploy.failed',
+        teamId: TEAM_A,
+        title: 'Race',
+        summary: 'outbox',
+      })
+      const holdNext = () =>
+        new Promise<(code: number) => void>((resolve) => {
+          hold = resolve
+        })
+      const a = holdNext()
+      const first = runNotificationRound(deps())
+      const releaseA = await a
+      await pool.query(
+        "update plane_notification_deliveries set lease_expires_at=now()-interval '1 minute' where status='sending'"
+      )
+      const b = holdNext()
+      const second = runNotificationRound(deps())
+      const releaseB = await b
+      releaseA(oldCode)
+      expect(await first).toMatchObject({ stale: 1, delivered: 0, failed: 0, retrying: 0 })
+      releaseB(oldCode === 200 ? 400 : 200)
+      expect(await second).toMatchObject({
+        stale: 0,
+        delivered: oldCode === 200 ? 0 : 1,
+        failed: oldCode === 200 ? 1 : 0,
+      })
+      expect(
+        (await pool.query('select status,attempts from plane_notification_deliveries')).rows
+      ).toEqual([{ attempts: 2, status: oldCode === 200 ? 'failed' : 'delivered' }])
+    }
+  )
 
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {
     const mk = async (path: string, name: string, events: string[]) =>

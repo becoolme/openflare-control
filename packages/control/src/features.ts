@@ -589,6 +589,7 @@ export const OF_FEATURE_DEFINITIONS = [
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/build-environment',
         'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/build-environment',
         'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding',
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding',
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs',
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId',

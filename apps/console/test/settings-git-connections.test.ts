@@ -23,6 +23,15 @@ import {
 } from '~/composables/useConsoleApi'
 
 const mocks = vi.hoisted(() => ({
+  consoleApi: vi.fn(async (path: string) =>
+    path === '/api/v1/cells'
+      ? { cells: [{ cellId: 'local' }] }
+      : {
+          bindings: [
+            { installationId: '12345', workerName: 'site', cellId: 'local', teamId: 'dev' },
+          ],
+        }
+  ),
   ConsoleApiError: class ConsoleApiError extends Error {
     constructor(
       public status: number,
@@ -50,6 +59,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('~/composables/useConsoleApi', () => ({
+  consoleApi: mocks.consoleApi,
   ConsoleApiError: mocks.ConsoleApiError,
   apiUpdateStatus: mocks.status,
   apiUpdateJob: mocks.job,
@@ -489,6 +499,7 @@ describe('settings git connection management', () => {
 
     expect(page.text()).toContain('Delete installation openflare-test?')
     expect(page.text()).toContain('2 repository bindings still use it.')
+    expect(page.text()).toContain('local / dev / site')
     const confirm = page.get('[data-test="git-provider-remove-confirm"]')
     expect(confirm.attributes('disabled')).toBeDefined()
     await confirm.trigger('click')

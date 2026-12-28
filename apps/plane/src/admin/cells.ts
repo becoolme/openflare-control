@@ -564,6 +564,13 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const body = parse(cellUpgradeInput, await readJson(c))
+    const requestId = parse(
+      z
+        .string()
+        .regex(/^[a-zA-Z0-9._:-]{1,128}$/)
+        .optional(),
+      c.req.header('Idempotency-Key')
+    )
     const planeVersion = planeReleaseVersion()
     auditHint(c, {
       action: 'cell.upgrade',
@@ -590,6 +597,23 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       if (caps?.nodeUpdater !== true) {
         throw cellCapabilityMissingError(cell, ['nodeUpdater'], caps)
       }
+      if (requestId) {
+        const [previous] = await rows(
+          db,
+          `select id, seq, payload->>'version' as version from plane_cell_ops
+            where cell_id=$1 and kind='NODE_UPGRADE' and upgrade_request_id=$2`,
+          [cell, requestId]
+        )
+        if (previous) {
+          if (previous.version !== body.version)
+            throw new OfControlError(
+              409,
+              'Upgrade key already used for another version',
+              'OF_CELL_UPGRADE_PLANE_VERSION_MISMATCH'
+            )
+          return { id: String(previous.id), seq: Number(previous.seq) }
+        }
+      }
       const [active] = await rows(
         db,
         `select id from plane_cell_ops
@@ -609,10 +633,17 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       const inserted = await db.query(
         `insert into plane_cell_ops
            (id, cell_id, worker_id, resource_key, kind, payload, expires_at,
-            team_id, submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,'','','NODE_UPGRADE',$3::jsonb,now() + interval '24 hours',$4,$5,$6,$7)
+            team_id, submitter_kind, submitter_id, submitter_label, upgrade_request_id)
+         values ($1,$2,'','','NODE_UPGRADE',$3::jsonb,now() + interval '24 hours',$4,$5,$6,$7,$8)
          returning seq`,
-        [id, cell, JSON.stringify({ version: body.version }), null, ...opSubmitterValues(submitter)]
+        [
+          id,
+          cell,
+          JSON.stringify({ version: body.version }),
+          null,
+          ...opSubmitterValues(submitter),
+          requestId ?? null,
+        ]
       )
       return { id, seq: Number((inserted.rows[0] as { seq: number | string }).seq) }
     })

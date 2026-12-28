@@ -2847,9 +2847,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployHook.secretParamsHint':
     '请求时追加 ?env=<环境>&build=latest|current&cache=0|1 即可逐次指定参数。',
   'workerGitDeploy.connectRepository': '连接仓库',
-  'workerGitDeploy.disconnect': '断开连接',
-  'workerGitDeploy.disconnectConfirm': '确认断开连接',
-  'workerGitDeploy.disconnectConfirmText': '断开 {repository}（{branch}）？推送将停止部署。',
+  'workerGitDeploy.disconnect': '暂停',
+  'workerGitDeploy.disconnectConfirm': '确认暂停',
+  'workerGitDeploy.disconnectConfirmText': '暂停 {repository}（{branch}）的推送部署？',
+  'workerGitDeploy.unbind': '解除绑定',
+  'workerGitDeploy.unbindPrompt': '解除 {repository} 的绑定并删除构建变量？',
   'workerGitDeploy.connect': '连接',
   'workerGitDeploy.connectionInactive': 'Git 连接未激活。',
   'workerGitDeploy.installationInactive': 'GitHub 安装未激活。',
@@ -6804,8 +6806,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitProviders.removeInstallationTitle': '删除安装 {name}？',
   'gitProviders.removeBody':
     '删除后它不再出现在列表中，也不能再用于新的仓库绑定。过往部署的记录会保留。',
-  'gitProviders.removeBlockedOne': '仍有 1 个仓库绑定在使用它。请先断开该绑定再删除。',
-  'gitProviders.removeBlockedMany': '仍有 {count} 个仓库绑定在使用它。请先断开这些绑定再删除。',
+  'gitProviders.removeBlockedOne':
+    '仍有 1 个仓库绑定在使用它。请先在 Worker 设置中暂停并解除绑定。',
+  'gitProviders.removeBlockedMany':
+    '仍有 {count} 个仓库绑定在使用它。请先在 Worker 设置中暂停并解除绑定。',
   'gitProviders.removed': '已删除 {name}',
   'workers.templateUnavailableAdmin': '单元 {cell} 缺少 {missing}。',
   'containerMigration.timestampsWithTerminal': '创建于 {created} · 更新于 {updated} · 结束于 {at}',

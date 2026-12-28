@@ -126,13 +126,29 @@ maybe('git provider removal', () => {
     expect(refused.body.error.code).toBe('OF_GIT_CONNECTION_IN_USE')
     expect(refused.body.error.message).toContain('1 repository binding;')
 
-    // Worker bindings have no delete route; drop the row the way an operator would.
-    await pool.query('delete from plane_git_repositories where binding_id=$1', [
-      bound.body.data.binding.bindingId,
+    const id = bound.body.data.binding.bindingId
+    const unbind = (key: string) => api('DELETE', binding, undefined, { ...json, 'If-Match': key })
+    expect((await unbind('stale')).status).toBe(409)
+    const job = randomBytes(13).toString('hex')
+    await pool.query(
+      `insert into plane_git_deployments
+      (deployment_id,binding_id,delivery_id,provider,connection_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,ref,commit_sha,status)
+      select $2,binding_id,$2,provider,connection_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,'refs/heads/main',repeat('a',40),'BUILDING'
+      from plane_git_repositories where binding_id=$1`,
+      [id, job]
+    )
+    expect((await unbind(id)).status).toBe(409)
+    await pool.query("update plane_git_deployments set status='SUCCEEDED' where deployment_id=$1", [
+      job,
     ])
+    expect((await unbind(id)).status).toBe(200)
+    expect((await api('GET', binding)).status).toBe(404)
     const removed = await api('DELETE', path)
     expect(removed.status).toBe(200)
     expect(removed.body.data).toEqual({ connectionId, deleted: true })
+    const history = await api('GET', binding.replace('/binding', '/jobs'))
+    expect(history.status).toBe(200)
+    expect(JSON.stringify(history.body.data)).toContain(job)
 
     const listed = await api('GET', '/api/v1/git-deploy/connections')
     expect(

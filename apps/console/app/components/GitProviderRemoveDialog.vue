@@ -3,7 +3,12 @@
  * The plane soft-deletes the row and refuses (409) while a repository binding
  * still uses it, so the dialog blocks a known-bound provider up front and
  * shows the server's in-use message if the count was stale. */
-import { apiDeleteGitConnection, apiDeleteGitInstallation } from '~/composables/useConsoleApi'
+import {
+  consoleApi,
+  type GitRepositoryBindingInfo,
+  apiDeleteGitConnection,
+  apiDeleteGitInstallation,
+} from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useAction } from '~/composables/useAction'
 
@@ -36,6 +41,36 @@ const bound = computed(() => {
 function close() {
   if (!action.pending.value) emit('close')
 }
+
+// Counts remain authoritative when the operator cannot list every Worker.
+const workers = ref<string[]>([])
+watch(
+  () => props.target,
+  async (target, _, onCleanup) => {
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    workers.value = []
+    if (!target || !target.bindings) return
+    const result = await consoleApi<{ cells: { cellId: string }[] }>('/api/v1/cells').catch(
+      () => null
+    )
+    for (const cell of result?.cells ?? []) {
+      if (!active || workers.value.length >= target.bindings) return
+      const list = await consoleApi<{ bindings: GitRepositoryBindingInfo[] }>(
+        `/api/v1/cells/${encodeURIComponent(cell.cellId)}/git-deploy/bindings`
+      ).catch(() => null)
+      if (!active) return
+      for (const binding of list?.bindings ?? []) {
+        const id = target.kind === 'installation' ? binding.installationId : binding.connectionId
+        if (id === target.id && binding.workerName)
+          workers.value.push(`${binding.cellId} / ${binding.teamId} / ${binding.workerName}`)
+      }
+    }
+  },
+  { immediate: true }
+)
 
 async function confirmRemove() {
   const target = props.target
@@ -81,6 +116,9 @@ async function confirmRemove() {
       <p v-else class="muted" style="font-size: 13px; margin: 0">
         {{ t('gitProviders.removeBody') }}
       </p>
+      <ul v-if="workers.length"
+        ><li v-for="worker in workers" :key="worker">{{ worker }}</li></ul
+      >
       <span
         v-if="error"
         role="alert"

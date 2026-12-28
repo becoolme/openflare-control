@@ -22653,6 +22653,19 @@
       ],
       "responseCoverage": [
         {
+          "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "git-deploy",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/gitProviderRemoval.e2e.test.ts checks the Worker unbind endpoint and verifies provider removal and deployment history."
+        },
+        {
           "operation": "GET /api/v1/cells/{cellId}/git-deploy/bindings",
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/git-deploy/bindings",

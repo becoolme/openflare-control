@@ -306,17 +306,18 @@ function truncateError(text: string | undefined): string | null {
 export async function finishDelivery(
   db: Queryable,
   id: string,
+  attempt: number,
   result: DeliveryResult
-): Promise<'delivered' | 'failed' | 'pending'> {
+): Promise<'delivered' | 'failed' | 'pending' | 'stale'> {
   if (result.ok) {
-    await db.query(
+    const { rows } = await db.query(
       `update plane_notification_deliveries
           set status='delivered', delivered_at=now(), updated_at=now(), lease_expires_at=null,
               last_status_code=$2, last_error=null
-        where id=$1 and status='sending'`,
-      [id, result.statusCode ?? null]
+        where id=$1 and status='sending' and attempts=$3 returning id`,
+      [id, result.statusCode ?? null, attempt]
     )
-    return 'delivered'
+    return rows.length ? 'delivered' : 'stale'
   }
   const { rows } = await db.query(
     `update plane_notification_deliveries
@@ -324,7 +325,7 @@ export async function finishDelivery(
             next_attempt_at = now() + make_interval(secs => least($4::int, $5::int * power(2, greatest(attempts - 1, 0)))::int),
             lease_expires_at = null, updated_at = now(),
             last_status_code = $2, last_error = $6
-      where id=$1 and status='sending'
+      where id=$1 and status='sending' and attempts=$7
       returning status`,
     [
       id,
@@ -333,12 +334,14 @@ export async function finishDelivery(
       MAX_BACKOFF_S,
       BASE_BACKOFF_S,
       truncateError(result.error) ?? 'delivery failed',
+      attempt,
     ]
   )
-  return ((rows[0] as { status?: string } | undefined)?.status as 'failed' | 'pending') ?? 'failed'
+  return ((rows[0] as { status?: string } | undefined)?.status as 'failed' | 'pending') ?? 'stale'
 }
 
 export interface RoundReport {
+  stale: number
   claimed: number
   delivered: number
   retrying: number
@@ -366,7 +369,13 @@ export async function runNotificationRound(
     [batch, Math.ceil(LEASE_MS / 1000)]
   )
   const claimed = rows as ClaimedRow[]
-  const report: RoundReport = { claimed: claimed.length, delivered: 0, retrying: 0, failed: 0 }
+  const report: RoundReport = {
+    stale: 0,
+    claimed: claimed.length,
+    delivered: 0,
+    retrying: 0,
+    failed: 0,
+  }
   const channels = new Map<string, Promise<ChannelRow | null>>()
   await Promise.all(
     claimed.map(async (row) => {
@@ -379,9 +388,10 @@ export async function runNotificationRound(
       const result = channel
         ? await deliver(deps, channel, row)
         : { ok: false, permanent: true, error: 'channel no longer exists' }
-      const status = await finishDelivery(deps.pool, row.id, result)
+      const status = await finishDelivery(deps.pool, row.id, row.attempts, result)
       if (status === 'delivered') report.delivered++
       else if (status === 'pending') report.retrying++
+      else if (status === 'stale') report.stale++
       else report.failed++
     })
   )
@@ -423,7 +433,9 @@ export async function sendTestNotification(
       payload,
     }
   )
-  await finishDelivery(deps.pool, id, { ...result, permanent: true })
+  const status = await finishDelivery(deps.pool, id, 1, { ...result, permanent: true })
+  if (status === 'stale')
+    return { ok: false, error: 'Delivery lease expired', deliveryId: `dlv_${id}` }
   return { ...result, deliveryId: `dlv_${id}` }
 }
 

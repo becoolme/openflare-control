@@ -356,6 +356,8 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': 'extension.credential.revoke',
   'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
     'container.git.bind',
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding':
+    'git_deploy.unbind',
   'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
     'container.git.disable',
 }
