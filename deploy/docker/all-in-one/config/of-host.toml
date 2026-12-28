@@ -88,6 +88,13 @@ __CLOUDFLARE_CIDRS_TOML__
 maxRssBytes = 536870912
 maxFds = 4096
 
+# Above maxRssBytes a tenant keeps running while the machine has free memory:
+# it restarts at maxBytes, or earlier once less than reserveBytes is available
+# (host MemAvailable or container memory room, whichever is smaller).
+[limits.rssBurst]
+maxBytes = 2147483648
+reserveBytes = 536870912
+
 [cache]
 maxEntryBytes = 1048576
 tenantBytes = 16777216
