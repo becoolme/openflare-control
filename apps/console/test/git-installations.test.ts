@@ -360,7 +360,7 @@ describe('GitInstallations', () => {
     // The first select is account type; find the status select by its values.
     const allOptions = wrapper.findAll('option').map((option) => option.text())
     expect(options).toEqual(['Organization', 'User'])
-    expect(allOptions).toEqual(['Organization', 'User', 'ACTIVE', 'SUSPENDED', 'REMOVED'])
+    expect(allOptions).toEqual(['Organization', 'User', 'ACTIVE', 'SUSPENDED'])
   })
 
   it('associates a field error with its control and reports edits to the parent', async () => {
