@@ -50,8 +50,13 @@ const backupUploadReport = z
     late: z.boolean().optional(),
   })
   .strict()
+// Older runners only identify a job. They can settle the first claim, but
+// have no way to prove ownership once the same job has been reclaimed.
+const backupAttempt = z.number().int().positive().max(2147483647).default(1)
+const backupHeartbeatSchema = z.object({ attemptCount: backupAttempt }).strict()
 const backupJobCompleteSchema = z
   .object({
+    attemptCount: backupAttempt,
     outcome: z.enum(['done', 'failed']),
     artifact: z
       .object({ file: backupArtifactFile, bytes: z.number().int().min(1), sha256: z.string() })
@@ -170,12 +175,16 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
   // running (reaped after a missed lease, or already completed) — the runner
   // treats that as "this job is no longer yours".
   app.post('/api/internal/backup/jobs/:id/heartbeat', async (c) => {
+    const body = backupHeartbeatSchema.safeParse(
+      c.req.raw.body === null ? {} : await readJson(c, MAX_BODY)
+    )
+    if (!body.success) throw new OfControlError(400, 'Invalid backup heartbeat')
     const beat = await deps.pool.query(
       `update plane_backup_jobs set heartbeat_at=now(),
               lease_expires_at=now() + make_interval(secs => $2::double precision / 1000)
-        where id=$1 and status='running' and lease_expires_at > now()
+        where id=$1 and status='running' and attempt_count=$3 and lease_expires_at > now()
         returning lease_expires_at`,
-      [c.req.param('id'), BACKUP_HEARTBEAT_LEASE_MS]
+      [c.req.param('id'), BACKUP_HEARTBEAT_LEASE_MS, body.data.attemptCount]
     )
     const row = beat.rows[0] as { lease_expires_at: Date } | undefined
     if (!row) {
@@ -272,7 +281,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
     const updated = await deps.pool.query(
       `update plane_backup_jobs set status=$2, finished_at=now(),
          artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
-        where id=$1 and status='running'`,
+        where id=$1 and status='running' and attempt_count=$8`,
       [
         c.req.param('id'),
         report.outcome === 'done' ? 'done' : 'failed',
@@ -281,6 +290,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
         report.artifact?.sha256 ?? null,
         report.error === undefined ? null : scrub(report.error),
         JSON.stringify(uploads),
+        report.attemptCount,
       ]
     )
     // Late done-report (#1773): a runner partitioned from the plane longer
@@ -306,7 +316,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
         `update plane_backup_jobs set status='done', finished_at=now(),
            artifact_file=$2, artifact_bytes=$3, artifact_sha256=$4, error=null,
            uploads=$5, late=true
-          where id=$1 and artifact_file is null and (
+          where id=$1 and attempt_count=$8 and artifact_file is null and (
             (status='failed' and error=$6
              and finished_at > now() - make_interval(secs => $7::double precision / 1000))
             or (status='pending' and requeued_at is not null
@@ -320,6 +330,7 @@ export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): 
           JSON.stringify(lateUploads),
           BACKUP_LEASE_EXPIRED_ERROR,
           BACKUP_LATE_COMPLETE_GRACE_MS,
+          report.attemptCount,
         ]
       )
       if ((lateUpdated.rowCount ?? 0) > 0) {

@@ -7,7 +7,7 @@
  * capability, polls for `NODE_UPGRADE` cell ops, runs the rollback-safe
  * release upgrade through `performNodeUpgrade`, and acknowledges the op.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   detectNodeVersion,
@@ -63,7 +63,9 @@ export async function reportNodeUpdaterCapability({ settings, version, fetchImpl
   const response = await fetchImpl(cellPath(settings, '/of/node-updater/capabilities'), {
     method: 'POST',
     headers: authHeaders(settings, true),
-    body: JSON.stringify({ trainVersion: version }),
+    body: JSON.stringify(
+      version === null ? { trainVersionVerified: false } : { trainVersion: version }
+    ),
     signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   })
   if (!response.ok) {
@@ -147,7 +149,17 @@ export function createNodeUpdater({
   const envFile = join(settings.nodeRoot, '.env')
   const composeFile = join(settings.nodeRoot, 'docker-compose.yml')
 
+  const snapshotFile = join(settings.stateDir, 'node-upgrade-rollback.json')
+
   async function currentVersion() {
+    // Until image verification and controller convergence clear the snapshot,
+    // both the env tag and the compose file can describe a partial rollout.
+    try {
+      await stat(snapshotFile)
+      return null
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null
+    }
     const [envText, composeText] = await Promise.all([
       readFileImpl(envFile, 'utf8'),
       readFileImpl(composeFile, 'utf8'),
@@ -178,7 +190,8 @@ export function createNodeUpdater({
       const result = await performUpgradeImpl({
         version,
         nodeRoot: settings.nodeRoot,
-        snapshotFile: join(settings.stateDir, 'node-upgrade-rollback.json'),
+        snapshotFile,
+        beforeMutation: () => reportNodeUpdaterCapability({ settings, version: null, fetchImpl }),
         env,
         readFileImpl,
         ...(writeEnvImpl ? { writeEnvImpl } : {}),
@@ -228,7 +241,7 @@ export function createNodeUpdater({
     // failures non-fatal so the next poll retries.
     try {
       const after = await currentVersion()
-      if (after !== version) {
+      if (after !== version || outcome.status === 'FAILED') {
         await reportNodeUpdaterCapability({ settings, version: after, fetchImpl })
       }
     } catch (error) {

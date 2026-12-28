@@ -365,6 +365,8 @@ export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
      * updater (a desired-state ACK never writes or clears it). Used for skew
      * visibility and placement gating. */
     readonly trainVersion?: string
+    /** False while an updater cannot verify a consistent running release. */
+    readonly trainVersionVerified?: boolean
     readonly storageDomain?: string
     readonly doPlacementStore?: OfDoPlacementStoreCapability
     readonly d1Store?: string | OfD1StoreCapability
@@ -416,6 +418,7 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
   if (isOfCellTrainVersion(obj.trainVersion)) out.trainVersion = obj.trainVersion
+  if (obj.trainVersionVerified === false) out.trainVersionVerified = false
   const storageDomain = storageDomainOf(obj)
   if (storageDomain) out.storageDomain = storageDomain
   const doPlacementStore = doPlacementStoreOf(obj)
@@ -444,6 +447,7 @@ export const ofCellCapabilitiesSchema = z
   .extend({
     standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
     trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
+    trainVersionVerified: z.boolean().optional(),
     storageDomain: storageDomainCapabilitySchema.optional(),
     doPlacementStore: doPlacementStoreCapabilitySchema.optional(),
     d1Store: d1StoreCapabilitySchema.optional(),

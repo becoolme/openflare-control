@@ -406,8 +406,23 @@ export class BuildCacheEvictionManager {
     this.counters.passes += 1
     const now = this.clock.now()
     const layout = await this.layout()
-    const entries = await this.collectEntries(layout, now)
-    const attached = new Set(this.slots?.protectedStorageIds?.() ?? [])
+    let entries = await this.collectEntries(layout, now)
+    let attached = new Set(this.slots?.protectedStorageIds?.() ?? [])
+    if (
+      reason === 'post-build' &&
+      entries.some(
+        (entry) =>
+          !entry.measurable && (attached.has(entry.storageId) || this.leaseActive(entry, now))
+      )
+    ) {
+      // A live worker can still be changing files as the build finishes.
+      // Close admission and take one fresh, bounded snapshot before planning
+      // any deletion. Never combine partial totals or reuse stale protections.
+      this.admitWrites = false
+      this.logger.warn('incomplete post-build cache measurement, checking protected state again')
+      entries = await this.collectEntries(layout, now)
+      attached = new Set(this.slots?.protectedStorageIds?.() ?? [])
+    }
     const protectedStorageIds = entries
       .filter((entry) => attached.has(entry.storageId) || this.leaseActive(entry, now))
       .map((entry) => entry.storageId)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createNodeUpdater } from '../lib/nodeUpdater.mjs'
@@ -219,4 +219,37 @@ test('malformed NODE_UPGRADE payload fails at preflight without running an upgra
   } finally {
     await rm(fx.root, { recursive: true, force: true })
   }
+})
+
+test('an interrupted upgrade cannot advertise its desired train before recovery', async (t) => {
+  const fx = await fixture()
+  t.after(() => rm(fx.root, { recursive: true, force: true }))
+  await mkdir(fx.stateDir)
+  const snapshot = join(fx.stateDir, 'node-upgrade-rollback.json')
+  await writeFile(snapshot, JSON.stringify({ previousVersion: 'v1.6.0', version: 'v2.0.0' }))
+  await writeFile(join(fx.root, '.env'), 'OPENFLARE_IMAGE_TAG=v2.0.0\n')
+  const reports = []
+  let ops = [{ id: 'interrupted', seq: 4, kind: 'NODE_UPGRADE', payload: { version: 'v2.0.0' } }]
+  const fetchImpl = async (url, init = {}) => {
+    if (url.endsWith('/capabilities')) reports.push(JSON.parse(init.body))
+    if (url.includes('cell-ops?')) return jsonResponse({ data: { ops } })
+    return jsonResponse({ data: { acked: 1, malformed: 0 } })
+  }
+  const updater = createNodeUpdater({
+    settings: fx.settings,
+    fetchImpl,
+    performUpgradeImpl: async () => {
+      reports.push('resume')
+      throw new Error('cannot restore images')
+    },
+  })
+  assert.equal((await updater.cycle()).status, 'FAILED')
+  assert.deepEqual(reports.slice(0, 2), [{ trainVersionVerified: false }, 'resume'])
+  ops = []
+  await writeFile(snapshot, '{')
+  await updater.cycle()
+  assert.ok(reports.filter((r) => r !== 'resume').every((r) => r.trainVersionVerified === false))
+  await rm(snapshot)
+  await updater.cycle()
+  assert.deepEqual(reports.at(-1), { trainVersion: 'v2.0.0' })
 })

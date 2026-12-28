@@ -1686,7 +1686,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         .getByLabel(/status/i)
         .locator('option')
         .allTextContents()
-    ).toEqual(['ACTIVE', 'SUSPENDED', 'REMOVED'])
+    ).toEqual(['ACTIVE', 'SUSPENDED'])
     await dialog.getByLabel(/account login/i).fill('openflare-browser-updated')
     await dialog.getByLabel(/account type/i).selectOption('User')
     await dialog

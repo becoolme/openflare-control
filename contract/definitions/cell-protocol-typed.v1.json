@@ -57,12 +57,12 @@
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/status",
       "io": "body",
-      "fields": ["status"],
+      "fields": ["ifStatus.generation", "ifStatus.status", "status"],
       "owner": "cells",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior. apps/plane/src/cellsLost.e2e.test.ts covers stale status and generation conflicts."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/upgrade",
@@ -159,12 +159,12 @@
       "operation": "PUT /api/v1/cells/{cellId}/status",
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/status",
-      "fields": ["cellId", "publicationRevision", "status"],
+      "fields": ["cellId", "publicationRevision", "status", "statusGeneration"],
       "owner": "cells",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior, while apps/plane/src/cellsLost.e2e.test.ts asserts the publication revision returned when setting a lost cell ACTIVE again."
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior, while apps/plane/src/cellsLost.e2e.test.ts asserts the returned generation and publication revision across status transitions."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/token",

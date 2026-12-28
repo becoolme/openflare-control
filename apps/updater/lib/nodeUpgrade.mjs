@@ -694,9 +694,11 @@ async function readSnapshot(file, readFileImpl) {
   if (!file) return null
   try {
     const parsed = JSON.parse(await readFileImpl(file, 'utf8'))
-    return parsed && typeof parsed === 'object' ? parsed : null
-  } catch {
-    return null
+    if (!parsed || typeof parsed !== 'object') throw new Error('invalid snapshot')
+    return parsed
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    throw new NodeUpgradeFailed('preflight', 'cannot read the interrupted upgrade snapshot')
   }
 }
 
@@ -728,6 +730,7 @@ export async function performNodeUpgrade({
   // node and the op is redelivered, rollback still targets the release that
   // ran before the first attempt, not the half-applied target.
   snapshotFile = null,
+  beforeMutation = async () => {},
   execTextImpl = defaultExecText,
   fetchImpl = fetch,
   sigstore = null,
@@ -785,6 +788,8 @@ export async function performNodeUpgrade({
         )
       }
       await log(`preflight: resuming an interrupted upgrade from ${previousVersion}`)
+    } else if (snapshot) {
+      throw new NodeUpgradeFailed('preflight', 'cannot replace an unresolved upgrade snapshot')
     }
     const pinnedCompose = pinnedComposeVersion(composeText) !== null
     const registry = nodeRegistry(envText, composeText)
@@ -874,6 +879,7 @@ export async function performNodeUpgrade({
     }
 
     currentStep = 'recreate'
+    await beforeMutation()
     await writeSnapshot(snapshotFile, {
       version,
       previousVersion,

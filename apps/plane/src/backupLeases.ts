@@ -21,11 +21,9 @@ import { enqueueNotification } from './notifications/outbox.js'
  *    reaped the row. The completion route accepts such a done report inside
  *    BACKUP_LATE_COMPLETE_GRACE_MS and records it flagged `late`, so the
  *    copies exist both on disk and in history instead of as unrestorable
- *    orphans. Fencing stays status-based — there is no per-claim token —
- *    because exactly one backup runner executes at a time (single-flight
- *    claim plus the one-active index), and the late window additionally
- *    requires the row to sit in the reaped/requeued state that only lease
- *    expiry produces, with no artifact recorded yet.
+ *    orphans. Heartbeats and reports must match the current attempt,
+ *    even during grace. An older runner can keep working after a partition
+ *    while another runner reclaims the same row.
  */
 export const BACKUP_HEARTBEAT_LEASE_MS = 5 * 60_000
 export const BACKUP_LEGACY_LEASE_MS = 6 * 60 * 60_000

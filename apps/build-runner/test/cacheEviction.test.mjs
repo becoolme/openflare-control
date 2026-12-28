@@ -507,6 +507,52 @@ test('write admission recovers when a later complete scan shows headroom', async
   }
 })
 
+for (const outcome of ['recovered', 'still incomplete', 'over capacity']) {
+  test(`post-build admission after a partial worker scan: ${outcome}`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-recheck-'))
+    try {
+      const cacheRoot = join(root, 'cache')
+      const id = storageId('a')
+      const slots = { protectedStorageIds: () => [id] }
+      const { manager: eviction } = manager(
+        cacheRoot,
+        { capBytes: 4 * BLOCK, targetBytes: 2 * BLOCK },
+        { slots, measureMaxEntries: 1 }
+      )
+      await writeState(cacheRoot, { storageId: id, bytes: BLOCK })
+      await eviction.run('startup')
+      assert.equal(eviction.admitNewWrites(), true)
+
+      const workFile = join(cacheRoot, 'state', id, 'work')
+      await writeFile(workFile, 'temporary')
+      const measure = eviction.measureState.bind(eviction)
+      let scans = 0
+      eviction.measureState = async (directory, metadata) => {
+        scans += 1
+        if (scans > 1) assert.equal(eviction.admitNewWrites(), false)
+        const result = await measure(directory, metadata)
+        if (scans === 1) {
+          assert.equal(result.measurable, false)
+          if (outcome !== 'still incomplete') await rm(workFile)
+          if (outcome === 'over capacity') {
+            await writeFile(join(directory, 'layer'), Buffer.alloc(8 * BLOCK, 2))
+          }
+        }
+        return result
+      }
+      const pass = await eviction.run('post-build')
+      assert.equal(scans, 2)
+      assert.equal(pass.capacityEstablished, outcome !== 'still incomplete')
+      assert.equal(pass.admitNewWrites, outcome === 'recovered')
+      assert.equal(eviction.admitNewWrites(), outcome === 'recovered')
+      assert.equal(pass.deleted, 0)
+      assert.equal(await stateExists(cacheRoot, id), true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
+
 test('an unreadable leased scan refuses writes and preserves the state', async () => {
   const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-unreadable-protected-'))
   try {

@@ -45,7 +45,7 @@ test('a done report failure is retried and never contradicted by a failed report
   const uploadSignals = []
   await executeBackupJob({
     config: { backupDir: '/backups' },
-    job: job(),
+    job: { ...job(), attemptCount: 2 },
     api,
     sweepAfterAttempt: async () => {
       swept += 1
@@ -68,6 +68,10 @@ test('a done report failure is retried and never contradicted by a failed report
   assert.equal(uploadSignals.length, 2)
   assert.ok(executionSignal instanceof AbortSignal)
   assert.deepEqual(uploadSignals, [executionSignal, executionSignal])
+  assert.deepEqual(
+    posts.map((post) => post.attemptCount),
+    [2, 2, 2]
+  )
   assert.equal(posts.length, 3)
   assert.deepEqual(
     posts.map((body) => body.outcome),
@@ -302,7 +306,7 @@ test('an execution failure still reports failed', async () => {
   let swept = 0
   await executeBackupJob({
     config: { backupDir: '/backups' },
-    job: job(),
+    job: { ...job(), attemptCount: 2 },
     api,
     sweepAfterAttempt: async () => {
       swept += 1
@@ -318,6 +322,7 @@ test('an execution failure still reports failed', async () => {
     posts.map((body) => body.outcome),
     ['failed']
   )
+  assert.equal(posts[0].attemptCount, 2)
   assert.match(posts[0].error, /pg_dump failed/)
 })
 

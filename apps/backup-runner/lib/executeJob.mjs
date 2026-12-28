@@ -53,6 +53,7 @@ export async function executeBackupJob({
     logger.error(`[backup-runner] job ${job.id} failed: ${message}`)
     await api('POST', `/api/internal/backup/jobs/${job.id}/complete`, {
       outcome: 'failed',
+      ...(job.attemptCount === undefined ? {} : { attemptCount: job.attemptCount }),
       error: message,
     }).catch((reportError) => {
       logger.error(
@@ -239,6 +240,7 @@ export async function executeBackupJob({
         const report = await reportDoneImpl({
           api,
           jobId: job.id,
+          attemptCount: job.attemptCount,
           artifact: doneReport.artifact,
           uploads: doneReport.uploads,
         })

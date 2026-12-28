@@ -120,6 +120,13 @@ maybe('git provider removal', () => {
     expect(bound.status).toBe(201)
     const path = `/api/v1/git-deploy/connections/${connectionId}`
 
+    const edited = await api('PATCH', path, { status: 'REMOVED', displayName: 'must not persist' })
+    expect(edited.status).toBe(409)
+    expect(edited.body.error.code).toBe('OF_GIT_CONNECTION_IN_USE')
+    const current = (await api('GET', path)).body.data.connection
+    expect(current.status).toBe('ACTIVE')
+    expect(current.displayName).not.toBe('must not persist')
+
     // A disabled binding keeps its claim, so it still blocks removal.
     const refused = await api('DELETE', path)
     expect(refused.status).toBe(409)
@@ -133,6 +140,17 @@ maybe('git provider removal', () => {
     const removed = await api('DELETE', path)
     expect(removed.status).toBe(200)
     expect(removed.body.data).toEqual({ connectionId, deleted: true })
+
+    const stale = await api('PUT', binding, {
+      provider: 'gitlab',
+      connectionId,
+      repositoryOwner: 'platform',
+      repositoryName: 'after-removal',
+      branch: 'main',
+      status: 'DISABLED',
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('OF_GIT_CONNECTION_INACTIVE')
 
     const listed = await api('GET', '/api/v1/git-deploy/connections')
     expect(
@@ -193,6 +211,19 @@ maybe('git provider removal', () => {
         })
       ).status
     ).toBe(201)
+    const boundPath = `/api/v1/git-deploy/installations/${bound}`
+    const edited = await api('PUT', boundPath, {
+      status: 'REMOVED',
+      appId: '123456',
+      accountLogin: 'changed',
+      accountType: 'Organization',
+    })
+    expect(edited.status).toBe(409)
+    expect(edited.body.error.code).toBe('OF_GITHUB_INSTALLATION_IN_USE')
+    expect((await api('GET', boundPath)).body.data.installation).toMatchObject({
+      accountLogin: 'openflare-removal',
+      status: 'ACTIVE',
+    })
     const refused = await api('DELETE', `/api/v1/git-deploy/installations/${bound}`)
     expect(refused.status).toBe(409)
     expect(refused.body.error.code).toBe('OF_GITHUB_INSTALLATION_IN_USE')

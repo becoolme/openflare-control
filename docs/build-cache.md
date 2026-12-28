@@ -554,7 +554,11 @@ misconfiguration from allowing unbounded growth.
 
 An eviction pass is single-flight per runner:
 
-1. Snapshot all owner directories and metadata.
+1. Snapshot all owner directories and metadata. If a post-build scan cannot
+   fully measure a state with a live worker or lease, close write admission
+   and repeat the snapshot once with the same traversal limits. Use only
+   the fresh snapshot for planning. A second incomplete measurement of
+   retained state keeps admission closed.
 2. Skip any state with an active lease, a running worker, an open lock or an
    owner in the queued-build snapshot.
 3. Mark idle states whose `lastUsedAt` is older than the TTL.

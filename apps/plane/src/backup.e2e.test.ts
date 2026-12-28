@@ -168,6 +168,44 @@ maybe('backup module e2e', () => {
     expect(missing.body.error.code).toBe('OF_BACKUP_JOB_NOT_FOUND')
   })
 
+  it('rejects a stale runner after a reclaim, including during the late grace period', async () => {
+    const jobs = '/api/internal/backup/jobs'
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const id = created.body.data.id
+    const path = `${jobs}/${id}`
+    const post = (action: string, body?: unknown) => call('POST', `${path}/${action}`, body, runner)
+    const claim = async () =>
+      (await call('POST', jobs + '/claim', { heartbeat: true }, runner)).body.data.job
+    const expire = () =>
+      pool.query(
+        `update plane_backup_jobs set lease_expires_at=now() - interval '1 minute' where id=$1`,
+        [id]
+      )
+    const artifact = {
+      file: `openflare-backup-2026-02-04T00-00-00Z-${id}.tar.gz`,
+      bytes: 15,
+      sha256: 'a'.repeat(64),
+    }
+    const done = { outcome: 'done', artifact }
+    expect(await claim()).toMatchObject({ id, attemptCount: 1 })
+    expect((await post('heartbeat')).status).toBe(200)
+    await expire()
+    expect(await claim()).toMatchObject({ id, attemptCount: 2 })
+    for (const attemptCount of [1, undefined]) {
+      expect((await post('heartbeat', { attemptCount })).status).toBe(404)
+      expect((await post('complete', { outcome: 'failed', attemptCount })).status).toBe(404)
+      expect((await post('complete', { ...done, attemptCount })).status).toBe(404)
+    }
+    expect((await post('heartbeat', { attemptCount: 2 })).status).toBe(200)
+    await expire()
+    expect((await post('complete', { ...done, attemptCount: 1 })).status).toBe(404)
+    expect((await post('complete', { ...done, attemptCount: 2 })).body.data).toMatchObject({
+      completed: true,
+      late: true,
+    })
+    await call('DELETE', path, undefined, runner)
+  })
+
   it('records a done report that arrives after a partition-longer-than-the-lease requeue, flagged late and restorable', async () => {
     const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
     const jobId = created.body.data.id as string
@@ -232,6 +270,7 @@ maybe('backup module e2e', () => {
       'POST',
       `/api/internal/backup/jobs/${jobId}/complete`,
       {
+        attemptCount: 2,
         outcome: 'done',
         artifact: { file, bytes: 15, sha256: 'f'.repeat(64) },
         uploads: [{ destinationId: 'd1', name: 'offsite', status: 'done', key: `p/${file}` }],
@@ -267,6 +306,7 @@ maybe('backup module e2e', () => {
       'POST',
       `/api/internal/backup/jobs/${staleId}/complete`,
       {
+        attemptCount: 2,
         outcome: 'done',
         artifact: { file, bytes: 15, sha256: 'f'.repeat(64) },
       },

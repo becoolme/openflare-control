@@ -674,6 +674,7 @@ export const Cell = named(
       'Sample time of the newest periodic cell report ingested into plane metrics; null before the first report.'
     ),
     status: z.enum(['ACTIVE', 'DRAINING', 'LOST']).optional(),
+    statusGeneration: z.number().int().min(1).optional(),
     lostReason: z.string().nullable().optional(),
     lostDeclaredBy: z.string().nullable().optional(),
     lostDeclaredAt: timestamp.optional(),

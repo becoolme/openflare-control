@@ -1039,7 +1039,7 @@ test('an interrupted snapshot without rollback image identities refuses further 
       })}\n`,
       { mode: 0o600 }
     )
-    await assert.rejects(
+    const resume = () =>
       performNodeUpgrade({
         version: TARGET,
         nodeRoot: root,
@@ -1049,18 +1049,23 @@ test('an interrupted snapshot without rollback image identities refuses further 
         fetchImpl: makeFetch(),
         execTextImpl,
         sleepImpl: async () => {},
-      }),
-      (error) => {
-        assert.ok(error instanceof NodeUpgradeFailed)
-        assert.equal(error.step, 'preflight')
-        assert.equal(error.rolledBack, false)
-        assert.match(error.message, /refusing to mutate the node again/)
-        return true
-      }
-    )
+      })
+    await assert.rejects(resume(), (error) => {
+      assert.ok(error instanceof NodeUpgradeFailed)
+      assert.equal(error.step, 'preflight')
+      assert.equal(error.rolledBack, false)
+      assert.match(error.message, /refusing to mutate the node again/)
+      return true
+    })
     assert.equal(calls.filter((call) => call.args[0] === 'pull').length, 0)
     assert.equal(calls.filter((call) => call.args[0] === 'compose').length, 0)
     assert.equal(await readFile(envFile, 'utf8'), interruptedEnv)
+    for (const unresolved of ['{', JSON.stringify({ version: PREVIOUS })]) {
+      await writeFile(snapshotFile, unresolved)
+      await assert.rejects(resume(), /upgrade snapshot/)
+      assert.equal(await readFile(snapshotFile, 'utf8'), unresolved)
+      assert.equal(await readFile(envFile, 'utf8'), interruptedEnv)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

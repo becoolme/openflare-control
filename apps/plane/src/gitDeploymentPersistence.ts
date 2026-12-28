@@ -16,6 +16,7 @@ import {
   type JsonObject,
   type SqlRow,
 } from './gitDeploymentModel.js'
+import { lockForProviderRemoval } from './gitProviderGuard.js'
 import { sqlFragment } from './sqlFragment.js'
 
 export async function inTransaction<T>(
@@ -93,6 +94,9 @@ export async function upsertGitInstallation(
 ): Promise<GitInstallationUpsertResult> {
   return inTransaction(pool, async (client) => {
     await client.query('lock table plane_github_installations in share row exclusive mode')
+    if (input.status === 'REMOVED') {
+      await lockForProviderRemoval(client, 'installation', input.installationId)
+    }
     if (input.status === 'ACTIVE' && input.privateKeySecretRef && input.webhookSecretRef) {
       const conflict = await client.query(
         `select 1
