@@ -609,6 +609,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_STATUS_CHANGED",
+      "meaning": "A conditional cell status update used an outdated status or generation. Read the cell again before deciding whether to make another change.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_UPGRADE_IN_PROGRESS",
       "meaning": "The cell already has a pending NODE_UPGRADE operation; only one node upgrade may run on a cell at a time.",
       "stability": "contract"

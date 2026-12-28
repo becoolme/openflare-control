@@ -373,7 +373,6 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               >
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
-                <option value="REMOVED">REMOVED</option>
               </UiSelect>
               <span
                 v-if="fieldErrors.status"

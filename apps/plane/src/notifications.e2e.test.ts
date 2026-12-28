@@ -737,7 +737,7 @@ maybe('notifications e2e', () => {
     const jobId = `notify-job-${Date.now()}`
     await pool.query(`delete from plane_backup_jobs where status in ('pending','running')`)
     await pool.query(
-      `insert into plane_backup_jobs (id, kind, status) values ($1,'manual','running')`,
+      `insert into plane_backup_jobs (id, kind, status, attempt_count) values ($1,'manual','running',1)`,
       [jobId]
     )
     const res = await app.request(`/api/internal/backup/jobs/${jobId}/complete`, {
@@ -812,6 +812,7 @@ maybe('notifications e2e', () => {
       method: 'POST',
       headers: { authorization: `Bearer ${BACKUP}`, 'content-type': 'application/json' },
       body: JSON.stringify({
+        attemptCount: 2,
         outcome: 'done',
         artifact: {
           file: `openflare-backup-late-${jobId}.tar.gz`,

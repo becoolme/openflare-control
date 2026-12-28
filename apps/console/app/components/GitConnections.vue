@@ -270,7 +270,6 @@ function formatTimestamp(value: string | null | undefined): string {
               >
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
-                <option value="REMOVED">REMOVED</option>
               </UiSelect>
               <span
                 v-if="fieldErrors.status"

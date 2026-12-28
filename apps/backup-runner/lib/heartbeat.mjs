@@ -45,7 +45,11 @@ export function startJobHeartbeat({
     if (lost || inFlight) return
     inFlight = true
     try {
-      await api('POST', `/api/internal/backup/jobs/${job.id}/heartbeat`)
+      await api(
+        'POST',
+        `/api/internal/backup/jobs/${job.id}/heartbeat`,
+        job.attemptCount === undefined ? undefined : { attemptCount: job.attemptCount }
+      )
     } catch (error) {
       if (error?.status === 404) {
         lost = true

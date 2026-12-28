@@ -14,6 +14,7 @@ const nodeUpdaterReportInput = z
     trainVersion: z.string().max(64).regex(OF_CELL_TRAIN_VERSION_PATTERN),
   })
   .strict()
+  .or(z.object({ trainVersionVerified: z.literal(false) }).strict())
 
 export function registerNodeUpdaterRoutes(
   app: Hono,
@@ -37,7 +38,7 @@ export function registerNodeUpdaterRoutes(
         const capabilities = await mergeNodeUpdaterCapability(
           client,
           cellId,
-          parsed.data.trainVersion
+          'trainVersion' in parsed.data ? parsed.data.trainVersion : null
         )
         if (!capabilities) {
           await client.query('rollback')
@@ -48,7 +49,7 @@ export function registerNodeUpdaterRoutes(
         return c.json({
           data: {
             cellId,
-            trainVersion: parsed.data.trainVersion,
+            trainVersion: capabilities.trainVersion ?? null,
             nodeUpdater: true,
           },
         })

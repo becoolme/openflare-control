@@ -20,56 +20,34 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, requireMasterToken, rows, withTransaction } from './context.js'
+import { type AdminDeps, parse, requireMasterToken, withTransaction } from './context.js'
+import { lockForProviderRemoval } from '../gitProviderGuard.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 const connectionId = z.string().regex(/^gc[a-z0-9]{24}$/)
 const installationId = z.string().regex(/^[0-9]{1,39}$/)
-
-type Outcome = { found: boolean; bindings: number; removed: boolean }
 
 async function removeIfUnbound(
   deps: AdminDeps,
   table: 'plane_git_connections' | 'plane_github_installations',
   column: 'connection_id' | 'installation_id',
   id: string
-): Promise<Outcome> {
+): Promise<boolean> {
   return withTransaction(deps, async (db) => {
-    // Lock first: binding creation holds this row FOR SHARE / FOR UPDATE while
-    // it checks the provider and inserts, so after the lock the count below
-    // (a fresh READ COMMITTED snapshot) sees every committed binding.
-    const [target] = await rows(
-      db,
-      `select status from ${sqlFragment(table)} where ${sqlFragment(column)}=$1 for update`,
-      [id]
+    if (
+      !(await lockForProviderRemoval(
+        db,
+        column === 'connection_id' ? 'connection' : 'installation',
+        id
+      ))
     )
-    if (!target || target.status === 'REMOVED') return { found: false, bindings: 0, removed: false }
-    const [usage] = await rows(
-      db,
-      `select count(*)::int as bindings from plane_git_repositories where ${sqlFragment(column)}=$1`,
-      [id]
-    )
-    const bindings = Number(usage?.bindings ?? 0)
-    if (bindings > 0) return { found: true, bindings, removed: false }
+      return false
     await db.query(
       `update ${sqlFragment(table)} set status='REMOVED', updated_at=now() where ${sqlFragment(column)}=$1`,
       [id]
     )
-    return { found: true, bindings: 0, removed: true }
+    return true
   })
-}
-
-function inUse(
-  kind: 'git connection' | 'GitHub installation',
-  bindings: number,
-  code: string
-): never {
-  throw new OfControlError(
-    409,
-    `This ${kind} still backs ${bindings} repository binding${bindings === 1 ? '' : 's'}; ` +
-      'disconnect them before removing it',
-    code
-  )
 }
 
 function requireMaster(c: Context, deps: AdminDeps): void {
@@ -86,23 +64,20 @@ export function registerGitProviderRemoval(app: Hono, deps: AdminDeps): void {
     requireMaster(c, deps)
     const id = parse(connectionId, c.req.param('connectionId'))
     const outcome = await removeIfUnbound(deps, 'plane_git_connections', 'connection_id', id)
-    if (!outcome.found)
+    if (!outcome)
       throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
-    if (!outcome.removed) inUse('git connection', outcome.bindings, 'OF_GIT_CONNECTION_IN_USE')
     return c.json({ data: { connectionId: id, deleted: true } })
   })
 
   app.delete('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
     const outcome = await removeIfUnbound(deps, 'plane_github_installations', 'installation_id', id)
-    if (!outcome.found)
+    if (!outcome)
       throw new OfControlError(
         404,
         'GitHub installation not found',
         'OF_GITHUB_INSTALLATION_NOT_FOUND'
       )
-    if (!outcome.removed)
-      inUse('GitHub installation', outcome.bindings, 'OF_GITHUB_INSTALLATION_IN_USE')
     return c.json({ data: { installationId: id, deleted: true } })
   })
 }

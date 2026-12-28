@@ -10724,6 +10724,19 @@
           ]
         },
         {
+          "path": "cells[].statusGeneration",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "cells[].trainVersion",
           "type": "string",
           "optional": true,
@@ -87741,6 +87754,36 @@
       "typed": true,
       "bodyFields": [
         {
+          "path": "ifStatus.generation",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "ifStatus.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "DRAINING"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "DRAINING"
+          ]
+        },
+        {
           "path": "status",
           "type": "enum",
           "optional": false,
@@ -87794,6 +87837,19 @@
             "ACTIVE",
             "DRAINING"
           ]
+        },
+        {
+          "path": "statusGeneration",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true
+          }
         }
       ]
     },
