@@ -2,8 +2,8 @@
 // from the vendored compatibility-date.capnp — do not edit by hand.
 // CI runs `gen_compat_flags.py --check`; any drift fails the build.
 //
-// Provenance (RV-R83): vendored capnp sha256 513ff830f6c38e1917bac72f740bfc897f46ce14be5c7eb762c755ed6eef9b9f;
-// snapshot from workerd v1.20261217.1; pinned runtime is workerd 1.20261217.1
+// Provenance (RV-R83): vendored capnp sha256 b66beb26d038a6071fd4e3affd5e5bb26051a5182886910ac91bb5b8fad975c2;
+// snapshot from workerd v1.20261223.1; pinned runtime is workerd 1.20261223.1
 // (deploy/docker/workerd.lock).
 //
 // Tenant `compatibilityFlags[]` must be a KNOWN STABLE flag. Experimental
@@ -217,6 +217,7 @@ const stable: ReadonlySet<string> = new Set([
   'no_resizable_array_buffer_in_blob',
   'no_rpc',
   'no_rpc_dispose_cancels_call',
+  'no_rpc_stubs_capture_async_context',
   'no_set_event_target_this',
   'no_spec_compliant_dispatch_exceptions',
   'no_strict_compression_checks',
@@ -287,6 +288,7 @@ const stable: ReadonlySet<string> = new Set([
   'rpc_dispose_cancels_call',
   'rpc_params_dup_stubs',
   'rpc_params_transfer_stubs',
+  'rpc_stubs_capture_async_context',
   'set_event_target_this',
   'set_forwardable_email_full_headers',
   'set_forwardable_email_single_headers',
@@ -330,6 +332,8 @@ const stable: ReadonlySet<string> = new Set([
   'webcrypto_modern_algorithms',
   'websocket_close_reason_byte_limit',
   'websocket_legacy_url_and_extensions',
+  'websocket_send_legacy_string',
+  'websocket_send_usv_string',
   'websocket_standard_binary_type',
   'websocket_standard_url_and_extensions',
   'workers_api_getters_setters_on_instance',
@@ -538,6 +542,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['rpc', 'no_rpc'],
   ['rpc_dispose_cancels_call', 'no_rpc_dispose_cancels_call'],
   ['rpc_params_dup_stubs', 'rpc_params_transfer_stubs'],
+  ['rpc_stubs_capture_async_context', 'no_rpc_stubs_capture_async_context'],
   ['set_event_target_this', 'no_set_event_target_this'],
   ['set_forwardable_email_full_headers', 'set_forwardable_email_single_headers'],
   ['set_tostring_tag', 'do_not_set_tostring_tag'],
@@ -572,6 +577,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['web_socket_compression', 'no_web_socket_compression'],
   ['webcrypto_ed25519_spec_verify', 'no_webcrypto_ed25519_spec_verify'],
   ['websocket_close_reason_byte_limit', 'no_websocket_close_reason_byte_limit'],
+  ['websocket_send_usv_string', 'websocket_send_legacy_string'],
   ['websocket_standard_binary_type', 'no_websocket_standard_binary_type'],
   ['websocket_standard_url_and_extensions', 'websocket_legacy_url_and_extensions'],
   ['workers_api_getters_setters_on_prototype', 'workers_api_getters_setters_on_instance'],
@@ -585,14 +591,14 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
 ]
 
 /** workerd release pinned by deploy/docker/workerd.lock. */
-export const PINNED_WORKERD_VERSION = '1.20261217.1'
+export const PINNED_WORKERD_VERSION = '1.20261223.1'
 
 /** Date of the workerd release tag the vendored capnp snapshot was taken from. */
-export const SNAPSHOT_WORKERD_DATE = '2026-12-17'
+export const SNAPSHOT_WORKERD_DATE = '2026-12-23'
 
 /** Latest compatibility_date the pinned workerd implements; later dates are
  * rejected at the control plane (the Rust twin is WORKERD_MAX_COMPAT_DATE). */
-export const WORKERD_MAX_COMPAT_DATE = '2026-12-17'
+export const WORKERD_MAX_COMPAT_DATE = '2026-12-23'
 
 export function isTenantAllowedCompatFlag(name: string): boolean {
   return stable.has(name)
