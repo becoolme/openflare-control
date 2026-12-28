@@ -150,6 +150,13 @@ and each app/container template sets its own limits. After changing a value,
 recreate the affected service (`docker compose up -d <service>` or the
 installer/`ofctl` reconfigure path).
 
+`of-host` also watches the memory of each tenant process. Above 512 MiB, a
+tenant keeps running while the machine has free memory. It restarts when it
+passes 2 GiB, or earlier when less than 512 MiB of memory is available. These
+values are `maxRssBytes` and `[limits.rssBurst]` in
+`deploy/docker/all-in-one/config/of-host.toml`. If you set
+`OPENFLARE_OF_HOST_MEMORY`, the room left in the container counts as well.
+
 ## Database and queue (postgres, redis)
 
 | Variable | Required | Description |

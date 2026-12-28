@@ -52,6 +52,16 @@ function fillPlaceholders(text) {
     .replace(/__[A-Z0-9_]+__/g, 'placeholder')
 }
 
+test('of-host lets a tenant burst to 2 GiB while the machine has free memory', () => {
+  const settings = containersSettings(enabledEnv)
+  for (const text of [ofHostTemplate, renderContainersOfHost(ofHostTemplate, settings)]) {
+    const { limits } = parseToml(fillPlaceholders(text))
+    assert.equal(limits.maxRssBytes, 512 * 1024 ** 2)
+    assert.equal(limits.rssBurst.maxBytes, 2 * 1024 ** 3)
+    assert.equal(limits.rssBurst.reserveBytes, 512 * 1024 ** 2)
+  }
+})
+
 test('disabled Containers renders byte-identical configs and endpoint', () => {
   for (const env of [
     {},
