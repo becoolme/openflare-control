@@ -67,7 +67,7 @@ function inUse(
   throw new OfControlError(
     409,
     `This ${kind} still backs ${bindings} repository binding${bindings === 1 ? '' : 's'}; ` +
-      'pause and unbind each Worker or remove its app binding first',
+      'disconnect them before removing it',
     code
   )
 }

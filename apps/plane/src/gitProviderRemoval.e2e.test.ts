@@ -34,8 +34,10 @@ maybe('git provider removal', () => {
   let app: ReturnType<typeof createApp>
   const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
 
+  const schema = `git_test_${randomUUID().replaceAll('-', '')}`
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
+    pool = new Pool({ connectionString: url, options: `-c search_path=${schema}` })
+    await pool.query(`create schema ${schema}`)
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
       metrics: testMetricsStore(),
@@ -50,6 +52,7 @@ maybe('git provider removal', () => {
   })
 
   afterAll(async () => {
+    await pool.query(`drop schema if exists ${schema} cascade`)
     await pool.end()
   })
 
