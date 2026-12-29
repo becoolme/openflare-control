@@ -2848,10 +2848,11 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'deployHook.secretParamsHint':
     '請求時追加 ?env=<環境>&build=latest|current&cache=0|1 即可逐次指定參數。',
   'workerGitDeploy.connectRepository': '連線儲存庫',
-  'workerGitDeploy.disconnect': '中斷連線',
-  'workerGitDeploy.disconnectConfirm': '確認中斷連線',
-  'workerGitDeploy.disconnectConfirmText':
-    '中斷與 {repository}（{branch}）的連線？推送將不再觸發部署。',
+  'workerGitDeploy.disconnect': '暫停',
+  'workerGitDeploy.disconnectConfirm': '確認暫停',
+  'workerGitDeploy.disconnectConfirmText': '暫停 {repository}（{branch}）的推送部署？',
+  'workerGitDeploy.unbind': '解除綁定',
+  'workerGitDeploy.unbindPrompt': '解除 {repository} 的綁定並刪除建置變數？',
   'workerGitDeploy.connect': '連線',
   'workerGitDeploy.connectionInactive': 'Git 連線未啟用。',
   'workerGitDeploy.installationInactive': 'GitHub 安裝未啟用。',
@@ -6818,8 +6819,10 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'gitProviders.removeInstallationTitle': '刪除安裝 {name}？',
   'gitProviders.removeBody':
     '刪除後它不再出現在清單中，也無法再用於新的儲存庫綁定。過往部署的紀錄會保留。',
-  'gitProviders.removeBlockedOne': '仍有 1 個儲存庫綁定在使用它。請先中斷該綁定再刪除。',
-  'gitProviders.removeBlockedMany': '仍有 {count} 個儲存庫綁定在使用它。請先中斷這些綁定再刪除。',
+  'gitProviders.removeBlockedOne':
+    '仍有 1 個儲存庫綁定在使用它。請先在 Worker 設定中暫停並解除綁定。',
+  'gitProviders.removeBlockedMany':
+    '仍有 {count} 個儲存庫綁定在使用它。請先在 Worker 設定中暫停並解除綁定。',
   'gitProviders.removed': '已刪除 {name}',
   'workers.templateUnavailableAdmin': '單元 {cell} 缺少 {missing}。',
   'containerMigration.timestampsWithTerminal': '建立於 {created} · 更新於 {updated} · 結束於 {at}',

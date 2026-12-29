@@ -73,10 +73,15 @@ maybe('remote node upgrade e2e', () => {
     await pool.end()
   })
 
-  async function call(method: string, path: string, body?: unknown): Promise<any> {
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    requestId?: string
+  ): Promise<any> {
     const res = await app.request(path, {
       method,
-      headers: json,
+      headers: requestId ? { ...json, 'Idempotency-Key': requestId } : json,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await res.text()
@@ -121,7 +126,8 @@ maybe('remote node upgrade e2e', () => {
 
   it('enforces one pending node upgrade, returns an op id and records the ACK result', async () => {
     await setCapabilities({ nodeUpdater: true, trainVersion: 'v2.1.0' })
-    const started = await call('POST', `${base}/upgrade`, { version: PLANE_VERSION })
+    const start = (id: string) => call('POST', `${base}/upgrade`, { version: PLANE_VERSION }, id)
+    const started = await start('roll_a')
     expect(started.status).toBe(202)
     const opId = started.body.data.opId as string
     expect(opId).toBeTruthy()
@@ -159,6 +165,11 @@ maybe('remote node upgrade e2e', () => {
     expect(detail.body.data.trainVersion).toBe(PLANE_VERSION)
     expect(detail.body.data.lastUpgrade.status).toBe('DONE')
     expect(detail.body.data.lastUpgrade.version).toBe(PLANE_VERSION)
+    expect((await start('roll_a')).body.data.opId).toBe(opId)
+    const next = await start('roll_b')
+    expect(next.status).toBe(202)
+    expect(next.body.data.opId).not.toBe(opId)
+    expect((await start('roll_b')).body.data.opId).toBe(next.body.data.opId)
   })
 
   it('reports node updater capabilities and validates trainVersion', async () => {

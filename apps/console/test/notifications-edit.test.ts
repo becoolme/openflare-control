@@ -127,6 +127,41 @@ describe('notification channel editing', () => {
   const patches = () =>
     api.mock.calls.filter(([, options]) => (options as { method?: string })?.method === 'PATCH')
 
+  it('discards edits only after confirmation and ignores old secrets after a round trip', async () => {
+    const wrapper = await mountPage()
+    const change = (scope: string) =>
+      wrapper.getComponent(SelectStub).vm.$emit('update:modelValue', scope)
+    const { answerDirtyDiscard } = await import('~/composables/useDirtyGuard')
+    await wrapper.get('[aria-label="Edit ops-hook"]').trigger('click')
+    await wrapper.get('input[maxlength="80"]').setValue('old draft')
+    change('next')
+    answerDirtyDiscard(false)
+    await flushPromises()
+    expect(wrapper.find('[data-test="notification-channel-form"]').exists()).toBe(true)
+    change('next')
+    answerDirtyDiscard(true)
+    await flushPromises()
+    expect(wrapper.find('[data-test="notification-channel-form"]').exists()).toBe(false)
+    change('')
+    await flushPromises()
+    let resolve!: (value: unknown) => void
+    api.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        })
+    )
+    await wrapper.get('[aria-label="Reveal the secret of ops-hook"]').trigger('click')
+    change('next')
+    await flushPromises()
+    change('')
+    await flushPromises()
+    resolve({ secret: 'stale-secret' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('stale-secret')
+    expect(patches()).toEqual([])
+  })
+
   it('names the channel in every row button', async () => {
     const wrapper = await mountPage()
     const labels = wrapper

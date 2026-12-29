@@ -148,6 +148,15 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
       "scopes": [
         "cellId",

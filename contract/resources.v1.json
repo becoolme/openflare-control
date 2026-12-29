@@ -463,6 +463,7 @@
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
         "DELETE /api/v1/git-deploy/connections/{connectionId}",
         "DELETE /api/v1/git-deploy/installations/{installationId}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
         "GET /api/v1/cells/{cellId}/git-deploy/bindings",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",

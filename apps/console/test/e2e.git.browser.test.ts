@@ -473,10 +473,13 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
     try {
       const card = gitCard(page)
       await card.getByText('DISABLED', { exact: true }).waitFor()
-      expect(await card.getByRole('button', { name: 'Disconnect' }).count()).toBe(0)
+      expect(await card.getByRole('button', { name: 'Pause' }).count()).toBe(0)
+      const unbind = card.locator('[data-test="git-unbind"]')
+      await unbind.waitFor()
       await card.getByRole('button', { name: 'Connect', exact: true }).click()
       await expect.poll(async () => (await readBinding(worker)).status).toBe('ACTIVE')
-      await card.getByRole('button', { name: 'Disconnect', exact: true }).waitFor()
+      await card.getByRole('button', { name: 'Pause', exact: true }).waitFor()
+      await unbind.waitFor({ state: 'detached' })
       await card.getByText('ACTIVE', { exact: true }).waitFor()
       expect(await card.getByRole('button', { name: 'Connect', exact: true }).count()).toBe(0)
     } finally {

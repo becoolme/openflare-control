@@ -1519,6 +1519,9 @@ create table if not exists plane_cell_ops (
   expires_at timestamptz,
   created_at timestamptz not null default now()
 );
+alter table plane_cell_ops add column if not exists upgrade_request_id text;
+create unique index if not exists plane_cell_upgrade_request_unique
+  on plane_cell_ops (cell_id, upgrade_request_id) where upgrade_request_id is not null;
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
 create index if not exists plane_cell_ops_cell on plane_cell_ops (cell_id, id);
 

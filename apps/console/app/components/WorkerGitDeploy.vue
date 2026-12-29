@@ -52,6 +52,7 @@ const emit = defineEmits<{
   cancel: []
   save: []
   disconnect: []
+  unbind: []
   reconnect: []
   redeploy: []
   cancelJob: []
@@ -173,15 +174,18 @@ const canRedeploy = computed(
     bindingInstallationActive.value &&
     Boolean(props.binding.latestCommitSha)
 )
-const canDisconnect = computed(
-  () => props.binding?.status === 'ACTIVE' && bindingInstallationActive.value
-)
+const canDisconnect = computed(() => props.binding?.status === 'ACTIVE')
 /* Disconnect is an inline two-step confirm (the AppSourceSettings pattern):
  * the first click only names what would stop deploying. The armed state is
  * keyed to the binding itself — once the parent reports a different
  * status/repository/branch (a successful disconnect or reconnect), the
  * confirmation must not lie in wait for the next binding. */
 const confirmDisconnect = ref(false)
+const confirmUnbind = ref(false)
+function unbind() {
+  confirmUnbind.value = false
+  emit('unbind')
+}
 /* Arming swaps the Disconnect button for the confirm bar, destroying the
  * focused element: move focus onto the confirm button, and back onto the
  * re-rendered Disconnect button on Cancel or Escape. */
@@ -206,6 +210,7 @@ watch(
       props.binding?.branch,
     ] as const,
   () => {
+    confirmUnbind.value = false
     confirmDisconnect.value = false
   }
 )
@@ -442,8 +447,40 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           </UiButton>
         </template>
       </span>
+      <template v-if="binding?.status === 'DISABLED' && !editing">
+        <UiButton
+          v-if="!confirmUnbind"
+          size="sm"
+          variant="secondary"
+          data-test="git-unbind"
+          :disabled="pending"
+          @click="confirmUnbind = true"
+          >{{ t('workerGitDeploy.unbind') }}</UiButton
+        >
+        <template v-else>
+          <span role="status">{{
+            t('workerGitDeploy.unbindPrompt', { repository: binding.repository })
+          }}</span>
+          <UiButton
+            size="sm"
+            variant="secondary"
+            class="danger"
+            data-test="git-unbind-confirm"
+            :disabled="pending"
+            @click="unbind"
+            >{{ t('workerGitDeploy.unbind') }}</UiButton
+          >
+          <UiButton
+            size="sm"
+            variant="secondary"
+            :disabled="pending"
+            @click="confirmUnbind = false"
+            >{{ t('common.cancel') }}</UiButton
+          >
+        </template>
+      </template>
       <UiButton
-        v-if="binding?.status === 'DISABLED'"
+        v-if="binding?.status === 'DISABLED' && !confirmUnbind"
         variant="secondary"
         size="sm"
         :disabled="pending"

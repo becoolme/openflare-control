@@ -957,7 +957,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'workers.git.binding.set',
       'medium',
       'Connect a worker to a git repository',
-      [`PUT ${WORKER}/git-deploy/binding`],
+      [`PUT ${WORKER}/git-deploy/binding`, `DELETE ${WORKER}/git-deploy/binding`],
     ],
     [
       'workers.git.build_environment.set',

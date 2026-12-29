@@ -22,7 +22,8 @@ definePageMeta({
   crumbs: (r) => [
     { label: 'workers', to: '/workers' },
     {
-      label: paramText(r.params.name), dynamic: true,
+      label: paramText(r.params.name),
+      dynamic: true,
       to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}`,
     },
     { label: 'settings' },
@@ -38,8 +39,7 @@ onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
 
-/* Git deployment binding (GitHub, or a GitLab/Gitea connection). The plane has no delete endpoint yet; disconnect
- * writes the binding's DISABLED state through the existing PUT endpoint. */
+/* Pausing retains the binding. Removal requires a separate confirmation. */
 const git = useWorkerGitDeploy(worker)
 const gitEditing = ref(false)
 const gitError = ref<string | null>(null)
@@ -157,7 +157,9 @@ async function saveGitBinding() {
     {
       success: hadBinding
         ? t('workerSettings.bindingUpdated', { provider: GIT_PROVIDER_NAMES[gitForm.provider] })
-        : t('workerSettings.repositoryConnected', { provider: GIT_PROVIDER_NAMES[gitForm.provider] }),
+        : t('workerSettings.repositoryConnected', {
+            provider: GIT_PROVIDER_NAMES[gitForm.provider],
+          }),
     }
   )
   if (done !== undefined) {
@@ -166,6 +168,20 @@ async function saveGitBinding() {
   } else {
     gitActionError.value = action.errorDetail.value
   }
+}
+
+async function unbindGit() {
+  const current = worker.value
+  const binding = git.binding.value
+  if (!current || binding?.status !== 'DISABLED') return
+  gitError.value = null
+  gitActionError.value = null
+  const done = await action.run(() =>
+    apiUnbindWorkerGit(activeCell.value, current.teamId, current.name, binding.bindingId)
+  )
+  if (done === undefined) gitActionError.value = action.errorDetail.value
+  else gitEditing.value = false
+  await git.refresh()
 }
 
 async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
@@ -185,7 +201,8 @@ async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
     {
       success: t('workerSettings.repositoryStatus', {
         provider: GIT_PROVIDER_NAMES[binding.provider ?? 'github'],
-        status: status === 'ACTIVE' ? t('workerSettings.connected') : t('workerSettings.disconnected'),
+        status:
+          status === 'ACTIVE' ? t('workerSettings.connected') : t('workerSettings.disconnected'),
       }),
     }
   )
@@ -224,7 +241,9 @@ async function cancelGitJob() {
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
     {
       success: (result) =>
-        result.outcome === 'CANCELED' ? t('workerSettings.deploymentCanceled') : t('workerSettings.cancellationRequested'),
+        result.outcome === 'CANCELED'
+          ? t('workerSettings.deploymentCanceled')
+          : t('workerSettings.cancellationRequested'),
     }
   )
   await git.refresh()
@@ -263,6 +282,7 @@ const gitInlineError = computed(
       @edit="startGitEdit"
       @cancel="cancelGitEdit"
       @save="saveGitBinding"
+      @unbind="unbindGit"
       @disconnect="setGitBindingStatus('DISABLED')"
       @reconnect="setGitBindingStatus('ACTIVE')"
       @redeploy="redeployGit"

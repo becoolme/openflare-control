@@ -705,7 +705,7 @@ export const workersContracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/upgrade': {
     summary: 'Upgrade a remote node to the plane release version',
     description:
-      'Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
+      'Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. An optional `Idempotency-Key` (1–128 letters, digits or ._:-) replays the same operation for this cell and version while retained. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
     body: cellUpgradeInput,
     status: 202,
     response: z.looseObject({

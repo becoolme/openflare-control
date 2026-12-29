@@ -1910,21 +1910,18 @@ maybe('console browser e2e (real chromium clicks)', () => {
       waitUntil: 'domcontentloaded',
     })
     await waitText(page, 'body', /BUILD_FAILED: pnpm build exited 1/)
-    await gitSection.getByRole('button', { name: /^disconnect$/i }).click()
+    await gitSection.getByRole('button', { name: /^pause$/i }).click()
     // The first click only arms the inline confirmation.
     await gitSection.locator('[data-test="git-disconnect-confirm"]').click()
-    deadline = Date.now() + 12_000
-    let disconnected = ''
-    while (Date.now() < deadline) {
-      const result = await readBinding()
-      if (result.status === 200 && result.binding?.status === 'DISABLED') {
-        disconnected = result.binding.status
-        break
-      }
-      await new Promise((r) => setTimeout(r, 300))
-    }
-    expect(disconnected).toBe('DISABLED')
+    await expect.poll(readBinding, { timeout: 12000, interval: 300 }).toMatchObject({
+      status: 200,
+      binding: { status: 'DISABLED' },
+    })
     await waitText(page, 'body', /DISABLED/)
+    await gitSection.locator('[data-test="git-unbind"]').click()
+    await gitSection.locator('[data-test="git-unbind-confirm"]').click()
+    await waitText(page, 'body', /Connect repository/i)
+    expect((await readBinding()).status).toBe(404)
     await page.close()
   }, 60_000)
 

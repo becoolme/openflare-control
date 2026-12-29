@@ -417,6 +417,15 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.get('a[href="https://github.com/openflare-test/demo"]').exists()).toBe(true)
   })
 
+  it('requires a second action to unbind a paused repository', async () => {
+    const wrapper = mountManager({ binding: { ...binding, status: 'DISABLED' } })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    expect(wrapper.emitted('unbind')).toBeUndefined()
+    expect(wrapper.text()).toContain('delete its build variables')
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    expect(wrapper.emitted('unbind')).toHaveLength(1)
+  })
+
   it('emits edit and disconnect for an active binding', async () => {
     const wrapper = mountManager({ binding })
     await wrapper
@@ -428,7 +437,7 @@ describe('WorkerGitDeploy', () => {
     // the repository/branch; nothing is emitted until it is confirmed.
     await wrapper.get('[data-test="git-disconnect"]').trigger('click')
     expect(wrapper.emitted('disconnect')).toBeUndefined()
-    expect(wrapper.text()).toContain('Disconnect openflare-test/demo (main)?')
+    expect(wrapper.text()).toContain('Pause openflare-test/demo (main)?')
     expect(wrapper.text()).toContain('Pushes will stop deploying')
     // Cancel disarms without emitting.
     await wrapper
@@ -464,9 +473,7 @@ describe('WorkerGitDeploy', () => {
     await disconnect().trigger('click')
     await flushPromises()
     expect(document.activeElement).toBe(confirm().element)
-    expect(wrapper.get('[role="status"]').text()).toContain(
-      'Disconnect openflare-test/demo (main)?'
-    )
+    expect(wrapper.get('[role="status"]').text()).toContain('Pause openflare-test/demo (main)?')
     await wrapper.get('[data-test="git-disconnect-cancel"]').trigger('click')
     await flushPromises()
     expect(document.activeElement).toBe(disconnect().element)
@@ -585,7 +592,7 @@ describe('WorkerGitDeploy', () => {
     expect(disabled.findAll('button').some((button) => button.text() === 'Redeploy')).toBe(false)
   })
 
-  it('blocks redeploy and disconnect with an inline explanation when installation is not active', async () => {
+  it('blocks redeploy but allows pausing with an inline explanation when installation is not active', async () => {
     const withCommit = {
       ...binding,
       latestDeploymentId: job.deploymentId,
@@ -600,9 +607,9 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.text()).toContain('GitHub installation is not active.')
 
     const redeploy = wrapper.findAll('button').find((button) => button.text() === 'Redeploy')!
-    const disconnect = wrapper.findAll('button').find((button) => button.text() === 'Disconnect')!
+    const disconnect = wrapper.findAll('button').find((button) => button.text() === 'Pause')!
     expect(redeploy.attributes('disabled')).toBeDefined()
-    expect(disconnect.attributes('disabled')).toBeDefined()
+    expect(disconnect.attributes('disabled')).toBeUndefined()
     await redeploy.trigger('click')
     await disconnect.trigger('click')
     expect(wrapper.emitted('redeploy')).toBeUndefined()
@@ -715,7 +722,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
     )
   })
 
-  it('blocks lifecycle actions while the forge connection is suspended', () => {
+  it('allows pausing while the forge connection is suspended', () => {
     const wrapper = mountManager({
       connections: [{ ...gitlabConnection, status: 'SUSPENDED' }],
       binding: {
@@ -726,7 +733,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       },
     })
     expect(wrapper.text()).toContain('Git connection is not active.')
-    const disconnect = wrapper.findAll('button').find((b) => b.text() === 'Disconnect')!
-    expect(disconnect.attributes('disabled')).toBeDefined()
+    const disconnect = wrapper.findAll('button').find((b) => b.text() === 'Pause')!
+    expect(disconnect.attributes('disabled')).toBeUndefined()
   })
 })

@@ -117,7 +117,10 @@ maybe('GitHub App console setup', () => {
   }
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
+    const schema = `github_apps_${randomUUID().replaceAll('-', '')}`
+    const admin = new Pool({ connectionString: url, max: 1 })
+    await admin.query(`create schema ${schema}`)
+    pool = new Pool({ connectionString: url, options: `-c search_path=${schema}` })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
       metrics: testMetricsStore(),
@@ -130,6 +133,13 @@ maybe('GitHub App console setup', () => {
       githubWebhookUrl: WEBHOOK_URL,
       githubAppApi: { fetchImpl: githubStub },
     })
+    return async () => {
+      try {
+        await admin.query(`drop schema if exists ${schema} cascade`)
+      } finally {
+        await admin.end()
+      }
+    }
   })
 
   afterAll(async () => {

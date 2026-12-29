@@ -38980,6 +38980,90 @@
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
+        "summary": "Remove a paused Worker repository binding",
+        "description": "Pass the binding ID in If-Match. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
         "summary": "Get the git source settings of a Worker",
@@ -47001,7 +47085,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_upgrade",
         "summary": "Upgrade a remote node to the plane release version",
-        "description": "Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.",
+        "description": "Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. An optional `Idempotency-Key` (1–128 letters, digits or ._:-) replays the same operation for this cell and version while retained. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.",
         "tags": [
           "cells"
         ],

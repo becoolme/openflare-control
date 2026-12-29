@@ -70,6 +70,7 @@ import { auditHint } from '../audit.js'
 import { emitImageBuildTerminals } from '../metrics/imageBuilds.js'
 import {
   type AdminDeps,
+  withTransaction,
   cellId,
   digest,
   iso,
@@ -1015,6 +1016,48 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     } finally {
       client.release()
     }
+  })
+
+  app.delete(`${scoped}/binding`, async (c) => {
+    const { cell, team, worker } = scopedParams(c)
+    const workerId = await scopedWorkerId(deps, cell, team, worker)
+    const expected = c.req.header('If-Match')
+    await withTransaction(deps, async (db) => {
+      const [binding] = await rows(
+        db,
+        `select binding_id,status from plane_git_repositories
+        where worker_id=$1 and team_id=$2 and cell_id=$3 for update`,
+        [workerId, team, cell]
+      )
+      if (!binding)
+        throw new OfControlError(
+          404,
+          'Git repository binding not found',
+          'OF_GIT_BINDING_NOT_FOUND'
+        )
+      if (binding.status !== 'DISABLED' || expected !== binding.binding_id)
+        throw new OfControlError(
+          409,
+          'Pause the current binding and confirm its ID before removal',
+          'OF_GIT_RESOURCE_CONFLICT'
+        )
+      const [busy] = await rows(
+        db,
+        `select 1 from plane_git_deployments where binding_id=$1
+        and status not in ('SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED')
+        union all select 1 from plane_git_previews where binding_id=$1
+        and status not in ('CLOSED','EXPIRED','DELETED','ORPHANED') limit 1`,
+        [expected]
+      )
+      if (busy)
+        throw new OfControlError(
+          409,
+          'Finish active deployments and close previews first',
+          'OF_GIT_RESOURCE_CONFLICT'
+        )
+      await db.query('delete from plane_git_repositories where binding_id=$1', [expected])
+    })
+    return c.json({ data: { deleted: true } })
   })
 
   app.get(`${scoped}/binding`, async (c) => {
