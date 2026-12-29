@@ -97,6 +97,19 @@ describe('log read plans', () => {
       )
     }
   })
+
+  it.each([
+    ['one team', { teamIds: ['team-a'] }],
+    ['one worker', { teamIds: ['team-a'], workerIds: ['team-a:api'] }],
+    ['no team', {}],
+  ])('look an invocation up by its id, not through the week of %s', (_name, scope) => {
+    const store = seeded([record({ invocationId: 'inv-1' }), record({ invocationId: 'inv-2' })])
+    const plans = plansOf(() => {
+      expect(store.invocationRecordsInline('inv-1', scope)).toHaveLength(1)
+    })
+    expect(plans).toHaveLength(1)
+    expect(plans[0]).toMatch(/SEARCH logs USING INDEX logs_invocation \(invocation_id=\?\)/)
+  })
 })
 
 describe('sliced newest-first reads', () => {
