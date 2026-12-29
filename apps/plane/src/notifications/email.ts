@@ -237,7 +237,7 @@ export async function cloudflareSender(
   try {
     body = (await response.json()) as CloudflareEnvelope
   } catch {
-    // A non-JSON reply is judged by its status alone.
+    // ignore: a non-JSON reply is judged by its status alone.
   }
   if (!response.ok || body?.success === false) {
     const first = body?.errors?.[0]
@@ -276,6 +276,7 @@ export async function sendEmail(
     await sender(config, { to: recipients, ...renderEmail(payload) })
     return { ok: true }
   } catch (error) {
+    // ignore: the failure becomes the delivery result, which the outbox records and retries.
     const message = error instanceof Error ? error.message : String(error)
     if (error instanceof EmailDeliveryError) {
       return {
