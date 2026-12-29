@@ -553,6 +553,7 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
     const reclaimed = await call('POST', '/api/internal/backup/jobs/claim', { heartbeat: true })
     expect(reclaimed.body.data.job).toMatchObject({ id, attemptCount: 2 })
     const done = await call('POST', `/api/internal/backup/jobs/${id}/complete`, {
+      attemptCount: reclaimed.body.data.job.attemptCount,
       outcome: 'done',
       artifact: { file: `openflare-backup-${id}.tar.gz`, bytes: 10, sha256: 'a'.repeat(64) },
     })

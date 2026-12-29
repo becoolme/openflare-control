@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Single source of truth for the release version: packages/control/package.json.
 // Rewrites the OPENFLARE_IMAGE_TAG defaults in compose files and the pinned
-// image assertions in the all-in-one compose test. These defaults serve repo
+// image assertions in the all-in-one and node compose tests. These defaults serve repo
 // development only — installs/upgrades always write an explicit tag into .env.
 //
 //   node scripts/sync-version.mjs           rewrite drifted files in place
@@ -14,7 +14,7 @@ const root = process.cwd()
 const version = JSON.parse(readFileSync('packages/control/package.json', 'utf8')).version
 const tag = `v${version}`
 
-const testFiles = ['scripts/test/all-in-one-compose.test.mjs']
+const testFiles = ['scripts/test/all-in-one-compose.test.mjs', 'scripts/test/node-compose.test.mjs']
 const versionFiles = ['packages/control/src/version.ts']
 
 const composeRe = /(\$\{OPENFLARE_IMAGE_TAG:-)v\d+\.\d+\.\d+(?:-rc\.\d+)?/g

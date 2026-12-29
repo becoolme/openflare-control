@@ -632,6 +632,7 @@ export const mapCell = (r: Row) => ({
   // precision for this liveness timestamp.
   lastPollAt: r.last_poll_at instanceof Date ? r.last_poll_at.toISOString() : iso(r.last_poll_at),
   ...(r.status === undefined ? {} : { status: s(r.status) }),
+  ...(r.status_generation == null ? {} : { statusGeneration: n(r.status_generation) }),
   ...(r.lost_reason === undefined
     ? {}
     : {

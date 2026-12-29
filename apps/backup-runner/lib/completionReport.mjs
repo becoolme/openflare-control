@@ -12,6 +12,7 @@ export const DONE_REPORT_RETRY_DELAY_MS = 1_000
 export async function reportBackupDone({
   api,
   jobId,
+  attemptCount,
   artifact,
   uploads,
   attempts = DONE_REPORT_ATTEMPTS,
@@ -26,6 +27,7 @@ export async function reportBackupDone({
     try {
       await api('POST', `/api/internal/backup/jobs/${jobId}/complete`, {
         outcome: 'done',
+        ...(attemptCount === undefined ? {} : { attemptCount }),
         artifact,
         uploads,
       })

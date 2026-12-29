@@ -18,7 +18,11 @@ import { isOfCellTrainVersion, type OfCellCapabilities } from 'openflare-control
 import { appendPlaneEvent } from './planeEvents.js'
 
 /** Capability keys only the node updater path writes. */
-export const UPDATER_OWNED_CAPABILITY_KEYS = ['nodeUpdater', 'trainVersion'] as const
+export const UPDATER_OWNED_CAPABILITY_KEYS = [
+  'nodeUpdater',
+  'trainVersion',
+  'trainVersionVerified',
+] as const
 
 function capabilityObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -41,6 +45,7 @@ export function mergeCellControllerCapabilities(
   const previous = capabilityObject(stored)
   if (typeof previous.nodeUpdater === 'boolean') next.nodeUpdater = previous.nodeUpdater
   if (isOfCellTrainVersion(previous.trainVersion)) next.trainVersion = previous.trainVersion
+  if (previous.trainVersionVerified === false) next.trainVersionVerified = false
   return next as OfCellCapabilities
 }
 
@@ -80,7 +85,7 @@ export async function recordCellControllerCapabilities(
 export async function mergeNodeUpdaterCapability(
   client: PoolClient,
   cellId: string,
-  trainVersion?: string | null
+  trainVersion: string | null
 ): Promise<OfCellCapabilities | null> {
   const result = await client.query(
     'select capabilities from plane_cells where cluster_id=$1 for update',
@@ -91,10 +96,15 @@ export async function mergeNodeUpdaterCapability(
   const previous = row.capabilities
   const previousObj = capabilityObject(previous)
   const next: Record<string, unknown> = { ...previousObj, nodeUpdater: true }
-  if (isOfCellTrainVersion(trainVersion)) next.trainVersion = trainVersion
+  if (trainVersion === null) next.trainVersionVerified = false
+  else if (isOfCellTrainVersion(trainVersion)) {
+    next.trainVersion = trainVersion
+    delete next.trainVersionVerified
+  }
   const changed =
     !previous ||
     previousObj.nodeUpdater !== true ||
+    previousObj.trainVersionVerified !== next.trainVersionVerified ||
     (isOfCellTrainVersion(trainVersion) && previousObj.trainVersion !== trainVersion)
   if (!changed) return previous
   await client.query('update plane_cells set capabilities=$2::jsonb where cluster_id=$1', [

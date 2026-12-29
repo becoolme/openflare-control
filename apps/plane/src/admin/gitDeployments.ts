@@ -905,12 +905,14 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       // status is re-read under the same lock: the earlier check ran before
       // the GitHub repository probe, so a suspend that landed during that
       // window must not be overwritten by an ACTIVE binding.
+      let removed = false
       if (body.provider === 'github' && body.installationId !== undefined) {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [
           `plane-git-installation:${body.installationId}`,
         ])
         const locked = await loadGitHubInstallation(client, body.installationId, true)
         await assertGitHubInstallationOwnedByTeam(client, params.team, locked.installation_id)
+        removed = locked.status === 'REMOVED'
         if (locked.status !== 'ACTIVE' && body.status !== 'DISABLED') {
           throw bindingScopeInactive(false)
         }
@@ -929,15 +931,27 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         if (!locked) {
           throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
         }
+        removed = String(locked.status) === 'REMOVED'
         if (String(locked.status) !== 'ACTIVE' && body.status !== 'DISABLED') {
           throw bindingScopeInactive(true)
         }
       }
       const existing = await rows(
         client,
-        'select binding_id from plane_git_repositories where worker_id=$1',
+        'select binding_id, connection_id, installation_id from plane_git_repositories where worker_id=$1 for update',
         [workerIdValue]
       )
+      // A historical binding may still be disabled. A stale request cannot
+      // establish a new claim after the provider has been removed.
+      if (
+        removed &&
+        (!existing[0] ||
+          (body.connectionId !== undefined
+            ? existing[0].connection_id !== body.connectionId
+            : existing[0].installation_id !== body.installationId))
+      ) {
+        throw bindingScopeInactive(body.connectionId !== undefined)
+      }
       const result = await client.query(
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, target_type, worker_id, worker_name,

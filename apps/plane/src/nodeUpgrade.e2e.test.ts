@@ -198,6 +198,28 @@ maybe('remote node upgrade e2e', () => {
     expect(invalid.status).toBe(400)
   })
 
+  it('preserves the last trusted train and suspends placement through recovery', async () => {
+    const report = (body: unknown) =>
+      app.request(`/api/internal/clusters/${cell}/of/node-updater/capabilities`, {
+        method: 'POST',
+        headers: json,
+        body: JSON.stringify(body),
+      })
+    await setCapabilities({ nodeUpdater: true, trainVersion: 'v2.1.0' })
+    expect((await report({ trainVersionVerified: false })).status).toBe(200)
+    await createPlaneStore(pool).recordCellCapabilities(cell, { cron: true, assets: true })
+    const held = (await call('GET', base)).body.data
+    expect(held.trainVersion).toBe('v2.1.0')
+    expect(held.placementGate.allowed).toBe(false)
+    expect(
+      (await call('POST', `${base}/workers`, { teamId: team, name: 'recovering' })).status
+    ).toBe(409)
+    expect((await report({ trainVersion: PLANE_VERSION })).status).toBe(200)
+    const recovered = (await call('GET', base)).body.data
+    expect(recovered.trainVersion).toBe(PLANE_VERSION)
+    expect(recovered.placementGate.allowed).toBe(true)
+  })
+
   it('keeps the node updater capability across a desired-state ACK that omits it', async () => {
     const report = await app.request(
       `/api/internal/clusters/${cell}/of/node-updater/capabilities`,

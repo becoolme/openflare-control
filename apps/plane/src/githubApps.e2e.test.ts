@@ -143,17 +143,22 @@ maybe('GitHub App console setup', () => {
   })
 
   afterAll(async () => {
+    await clearTestApps()
     await pool.end()
   })
 
   beforeEach(async () => {
     calls.length = 0
     await pool.query('delete from plane_github_app_states')
+    await clearTestApps()
+  })
+
+  async function clearTestApps() {
     await pool.query(
       `delete from plane_github_installations where installation_id in ('444444','555555')`
     )
     await pool.query(`delete from plane_github_apps where app_id='987654'`)
-  })
+  }
 
   async function api(
     method: string,

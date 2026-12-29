@@ -26,8 +26,16 @@ import {
   getGitProvider,
   validateForgeBaseUrl,
 } from '../gitProviders/index.js'
-import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+  withTransaction,
+} from './context.js'
 import { secretContexts } from '../secretContexts.js'
+import { lockForProviderRemoval } from '../gitProviderGuard.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 type SqlRow = Record<string, unknown>
@@ -223,15 +231,19 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
     // Return the full mapped row (as create does) so a transient follow-up
     // read cannot lose a one-time rotated secret after the commit. The binding
     // count rides a subquery instead of a second query for the same reason.
-    const result = await deps.pool.query(
-      `update plane_git_connections set ${sqlFragment(sets.join(', '))}, updated_at=now()
+    const update = `update plane_git_connections set ${sqlFragment(sets.join(', '))}, updated_at=now()
         where connection_id=$1
         returning connection_id, provider, display_name, base_url, token_username,
                   status, created_at, updated_at,
                   (select count(*)::int from plane_git_repositories b
-                    where b.connection_id=plane_git_connections.connection_id) as bindings`,
-      values
-    )
+                    where b.connection_id=plane_git_connections.connection_id) as bindings`
+    const result =
+      body.status === 'REMOVED'
+        ? await withTransaction(deps, async (client) => {
+            await lockForProviderRemoval(client, 'connection', id)
+            return client.query(update, values)
+          })
+        : await deps.pool.query(update, values)
     const row = result.rows[0] as SqlRow | undefined
     if (!row) notFound()
     return c.json({

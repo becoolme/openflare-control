@@ -666,11 +666,12 @@ export const workersContracts: Record<string, OperationContract> = {
   'PUT /api/v1/cells/:cellId/status': {
     summary: 'Set the placement lifecycle status of a cell',
     description:
-      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. While an active D1 takeover targets the cell, changing it to `DRAINING` is refused with 409 `OF_CELL_DRAIN_BLOCKED` and the blocking operations are reported in `error.blockingOperations`. Leaving `LOST` atomically withdraws any active Durable Object failover move and invalidates undelivered failover fences. If a fence was already delivered to the target, the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation cannot still execute.',
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. While an active D1 takeover targets the cell, changing it to `DRAINING` is refused with 409 `OF_CELL_DRAIN_BLOCKED` and the blocking operations are reported in `error.blockingOperations`. Leaving `LOST` atomically withdraws any active Durable Object failover move and invalidates undelivered failover fences. If a fence was already delivered to the target, the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation cannot still execute. Automated status writes should supply `ifStatus` with the observed `status` and `statusGeneration` as `generation`. A stale observation returns 409 `OF_CELL_STATUS_CHANGED`. Omit the condition only for explicit operator changes.',
     body: cellStatusInput,
     response: z.looseObject({
       cellId: z.string(),
       status: z.enum(['ACTIVE', 'DRAINING']),
+      statusGeneration: z.number().int().min(1),
       publicationRevision: z.number().int().nullable(),
     }),
   },

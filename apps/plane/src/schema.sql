@@ -23,6 +23,11 @@ create table if not exists plane_cell_tokens (
 -- first publish, so a missing row behaves as ACTIVE — the status only
 -- constrains cells an operator explicitly registered and marked.
 alter table plane_cells add column if not exists status text not null default 'ACTIVE';
+-- This generation changes only on a placement lifecycle transition. A
+-- sequence also fences requests surviving deletion and reuse of a cell id.
+create sequence if not exists plane_cell_status_generation;
+alter table plane_cells add column if not exists status_generation bigint not null
+  default nextval('plane_cell_status_generation');
 
 -- LOST is the explicit operator declaration that the cell is gone for good:
 -- it refuses placements and publishes an empty desired document until the

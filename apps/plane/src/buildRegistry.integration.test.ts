@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { parseDocument } from 'yaml'
 import { buildRegistryCredential } from './buildRegistryCredentials.js'
 import { createBuildRegistryServer, type BuildRegistryProxyConfig } from './buildRegistryProxy.js'
 
@@ -44,10 +45,19 @@ const digestOf = (data: Buffer): string =>
 function upstreamImageFromCompose(): string {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
   const compose = readFileSync(join(root, 'docker-compose.all-in-one.yml'), 'utf8')
-  const match = /build-registry-upstream:[\s\S]{0,200}?\n\s+image:\s*(\S+)/.exec(compose)
-  if (!match?.[1]) throw new Error('build-registry-upstream image not found in compose')
-  return match[1]
+  const document = parseDocument(compose)
+  if (document.errors.length) throw document.errors[0]
+  const image = document.getIn(['services', 'build-registry-upstream', 'image'])
+  if (typeof image !== 'string' || !image)
+    throw new Error('build-registry-upstream image not found in compose')
+  return image
 }
+
+it('reads the pinned Distribution image from the shipped registry service', () => {
+  expect(upstreamImageFromCompose()).toMatch(
+    /^distribution\/distribution:[^@\s]+@sha256:[a-f0-9]{64}$/
+  )
+})
 
 const docker = async (args: string[], timeout = 60_000): Promise<string> => {
   const { stdout } = await execFileAsync('docker', args, { encoding: 'utf8', timeout })

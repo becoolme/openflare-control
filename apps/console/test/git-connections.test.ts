@@ -226,7 +226,6 @@ describe('GitConnections', () => {
       'Gitea',
       'ACTIVE',
       'SUSPENDED',
-      'REMOVED',
     ])
   })
 

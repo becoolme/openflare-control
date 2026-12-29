@@ -115,6 +115,7 @@
         "cells[].publicationCount",
         "cells[].revision",
         "cells[].status",
+        "cells[].statusGeneration",
         "cells[].trainVersion",
         "cells[].upgradeTargetVersion",
         "cells[].workerCount",

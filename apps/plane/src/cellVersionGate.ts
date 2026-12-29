@@ -72,11 +72,19 @@ export interface CellVersionGate {
  * cell that has not reported a train version yet keeps the pre-feature
  * behavior (allowed) until its first report arrives. */
 export function evaluateCellVersionGate(
-  capabilities: Pick<OfCellCapabilities, 'trainVersion'> | null | undefined,
+  capabilities:
+    Pick<OfCellCapabilities, 'trainVersion' | 'trainVersionVerified'> | null | undefined,
   planeVersion: string = planeReleaseVersion()
 ): CellVersionGate {
   const cellVersion =
     typeof capabilities?.trainVersion === 'string' && parseTrainVersion(capabilities.trainVersion)
+  if (capabilities?.trainVersionVerified === false) {
+    return {
+      trainVersion: cellVersion ? cellVersion.tag : null,
+      allowed: false,
+      reason: 'The node updater has not verified a consistent running release',
+    }
+  }
   if (!cellVersion) return { trainVersion: null, allowed: true, reason: null }
   const plane = parseTrainVersion(planeVersion)
   if (!plane) {

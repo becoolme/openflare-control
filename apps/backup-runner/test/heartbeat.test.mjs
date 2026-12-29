@@ -31,16 +31,16 @@ test('heartbeats the claimed job at the plane-provided interval until stopped', 
   const calls = []
   const timers = manualTimers()
   const hb = startJobHeartbeat({
-    api: async (method, path) => calls.push(`${method} ${path}`),
-    job: { id: 'job1', heartbeatIntervalMs: 60_000 },
+    api: async (method, path, body) => calls.push(`${method} ${path} ${body?.attemptCount}`),
+    job: { id: 'job1', attemptCount: 2, heartbeatIntervalMs: 60_000 },
     log: () => {},
     ...timers,
   })
   await timers.tick()
   await timers.tick()
   assert.deepEqual(calls, [
-    'POST /api/internal/backup/jobs/job1/heartbeat',
-    'POST /api/internal/backup/jobs/job1/heartbeat',
+    'POST /api/internal/backup/jobs/job1/heartbeat 2',
+    'POST /api/internal/backup/jobs/job1/heartbeat 2',
   ])
   hb.stop()
   assert.equal(timers.size, 0)

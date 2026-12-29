@@ -422,6 +422,7 @@ export type Cell = {
   health: 'healthy' | 'stale' | 'silent'
   lastHeartbeatAt: string | null
   status?: 'ACTIVE' | 'DRAINING' | 'LOST'
+  statusGeneration?: number
   lostReason?: string | null
   lostDeclaredBy?: string | null
   lostDeclaredAt?: string | null

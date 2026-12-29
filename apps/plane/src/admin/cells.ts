@@ -76,7 +76,18 @@ export const cellEndpointsInput = z
   .object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) })
   .strict()
 
-export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
+export const cellStatusInput = z
+  .object({
+    status: z.enum(['ACTIVE', 'DRAINING']),
+    ifStatus: z
+      .object({
+        status: z.enum(['ACTIVE', 'DRAINING']),
+        generation: z.number().int().min(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
 
 export const declareCellLostInput = z
   .object({
@@ -165,7 +176,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
-      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.created_at,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.status_generation, c.created_at,
               c.last_poll_at, c.lost_reason, c.lost_declared_by, c.lost_declared_at,
               e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
@@ -290,13 +301,26 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         ].sort()
         const cellRows = await rows(
           db,
-          `select cell_id,status, lost_reason, lost_declared_by, lost_declared_at
+          `select cell_id,status, status_generation, lost_reason, lost_declared_by, lost_declared_at
              from plane_cells where cell_id=any($1::text[]) order by cell_id for update`,
           [lockIds]
         )
         const current = cellRows.find((row) => row.cell_id === cell)
         if (!current) return false
         const previousStatus = String(current.status)
+        let statusGeneration = Number(current.status_generation)
+        // Compare under the same row lock as readmission and publication.
+        // Explicit operator readmission remains available without a condition.
+        if (
+          body.ifStatus &&
+          (body.ifStatus.status !== previousStatus || body.ifStatus.generation !== statusGeneration)
+        ) {
+          throw new OfControlError(
+            409,
+            'Cell status changed since it was read',
+            'OF_CELL_STATUS_CHANGED'
+          )
+        }
         if (body.status === 'DRAINING' && previousStatus !== 'DRAINING') {
           const blocking = await activeCellBlockingOperations(db, cell)
           if (blocking.length > 0) throw new CellDrainBlockedError(cell, blocking)
@@ -322,15 +346,16 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             }
             doFailovers = await settleActiveDoFailoversForCellReadmission(db, deps.signing, cell)
           }
-          await db.query(
+          const changed = await db.query(
             `update plane_cells
-                set status=$2,
+                set status=$2, status_generation=nextval('plane_cell_status_generation'),
                     lost_reason=case when $2='ACTIVE' then null else lost_reason end,
                     lost_declared_by=case when $2='ACTIVE' then null else lost_declared_by end,
                     lost_declared_at=case when $2='ACTIVE' then null else lost_declared_at end
-              where cell_id=$1`,
+              where cell_id=$1 returning status_generation`,
             [cell, body.status]
           )
+          statusGeneration = Number(changed.rows[0].status_generation)
           await appendPlaneEvent(db, {
             kind: 'cell.status.changed',
             resourceKind: 'cell',
@@ -374,10 +399,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             )
           }
         }
-        return { publicationRevision }
+        return { publicationRevision, statusGeneration }
       })
 
-    let updated: false | { publicationRevision: number | null } | undefined
+    let updated:
+      false | { publicationRevision: number | null; statusGeneration: number } | undefined
     for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         updated = await updateOnce()
@@ -397,7 +423,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     }
     return c.json({
-      data: { cellId: cell, status: body.status, publicationRevision: updated.publicationRevision },
+      data: { cellId: cell, status: body.status, ...updated },
     })
   })
 
@@ -459,7 +485,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       const declaredBy = `${actor.kind}:${actor.id}`
       await db.query(
         `update plane_cells
-            set status='LOST', lost_reason=$2, lost_declared_by=$3, lost_declared_at=now(),
+            set status='LOST', status_generation=nextval('plane_cell_status_generation'), lost_reason=$2, lost_declared_by=$3, lost_declared_at=now(),
                 lost_generation=lost_generation+1
           where cell_id=$1`,
         [cell, body.reason, declaredBy]

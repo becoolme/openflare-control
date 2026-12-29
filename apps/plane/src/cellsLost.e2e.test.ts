@@ -405,4 +405,45 @@ maybe('lost cells e2e', () => {
     expect(allClearAudit.rows[1].details.lostDeclaredBy).toEqual(expect.any(String))
     expect(allClearAudit.rows[1].details.lostDeclaredAt).toEqual(expect.any(String))
   })
+  it('fences delayed drain and readmission across loss and a return to ACTIVE', async () => {
+    const id = `guard-${suffix}`
+    const base = `/api/v1/cells/${id}`
+    expect((await call('POST', '/api/v1/cells', { cellId: id })).status).toBe(201)
+    const listed = (await call('GET', '/api/v1/cells')).body.data.cells.find(
+      (row: { cellId: string }) => row.cellId === id
+    )
+    const active = { status: 'ACTIVE', generation: listed.statusGeneration }
+    expect(active.generation).toEqual(expect.any(Number))
+    const change = (status: string, ifStatus?: { status: string; generation: number }) =>
+      call('PUT', base + '/status', { status, ifStatus })
+    const lose = async () =>
+      expect(
+        (
+          await call('POST', base + '/declare-lost', {
+            expectLastPollBefore: '2026-01-01T00:00:00Z',
+            reason: 'guard test',
+          })
+        ).status
+      ).toBe(200)
+    await lose()
+    const empty = await latestPublication(id)
+    const stale = await change('DRAINING', active)
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('OF_CELL_STATUS_CHANGED')
+    expect((await latestPublication(id)).revision).toBe(empty.revision)
+    expect((await call('GET', base)).body.data.status).toBe('LOST')
+    const restored = await change('ACTIVE')
+    expect(restored.status).toBe(200)
+    expect((await change('DRAINING', active)).status).toBe(409)
+    const generation = restored.body.data.statusGeneration
+    expect(generation).toBeGreaterThan(active.generation)
+    expect((await change('DRAINING', { status: 'DRAINING', generation })).status).toBe(409)
+    const drained = await change('DRAINING', { status: 'ACTIVE', generation })
+    expect(drained.status).toBe(200)
+    const guard = { status: 'DRAINING', generation: drained.body.data.statusGeneration }
+    expect((await change('DRAINING', guard)).body.data.statusGeneration).toBe(guard.generation)
+    await lose()
+    expect((await change('ACTIVE', guard)).status).toBe(409)
+    expect((await call('GET', base)).body.data.status).toBe('LOST')
+  })
 })
