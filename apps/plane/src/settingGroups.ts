@@ -5,6 +5,7 @@ import type { LogStore } from './logstore/store.js'
 import type { LogStoreConfig } from './logstore/config.js'
 import type { AlertConfig } from './metrics/alerts.js'
 import type { NotificationsConfig } from './notifications/outbox.js'
+import { EMAIL_PROVIDERS, isEmailAddress, parseSender } from './notifications/email.js'
 import { MAX_BUILD_IMAGE_KEEP, MAX_BUILD_RETENTION_DAYS } from './imageBuildGc.js'
 
 type Fields = SettingsGroup['fields']
@@ -37,31 +38,54 @@ const duration = (label: string) => number(label + ' (ms)', 86400000, 60000)
 
 function smtpGroup(notifications: NotificationsConfig): SettingsGroup {
   const mail = notifications.smtp
+  const smtp = mail?.provider === 'cloudflare' ? undefined : mail
+  const cloudflare = mail?.provider === 'cloudflare' ? mail : undefined
   return {
     title: 'Outgoing mail',
     defaults: {
       enabled: !!mail,
-      host: mail?.host ?? '',
-      port: mail?.port ?? 587,
+      provider: mail?.provider ?? 'smtp',
       from: mail?.from ?? '',
-      user: mail?.user ?? '',
-      pass: mail?.pass ?? '',
-      secure: mail?.secure ?? false,
-      requireTls: mail?.requireTls ?? true,
+      host: smtp?.host ?? '',
+      port: smtp?.port ?? 587,
+      user: smtp?.user ?? '',
+      pass: smtp?.pass ?? '',
+      secure: smtp?.secure ?? false,
+      requireTls: smtp?.requireTls ?? true,
+      accountId: cloudflare?.accountId ?? '',
+      apiToken: cloudflare?.apiToken ?? '',
     },
     fields: {
-      enabled: toggle('Enable SMTP'),
+      enabled: toggle('Enable outgoing mail'),
+      provider: select('Sending method', [...EMAIL_PROVIDERS]),
+      from: text('From'),
       host: text('Host'),
       port: number('Port', 65535, 1),
-      from: text('From'),
       user: text('Username'),
       pass: { label: 'Password', kind: 'password', schema: z.string().max(4096) },
       secure: toggle('TLS on connect'),
       requireTls: toggle('Require STARTTLS without implicit TLS'),
+      accountId: {
+        label: 'Cloudflare account ID',
+        kind: 'text',
+        schema: z
+          .string()
+          .trim()
+          .regex(/^(?:[0-9a-f]{32})?$/i),
+      },
+      apiToken: { label: 'Cloudflare API token', kind: 'password', schema: z.string().max(4096) },
     },
     validate(next, previous, changes) {
-      if (next.enabled && (!next.host || !next.from))
-        throw invalidSettings('Host and sender are required')
+      if (next.enabled) {
+        if (next.provider === 'cloudflare') {
+          if (!next.accountId || !next.apiToken || !next.from)
+            throw invalidSettings('Account ID, API token and sender are required')
+          if (!isEmailAddress(parseSender(String(next.from)).address))
+            throw invalidSettings('Sender must be an email address')
+        } else if (!next.host || !next.from) {
+          throw invalidSettings('Host and sender are required')
+        }
+      }
       if (next.pass && !next.user) throw invalidSettings('SMTP password requires a username')
       if (
         previous.pass &&
@@ -69,19 +93,34 @@ function smtpGroup(notifications: NotificationsConfig): SettingsGroup {
         ['host', 'port', 'user', 'secure', 'requireTls'].some((k) => previous[k] !== next[k])
       )
         throw invalidSettings('Re-enter or clear the password for the new SMTP connection')
+      if (
+        previous.apiToken &&
+        changes.apiToken === undefined &&
+        previous.accountId !== next.accountId
+      )
+        throw invalidSettings('Re-enter or clear the API token for the new Cloudflare account')
     },
     apply(v) {
-      notifications.smtp = v.enabled
-        ? {
-            host: String(v.host),
-            port: Number(v.port),
-            from: String(v.from),
-            user: String(v.user) || undefined,
-            pass: String(v.pass) || undefined,
-            secure: !!v.secure,
-            requireTls: !!v.requireTls,
-          }
-        : null
+      if (!v.enabled) {
+        notifications.smtp = null
+      } else if (v.provider === 'cloudflare') {
+        notifications.smtp = {
+          provider: 'cloudflare',
+          accountId: String(v.accountId),
+          apiToken: String(v.apiToken),
+          from: String(v.from),
+        }
+      } else {
+        notifications.smtp = {
+          host: String(v.host),
+          port: Number(v.port),
+          from: String(v.from),
+          user: String(v.user) || undefined,
+          pass: String(v.pass) || undefined,
+          secure: !!v.secure,
+          requireTls: !!v.requireTls,
+        }
+      }
     },
   }
 }

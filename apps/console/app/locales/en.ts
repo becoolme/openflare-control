@@ -2370,7 +2370,7 @@ export const en = {
   'runtimeSettings.groupHelp.metrics':
     'Retention per metric source and resolution. Older points are removed at the next maintenance run.',
   'runtimeSettings.groupHelp.smtp':
-    'SMTP relay for email notification channels and account emails such as invites.',
+    'How email notification channels and account emails such as invites are sent: through an SMTP relay or the Cloudflare Email Sending API.',
   'runtimeSettings.groupHelp.sessions':
     'Lifetimes of console sign-in sessions. Applies to new sessions; idle timeout also applies on renewal.',
   'runtimeSettings.option.privacy.clientIpMode.full': 'Full address',
@@ -2382,8 +2382,7 @@ export const en = {
   'runtimeSettings.metrics.rawHours': 'Raw (hours)',
   'runtimeSettings.metrics.fiveMinDays': '5-minute (days)',
   'runtimeSettings.metrics.hourDays': 'Hourly (days)',
-  'runtimeSettings.help.smtp.enabled':
-    'Send alert and notification email through this SMTP server.',
+  'runtimeSettings.help.smtp.enabled': 'Send alert, notification and account email.',
   'runtimeSettings.help.smtp.host':
     'SMTP server hostname. Use a host reachable from the control plane.',
   'runtimeSettings.help.smtp.port': 'SMTP server port. Common values are 25, 465, and 587.',
@@ -5388,7 +5387,7 @@ export const en = {
   'runtimeSettings.field.retention.auditRetentionDays': 'Audit events',
   'runtimeSettings.field.retention.trafficMinuteHours': 'Minute traffic',
   'runtimeSettings.field.retention.trafficDayDays': 'Daily traffic',
-  'runtimeSettings.field.smtp.enabled': 'Enable SMTP',
+  'runtimeSettings.field.smtp.enabled': 'Enable outgoing mail',
   'runtimeSettings.field.smtp.host': 'Host',
   'runtimeSettings.field.smtp.port': 'Port',
   'runtimeSettings.field.smtp.from': 'From',
@@ -5396,6 +5395,19 @@ export const en = {
   'runtimeSettings.field.smtp.pass': 'Password',
   'runtimeSettings.field.smtp.secure': 'TLS on connect',
   'runtimeSettings.field.smtp.requireTls': 'Require STARTTLS without implicit TLS',
+  'runtimeSettings.help.smtp.provider':
+    'An SMTP relay, or Cloudflare Email Sending over its REST API. Cloudflare needs the sending domain on Cloudflare DNS.',
+  'runtimeSettings.help.smtp.accountId':
+    'The 32-character ID of the Cloudflare account that owns the sending domain.',
+  'runtimeSettings.help.smtp.apiToken':
+    'API token with Email Sending permission. Leave blank to keep the saved token.',
+  'runtimeSettings.option.smtp.provider.smtp': 'SMTP relay',
+  'runtimeSettings.option.smtp.provider.cloudflare': 'Cloudflare Email Sending (API)',
+  'runtimeSettings.field.smtp.provider': 'Sending method',
+  'runtimeSettings.field.smtp.accountId': 'Cloudflare account ID',
+  'runtimeSettings.field.smtp.apiToken': 'Cloudflare API token',
+  'runtimeSettings.option.smtp': 'SMTP',
+  'runtimeSettings.option.cloudflare': 'Cloudflare',
   'runtimeSettings.field.sessions.idle': 'Idle timeout',
   'runtimeSettings.field.sessions.absolute': 'Maximum lifetime',
   'runtimeSettings.metricBucket.worker': 'Worker',

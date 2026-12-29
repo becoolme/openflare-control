@@ -2238,7 +2238,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '记录保留多久。缩短保留期会在下次清理时永久删除数据。设为 0 只保留活跃条目。',
   'runtimeSettings.groupHelp.metrics':
     '按指标来源和精度设置保留时长。较旧的数据点会在下次维护时删除。',
-  'runtimeSettings.groupHelp.smtp': '用于邮件通知渠道和邀请等账户邮件的 SMTP 中继。',
+  'runtimeSettings.groupHelp.smtp':
+    '邮件通知渠道和邀请等账户邮件的发送方式：SMTP 中继或 Cloudflare Email Sending API。',
   'runtimeSettings.groupHelp.sessions':
     '控制台登录会话的时长。对新会话生效，空闲超时在续期时也会生效。',
   'runtimeSettings.option.privacy.clientIpMode.full': '完整地址',
@@ -2250,7 +2251,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.metrics.rawHours': '原始（小时）',
   'runtimeSettings.metrics.fiveMinDays': '5 分钟（天）',
   'runtimeSettings.metrics.hourDays': '每小时（天）',
-  'runtimeSettings.help.smtp.enabled': '通过此 SMTP 服务发送告警和通知邮件。',
+  'runtimeSettings.help.smtp.enabled': '发送告警、通知和账户邮件。',
   'runtimeSettings.help.smtp.host': 'SMTP 服务主机名。使用控制平面可访问的主机。',
   'runtimeSettings.help.smtp.port': 'SMTP 服务端口。常见值为 25、465 和 587。',
   'runtimeSettings.help.smtp.from': '外发邮件中显示的信封和标头发件人。',
@@ -5103,7 +5104,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.field.retention.auditRetentionDays': '审计事件',
   'runtimeSettings.field.retention.trafficMinuteHours': '分钟级流量',
   'runtimeSettings.field.retention.trafficDayDays': '每日流量',
-  'runtimeSettings.field.smtp.enabled': '启用 SMTP',
+  'runtimeSettings.field.smtp.enabled': '启用外发邮件',
   'runtimeSettings.field.smtp.host': '主机',
   'runtimeSettings.field.smtp.port': '端口',
   'runtimeSettings.field.smtp.from': '发件人',
@@ -5111,6 +5112,18 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.field.smtp.pass': '密码',
   'runtimeSettings.field.smtp.secure': '连接时启用 TLS',
   'runtimeSettings.field.smtp.requireTls': '无隐式 TLS 时要求 STARTTLS',
+  'runtimeSettings.help.smtp.provider':
+    'SMTP 中继，或通过 REST API 调用 Cloudflare Email Sending。使用 Cloudflare 时，发件域名需托管在 Cloudflare DNS。',
+  'runtimeSettings.help.smtp.accountId': '拥有发件域名的 Cloudflare 账户 ID，共 32 位。',
+  'runtimeSettings.help.smtp.apiToken':
+    '具有 Email Sending 权限的 API 令牌。留空则保留已保存的令牌。',
+  'runtimeSettings.option.smtp.provider.smtp': 'SMTP 中继',
+  'runtimeSettings.option.smtp.provider.cloudflare': 'Cloudflare Email Sending（API）',
+  'runtimeSettings.field.smtp.provider': '发送方式',
+  'runtimeSettings.field.smtp.accountId': 'Cloudflare 账户 ID',
+  'runtimeSettings.field.smtp.apiToken': 'Cloudflare API 令牌',
+  'runtimeSettings.option.smtp': 'SMTP',
+  'runtimeSettings.option.cloudflare': 'Cloudflare',
   'runtimeSettings.field.sessions.idle': '空闲超时',
   'runtimeSettings.field.sessions.absolute': '最长有效期',
   'runtimeSettings.metricBucket.worker': 'Worker',

@@ -100,6 +100,9 @@ function isPlaceholderOnly(value: string): boolean {
 // Product names, protocol tokens, sample values and placeholder-only templates
 // stay in English in both Chinese catalogs. Every other value must be localized.
 const UNTRANSLATED_ALLOWED = new Set<string>([
+  // Product and protocol names.
+  'runtimeSettings.option.smtp',
+  'runtimeSettings.option.cloudflare',
   'locale.en',
   'nav.Analytics',
   'nav.Workers',

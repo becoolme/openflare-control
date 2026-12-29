@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   blockedEgressHost,
   globallyRoutableIp,
@@ -34,9 +34,14 @@ import {
 } from './notifications/webhook.js'
 import {
   assertRecipients,
+  cloudflareSender,
+  emailSecrets,
+  EmailDeliveryError,
+  parseSender,
   renderEmail,
   sendEmail,
   smtpConfigFromEnv,
+  type CloudflareEmailConfig,
 } from './notifications/email.js'
 import { backoffSeconds, buildPayload, deliver } from './notifications/outbox.js'
 import {
@@ -850,8 +855,102 @@ describe('email', () => {
         PLANE_SMTP_HOST: 'smtp.example.com',
         PLANE_SMTP_FROM: 'ops@example.com',
         PLANE_SMTP_SECURE: 'true',
-      })?.port
-    ).toBe(465)
+      })
+    ).toMatchObject({ port: 465 })
+  })
+
+  it('reads Cloudflare Email Sending config from env', () => {
+    const accountId = 'a'.repeat(32)
+    expect(smtpConfigFromEnv({ PLANE_EMAIL_PROVIDER: 'cloudflare' })).toBeNull()
+    expect(() => smtpConfigFromEnv({ PLANE_EMAIL_PROVIDER: 'sendgrid' })).toThrow(/PROVIDER/)
+    // The token is a secret: read from the process environment (or its _FILE).
+    vi.stubEnv('PLANE_CLOUDFLARE_EMAIL_API_TOKEN', 'tok')
+    const env = {
+      PLANE_EMAIL_PROVIDER: 'cloudflare',
+      PLANE_CLOUDFLARE_EMAIL_ACCOUNT_ID: accountId,
+      PLANE_SMTP_FROM: 'OpenFlare <ops@example.com>',
+    }
+    expect(smtpConfigFromEnv(env)).toEqual({
+      provider: 'cloudflare',
+      accountId,
+      apiToken: 'tok',
+      from: 'OpenFlare <ops@example.com>',
+    })
+    expect(() => smtpConfigFromEnv({ ...env, PLANE_CLOUDFLARE_EMAIL_ACCOUNT_ID: 'x' })).toThrow(
+      /ACCOUNT_ID/
+    )
+    expect(() => smtpConfigFromEnv({ ...env, PLANE_SMTP_FROM: '' })).toThrow(/FROM/)
+    vi.stubEnv('PLANE_CLOUDFLARE_EMAIL_API_TOKEN', '')
+    expect(() => smtpConfigFromEnv(env)).toThrow(/API_TOKEN/)
+    vi.unstubAllEnvs()
+  })
+
+  it('sends through Cloudflare Email Sending and classifies failures', async () => {
+    const config: CloudflareEmailConfig = {
+      provider: 'cloudflare',
+      accountId: 'b'.repeat(32),
+      apiToken: 'cf-token',
+      from: '"Ops Team" <ops@example.com>',
+    }
+    const message = { to: ['a@x.io'], subject: 'S', text: 'T' }
+    const calls: { url: string; init: RequestInit }[] = []
+    const reply =
+      (status: number, body: unknown): typeof fetch =>
+      async (url, init) => {
+        calls.push({ url: String(url), init: init! })
+        return new Response(JSON.stringify(body), { status })
+      }
+    await cloudflareSender(
+      config,
+      message,
+      reply(200, { success: true, result: { delivered: ['a@x.io'] } })
+    )
+    expect(calls[0]!.url).toBe(
+      `https://api.cloudflare.com/client/v4/accounts/${'b'.repeat(32)}/email/sending/send`
+    )
+    expect(new Headers(calls[0]!.init.headers).get('authorization')).toBe('Bearer cf-token')
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      from: { address: 'ops@example.com', name: 'Ops Team' },
+      to: ['a@x.io'],
+      subject: 'S',
+      text: 'T',
+    })
+    const failure = async (status: number, body: unknown) =>
+      cloudflareSender(config, message, reply(status, body)).then(
+        () => null,
+        (error: unknown) => error as EmailDeliveryError
+      )
+    const denied = await failure(401, { success: false, errors: [{ code: 10000, message: 'bad' }] })
+    expect(denied).toBeInstanceOf(EmailDeliveryError)
+    expect(denied).toMatchObject({ permanent: true, message: 'HTTP 401: 10000 bad' })
+    expect(await failure(429, { success: false, errors: [] })).toMatchObject({ permanent: false })
+    expect(await failure(409, { success: false })).toMatchObject({ permanent: false })
+    expect(await failure(503, null)).toMatchObject({ permanent: false })
+    expect(
+      await failure(200, {
+        success: true,
+        result: { delivered: [], permanent_bounces: ['a@x.io'] },
+      })
+    ).toMatchObject({ permanent: true })
+    const offline = await cloudflareSender(config, message, async () => {
+      throw new TypeError('fetch failed')
+    }).catch((error: unknown) => error)
+    expect(offline).toMatchObject({ permanent: false, message: 'fetch failed' })
+
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 't',
+      summary: 's',
+    })
+    expect(
+      await sendEmail(config, ['a@x.io'], payload, async () => {
+        throw new EmailDeliveryError('HTTP 403: 10208 plan', true)
+      })
+    ).toEqual({ ok: false, permanent: true, error: 'cloudflare: HTTP 403: 10208 plan' })
+    expect(emailSecrets(config)).toEqual(['cf-token'])
+    expect(parseSender('ops@example.com')).toEqual({ address: 'ops@example.com' })
+    expect(parseSender('<ops@example.com>')).toEqual({ address: 'ops@example.com' })
   })
 
   it('validates recipients and renders a message', async () => {

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Context } from 'hono'
 import type { AdminDeps } from './context.js'
 import { insertAuditEvent, requestIdOf } from '../audit.js'
-import { nodemailerSender } from '../notifications/email.js'
+import { deliverEmail } from '../notifications/email.js'
 import { SignInLimiter, limiterAddress, signInClientIp } from './authSessions.js'
 
 /**
@@ -50,7 +50,7 @@ export function consoleLink(
   return { path, url: origin ? origin + path : null }
 }
 
-/** Email can go out: SMTP is configured and links can be absolute. */
+/** Email can go out: outgoing mail is configured and links can be absolute. */
 export function emailDeliveryAvailable(deps: AdminDeps): boolean {
   return Boolean(deps.notifications?.smtp && deps.consolePublicOrigin)
 }
@@ -63,8 +63,8 @@ export async function sendAccountEmail(
   text: string
 ): Promise<void> {
   const smtp = deps.notifications?.smtp
-  if (!smtp) throw new Error('SMTP is not configured')
-  const sender = deps.notifications?.emailSender ?? nodemailerSender
+  if (!smtp) throw new Error('Outgoing mail is not configured')
+  const sender = deps.notifications?.emailSender ?? deliverEmail
   await sender(smtp, { to: [to], subject, text })
 }
 

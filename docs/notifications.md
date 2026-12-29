@@ -374,9 +374,11 @@ fenced block and the event context), which Mattermost renders natively.
 
 ## Email
 
-Email channels need SMTP. Configure **Settings → System settings → Outgoing mail**.
-Environment values below serve as defaults until the first save. Without an enabled relay, the API refuses to
-create or test an email channel with `400` / `OF_SMTP_NOT_CONFIGURED`.
+Email channels need outgoing mail. Configure **Settings → System settings → Outgoing mail**
+and pick a sending method: an SMTP relay, or the
+[Cloudflare Email Sending](https://developers.cloudflare.com/email-service/) REST API.
+Environment values below serve as defaults until the first save. Without enabled outgoing
+mail, the API refuses to create or test an email channel with `400` / `OF_SMTP_NOT_CONFIGURED`.
 
 | Variable                                           | Default                 | Meaning                                |
 | -------------------------------------------------- | ----------------------- | -------------------------------------- |
@@ -387,7 +389,23 @@ create or test an email channel with `400` / `OF_SMTP_NOT_CONFIGURED`.
 | `PLANE_SMTP_FROM`                                  | required with host      | `From:` address                        |
 | `PLANE_SMTP_USER` / `PLANE_SMTP_PASS` (`_FILE` ok) | unset                   | SMTP auth (`PASS` requires `USER`)     |
 
-Each email channel takes 1–10 recipients. The SMTP relay is operator
+Cloudflare Email Sending posts each message to
+`POST /accounts/{account_id}/email/sending/send` with a bearer token. The sending domain must
+use Cloudflare DNS and be onboarded for Email Sending. On the Workers Free plan Cloudflare only
+delivers to verified destination addresses.
+
+| Variable                                        | Default | Meaning                                  |
+| ----------------------------------------------- | ------- | ---------------------------------------- |
+| `PLANE_EMAIL_PROVIDER`                          | `smtp`  | `smtp` or `cloudflare`                   |
+| `PLANE_CLOUDFLARE_EMAIL_ACCOUNT_ID`             | unset   | 32-character Cloudflare account ID       |
+| `PLANE_CLOUDFLARE_EMAIL_API_TOKEN` (`_FILE` ok) | unset   | API token with Email Sending permission  |
+| `PLANE_SMTP_FROM`                               | unset   | `From:` address, also used by Cloudflare |
+
+Cloudflare `400`, `401`, `403` and other client errors fail the delivery permanently.
+`409` (sending not ready), `429` (rate limit or daily quota), `5xx` and network errors are
+retried. A message every recipient of which bounced or is suppressed fails permanently.
+
+Each email channel takes 1–10 recipients. The mail transport is operator
 configuration, so the webhook egress policy above does not apply to it.
 
 ## Delivery, retries and terminal states

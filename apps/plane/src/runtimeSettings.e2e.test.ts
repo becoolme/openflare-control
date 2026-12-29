@@ -114,7 +114,7 @@ it.skipIf(!process.env.DATABASE_URL)(
         view.groups.find((g) => g.id === 'smtp')?.fields.find((f) => f.key === 'pass')
       ).toMatchObject({ configured: true })
       await b.runtimeSettings.refresh()
-      expect(b.notifications.smtp?.pass).toBe(pass)
+      expect(b.notifications.smtp).toMatchObject({ pass })
       expect(b.sessions.idleTtlMs).toBe(3600000)
       expect(b.logs.observabilitySettings().requestBody).toBe('off')
       expect(
@@ -127,8 +127,41 @@ it.skipIf(!process.env.DATABASE_URL)(
       expect(JSON.stringify(audit.rows)).not.toContain(pass)
       const restarted = replica()
       await restarted.runtimeSettings.refresh()
-      expect(restarted.notifications.smtp?.pass).toBe(pass)
+      expect(restarted.notifications.smtp).toMatchObject({ pass })
       expect(restarted.sessions.absoluteTtlMs).toBe(7200000)
+
+      const apiToken = 'cf-email-token-redaction-marker'
+      const accountId = 'f'.repeat(32)
+      expect((await save('smtp', { provider: 'cloudflare' }, 2)).status).toBe(400)
+      expect(
+        (await save('smtp', { provider: 'cloudflare', accountId: 'nope', apiToken }, 2)).status
+      ).toBe(400)
+      const switched = await save(
+        'smtp',
+        { provider: 'cloudflare', accountId, apiToken, from: 'OpenFlare <alerts@example.org>' },
+        2
+      )
+      expect(switched.status).toBe(200)
+      expect(await switched.text()).not.toContain(apiToken)
+      // A new account needs its own token.
+      expect((await save('smtp', { accountId: 'e'.repeat(32) }, 3)).status).toBe(400)
+      await b.runtimeSettings.refresh()
+      expect(b.notifications.smtp).toEqual({
+        provider: 'cloudflare',
+        accountId,
+        apiToken,
+        from: 'OpenFlare <alerts@example.org>',
+      })
+      expect(
+        JSON.stringify((await pool.query('select * from plane_runtime_settings')).rows)
+      ).not.toContain(apiToken)
+      const cfView = settingsResponse.parse(
+        (await (await app.request(path, { headers })).json()).data
+      )
+      expect(JSON.stringify(cfView)).not.toContain(apiToken)
+      expect(
+        cfView.groups.find((g) => g.id === 'smtp')?.fields.find((f) => f.key === 'apiToken')
+      ).toMatchObject({ configured: true })
 
       const mint = async (scopes: string[]) => {
         const created = await app.request('/api/v1/api-keys', {

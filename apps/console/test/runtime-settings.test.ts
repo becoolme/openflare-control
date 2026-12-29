@@ -183,3 +183,67 @@ it('renders server labels from the catalog while saving the raw option value', a
   })
   wrapper.unmount()
 })
+
+it('shows only the fields of the chosen mail sending method', async () => {
+  useI18n().setLocale('en')
+  const principal = ref({ kind: 'admin' as const })
+  const api = vi.fn().mockResolvedValue({
+    groups: [
+      {
+        id: 'smtp',
+        title: 'Outgoing mail',
+        revision: 1,
+        fields: [
+          { key: 'enabled', label: 'Enable outgoing mail', kind: 'checkbox', value: true },
+          {
+            key: 'provider',
+            label: 'Sending method',
+            kind: 'select',
+            value: 'smtp',
+            options: ['smtp', 'cloudflare'],
+          },
+          { key: 'from', label: 'From', kind: 'text', value: 'ops@example.com' },
+          { key: 'host', label: 'Host', kind: 'text', value: 'mail.example.com' },
+          { key: 'pass', label: 'Password', kind: 'password', configured: true },
+          { key: 'accountId', label: 'Cloudflare account ID', kind: 'text', value: '' },
+          { key: 'apiToken', label: 'Cloudflare API token', kind: 'password', configured: false },
+        ],
+      },
+    ],
+  })
+  for (const [key, value] of Object.entries({
+    ref,
+    watch,
+    computed,
+    useAction,
+    consoleApi: api,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
+  }))
+    vi.stubGlobal(key, value)
+  const wrapper = mount(RuntimeSettings, { global: { stubs: { UiButton: true } } })
+  await flushPromises()
+
+  const shown = () => wrapper.findAll('[data-setting]').map((row) => row.attributes('data-setting'))
+  expect(shown()).toEqual(['enabled', 'provider', 'from', 'host', 'pass'])
+  const provider = wrapper.get('#runtime-setting-smtp-provider')
+  expect(provider.findAll('option').map((option) => option.text())).toEqual([
+    'SMTP relay',
+    'Cloudflare Email Sending (API)',
+  ])
+  await provider.setValue('cloudflare')
+  expect(shown()).toEqual(['enabled', 'provider', 'from', 'accountId', 'apiToken'])
+  await wrapper.get('#runtime-setting-smtp-accountId').setValue('f'.repeat(32))
+  await wrapper.get('#runtime-setting-smtp-apiToken').setValue('cf-token')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api).toHaveBeenLastCalledWith('/api/v1/system/settings', {
+    method: 'PUT',
+    body: {
+      group: 'smtp',
+      revision: 1,
+      changes: { provider: 'cloudflare', accountId: 'f'.repeat(32), apiToken: 'cf-token' },
+    },
+  })
+  wrapper.unmount()
+})
