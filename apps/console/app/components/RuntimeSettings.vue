@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import UiField from '~/components/ui/Field.vue'
+import UiFormActions from '~/components/ui/FormActions.vue'
+import UiTabList, { type TabListItem } from '~/components/ui/TabList.vue'
+import UiToggle from '~/components/ui/Toggle.vue'
 
 type Value = string | boolean | number
 interface Field {
@@ -20,6 +24,14 @@ interface Group {
   revision: number
   fields: Field[]
 }
+/** Metric retention fields are `<bucket>_<tier>`: one table row per bucket. */
+const METRIC_TIERS = ['rawHours', 'fiveMinDays', 'hourDays'] as const
+type MetricTier = (typeof METRIC_TIERS)[number]
+interface MetricRow {
+  bucket: string
+  cells: Partial<Record<MetricTier, Field>>
+}
+
 const { t } = useI18n()
 const auth = useConsoleAuth()
 const admin = computed(
@@ -42,12 +54,32 @@ function select(id: string) {
 }
 const retentionChange = computed(() => ['retention', 'metrics'].includes(active.value))
 
-function fieldUnit(field: Field): string {
+/** Translate `key`, or fall back when the catalog has no entry for it. */
+function tr(key: string, fallback: string): string {
+  const message = t(key)
+  return message === key ? fallback : message
+}
+function groupTitle(group: Group): string {
+  return tr(`runtimeSettings.group.${group.id}`, group.title)
+}
+const groupHelp = computed(() => tr(`runtimeSettings.groupHelp.${active.value}`, ''))
+
+function rawUnit(field: Field): string {
   const match = field.label.match(/\s*\(([^()]+)\)\s*$/)
   return match?.[1] ?? ''
 }
+/** Unit shown after a number input; ratios show their range in the hint instead. */
+function fieldUnit(field: Field): string {
+  const unit = rawUnit(field)
+  if (!unit || unit === '0–1') return ''
+  return tr(`runtimeSettings.unit.${unit}`, unit)
+}
 function fieldLabel(field: Field): string {
-  return fieldUnit(field) ? field.label.replace(/\s*\([^()]+\)\s*$/, '') : field.label
+  const label = rawUnit(field) ? field.label.replace(/\s*\([^()]+\)\s*$/, '') : field.label
+  return tr(`runtimeSettings.field.${active.value}.${field.key}`, label)
+}
+function optionLabel(field: Field, option: string): string {
+  return tr(`runtimeSettings.option.${active.value}.${field.key}.${option}`, option)
 }
 function fieldHelpKey(field: Field): string {
   if (active.value === 'smtp') return `runtimeSettings.help.smtp.${field.key}`
@@ -62,15 +94,12 @@ function fieldHelpKey(field: Field): string {
     return field.key.endsWith('Days') || field.key.endsWith('Hours')
       ? 'runtimeSettings.help.retention.time'
       : 'runtimeSettings.help.retention.count'
-  if (active.value === 'metrics') return 'runtimeSettings.help.metrics.retention'
   if (active.value === 'sessions') return `runtimeSettings.help.sessions.${field.key}`
   return ''
 }
 function fieldHelp(field: Field): string {
   const key = fieldHelpKey(field)
-  if (!key) return ''
-  const message = t(key)
-  return message === key ? '' : message
+  return key ? tr(key, '') : ''
 }
 function fieldRange(field: Field): string {
   if (field.kind !== 'number' || field.min === undefined || field.max === undefined) return ''
@@ -78,13 +107,26 @@ function fieldRange(field: Field): string {
   return t('runtimeSettings.range', {
     min: field.min,
     max: field.max,
-    unit: unit && unit !== '0–1' ? ` ${unit}` : '',
+    unit: unit ? ` ${unit}` : '',
   })
 }
 const settingInputId = (field: Field) => `runtime-setting-${active.value}-${field.key}`
-const settingHelpId = (field: Field) => `${settingInputId(field)}-help`
-const settingDescribedBy = (field: Field) =>
-  fieldHelp(field) || fieldRange(field) ? settingHelpId(field) : undefined
+
+const metricRows = computed<MetricRow[] | null>(() => {
+  if (active.value !== 'metrics' || !selected.value) return null
+  const rows = new Map<string, MetricRow>()
+  for (const f of selected.value.fields) {
+    const match = f.key.match(/^(.+)_(rawHours|fiveMinDays|hourDays)$/)
+    if (!match) return null
+    const bucket = match[1]!
+    const row = rows.get(bucket) ?? { bucket, cells: {} }
+    row.cells[match[2] as MetricTier] = f
+    rows.set(bucket, row)
+  }
+  return [...rows.values()]
+})
+const metricBucketLabel = (bucket: string) => tr(`runtimeSettings.metricBucket.${bucket}`, bucket)
+
 const changes = computed(() => {
   const result: Record<string, Value> = {}
   for (const f of selected.value?.fields ?? []) {
@@ -96,6 +138,22 @@ const changes = computed(() => {
 })
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 useDirtyGuard(dirty, { contextSensitive: false })
+
+const tabId = (id: string) => `runtime-settings-tab-${id}`
+const panelId = 'runtime-settings-panel'
+/** Switching groups would drop unsaved edits: other tabs wait for save or discard. */
+const tabItems = computed<TabListItem[]>(() =>
+  groups.value.map((g) => {
+    const locked = g.id !== active.value && (dirty.value || action.pending.value)
+    return {
+      id: g.id,
+      label: groupTitle(g),
+      disabled: locked,
+      title: locked && dirty.value ? t('runtimeSettings.saveOrDiscard') : undefined,
+    }
+  })
+)
+
 const path = '/api/v1/system/settings'
 async function load() {
   const result = await action.run(() => consoleApi<{ groups: Group[] }>(path))
@@ -132,22 +190,22 @@ async function save() {
 </script>
 
 <template>
-  <section v-if="admin" class="card runtime-settings">
-    <div class="ch-h"
-      ><span class="t">{{ t('runtimeSettings.title') }}</span>
-      <select
-        v-if="selected"
-        class="inp"
-        :aria-label="t('runtimeSettings.groupAria')"
-        :value="active"
-        :disabled="action.pending.value || dirty"
-        :title="dirty ? t('runtimeSettings.saveOrDiscard') : undefined"
-        @change="select(($event.target as HTMLSelectElement).value)"
-      >
-        <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.title }}</option>
-      </select>
-      <span v-if="dirty" class="muted" role="status">{{ t('runtimeSettings.saveOrDiscard') }}</span>
-    </div>
+  <section v-if="admin" class="card pnl runtime-settings" data-runtime-settings>
+    <header class="pnl-h">
+      <div class="pnl-hd">
+        <h2 class="pnl-t">{{ t('runtimeSettings.title') }}</h2>
+        <p class="pnl-sub">{{ t('runtimeSettings.subtitle') }}</p>
+      </div>
+    </header>
+    <UiTabList
+      v-if="groups.length"
+      :model-value="active"
+      :items="tabItems"
+      :label="t('runtimeSettings.groupAria')"
+      id-prefix="runtime-settings-tab"
+      :panel-id="panelId"
+      @update:model-value="select"
+    />
     <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
     <UiErrorState
       v-if="action.error.value"
@@ -155,67 +213,107 @@ async function save() {
       :retry="load"
       :retry-label="t('runtimeSettings.reload')"
     />
-    <form v-if="selected" @submit.prevent="save">
+    <form
+      v-if="selected"
+      :id="panelId"
+      role="tabpanel"
+      :aria-labelledby="tabId(active)"
+      class="rs-panel"
+      @submit.prevent="save"
+    >
+      <p v-if="groupHelp" class="rs-intro">{{ groupHelp }}</p>
       <fieldset :disabled="action.pending.value">
-        <div v-for="f in selected.fields" :key="active + f.key" class="setting-field">
-          <label :for="settingInputId(f)">
-            <span
-              >{{ fieldLabel(f)
-              }}<span v-if="fieldUnit(f)" class="setting-unit">{{ fieldUnit(f) }}</span></span
-            >
-            <select
-              v-if="f.kind === 'select'"
+        <legend class="sr-only">{{ groupTitle(selected) }}</legend>
+        <div v-if="metricRows" class="rs-metrics">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('runtimeSettings.metrics.bucket') }}</th>
+                <th v-for="tier in METRIC_TIERS" :key="tier" scope="col">
+                  {{ t(`runtimeSettings.metrics.${tier}`) }}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in metricRows" :key="row.bucket">
+                <th scope="row">{{ metricBucketLabel(row.bucket) }}</th>
+                <td v-for="tier in METRIC_TIERS" :key="tier">
+                  <input
+                    v-if="row.cells[tier]"
+                    :id="settingInputId(row.cells[tier]!)"
+                    v-model.number="draft[row.cells[tier]!.key]"
+                    class="inp"
+                    type="number"
+                    required
+                    :min="row.cells[tier]!.min"
+                    :max="row.cells[tier]!.max"
+                    :step="row.cells[tier]!.step"
+                    :aria-label="`${metricBucketLabel(row.bucket)} · ${t(`runtimeSettings.metrics.${tier}`)}`"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <template v-else>
+          <UiField
+            v-for="f in selected.fields"
+            :key="active + f.key"
+            layout="row"
+            :label="fieldLabel(f)"
+            :data-setting="f.key"
+          >
+            <template v-if="fieldHelp(f) || fieldRange(f)" #hint>
+              <span v-if="fieldHelp(f)">{{ fieldHelp(f) }}</span>
+              <span v-if="fieldRange(f)" class="rs-range">{{ fieldRange(f) }}</span>
+            </template>
+            <UiToggle
+              v-if="f.kind === 'checkbox'"
               :id="settingInputId(f)"
-              v-model="draft[f.key]"
-              class="inp"
-              :aria-describedby="settingDescribedBy(f)"
-              ><option v-for="option in f.options" :key="option">{{ option }}</option></select
-            >
-            <input
-              v-else-if="f.kind === 'checkbox'"
-              :id="settingInputId(f)"
-              v-model="draft[f.key]"
-              type="checkbox"
-              :aria-describedby="settingDescribedBy(f)"
+              :model-value="draft[f.key] === true"
+              @update:model-value="draft[f.key] = $event"
             />
-            <input
-              v-else-if="f.kind === 'number'"
-              :id="settingInputId(f)"
-              v-model.number="draft[f.key]"
-              class="inp"
-              type="number"
-              required
-              :min="f.min"
-              :max="f.max"
-              :step="f.step"
-              :aria-describedby="settingDescribedBy(f)"
-            />
+            <select v-else-if="f.kind === 'select'" :id="settingInputId(f)" v-model="draft[f.key]">
+              <option v-for="option in f.options" :key="option" :value="option">
+                {{ optionLabel(f, option) }}
+              </option>
+            </select>
+            <div v-else-if="f.kind === 'number'" class="rs-number">
+              <input
+                :id="settingInputId(f)"
+                v-model.number="draft[f.key]"
+                type="number"
+                required
+                :min="f.min"
+                :max="f.max"
+                :step="f.step"
+              />
+              <span v-if="fieldUnit(f)" class="rs-unit" aria-hidden="true">{{ fieldUnit(f) }}</span>
+            </div>
             <input
               v-else
               :id="settingInputId(f)"
               v-model="draft[f.key]"
-              class="inp"
               :type="f.kind"
               :disabled="f.kind === 'password' && clearing"
               :placeholder="f.configured ? t('runtimeSettings.savedPasswordPlaceholder') : ''"
               :autocomplete="f.kind === 'password' ? 'new-password' : 'off'"
-              :aria-describedby="settingDescribedBy(f)"
             />
-          </label>
-          <p v-if="fieldHelp(f) || fieldRange(f)" :id="settingHelpId(f)" class="setting-help">
-            <span v-if="fieldHelp(f)">{{ fieldHelp(f) }}</span>
-            <span v-if="fieldRange(f)" class="mono">{{ fieldRange(f) }}</span>
-          </p>
-        </div>
-        <label v-if="selected.fields.some((f) => f.kind === 'password' && f.configured)"
-          >{{ t('runtimeSettings.clearSavedPassword') }}<input v-model="clearing" type="checkbox"
-        /></label>
+            <label v-if="f.kind === 'password' && f.configured" class="chk rs-clear">
+              <input v-model="clearing" type="checkbox" />
+              {{ t('runtimeSettings.clearSavedPassword') }}
+            </label>
+          </UiField>
+        </template>
       </fieldset>
-      <div v-if="dirty" class="actions">
-        <label v-if="retentionChange"
-          ><input v-model="confirmRetention" type="checkbox" required />
-          {{ t('runtimeSettings.retentionWarning') }}</label
-        >
+      <UiFormActions v-if="dirty" sticky>
+        <template #start>
+          <label v-if="retentionChange" class="chk rs-confirm">
+            <input v-model="confirmRetention" type="checkbox" required />
+            {{ t('runtimeSettings.retentionWarning') }}
+          </label>
+          <span v-else role="status">{{ t('runtimeSettings.unsaved') }}</span>
+        </template>
         <UiButton
           type="button"
           variant="secondary"
@@ -227,60 +325,70 @@ async function save() {
         <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value">{{
           t('runtimeSettings.save')
         }}</UiButton>
-      </div>
+      </UiFormActions>
     </form>
   </section>
 </template>
 <style scoped>
-.runtime-settings {
-  padding: 16px;
-}
-.ch-h,
-.actions,
-label {
+.rs-panel {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 4px;
 }
-.ch-h select {
-  width: auto;
+.rs-intro {
+  margin: 0 0 4px;
+  max-width: 760px;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 fieldset {
   border: 0;
   padding: 0;
-  margin: 16px 0 0;
-  display: grid;
-  gap: 12px 24px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-}
-label {
-  font-size: 13px;
-}
-label .inp {
-  width: 48%;
+  margin: 0;
   min-width: 0;
 }
-.setting-field {
-  min-width: 0;
+.rs-range {
+  color: var(--t4);
 }
-.setting-unit {
-  margin-left: 6px;
-  color: var(--t3);
-  font-size: 11.5px;
-}
-.setting-help {
+.rs-number {
+  position: relative;
+  width: 100%;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 4px 0 0;
+  align-items: center;
+}
+.rs-number input {
+  width: 100%;
+}
+.rs-number:has(.rs-unit) input {
+  padding-right: 52px;
+}
+.rs-unit {
+  position: absolute;
+  right: 10px;
   color: var(--t3);
   font-size: 12px;
-  line-height: 1.4;
+  pointer-events: none;
 }
-.actions {
-  margin-top: 16px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
+.rs-clear {
+  font-size: 12.5px;
+}
+.rs-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rs-metrics .tbl th[scope='row'] {
+  font-weight: 500;
+  color: var(--t1);
+  white-space: nowrap;
+}
+.rs-metrics .tbl td .inp {
+  width: 100%;
+  min-width: 96px;
+  max-width: 180px;
+}
+.rs-confirm {
+  font-size: 12.5px;
 }
 </style>

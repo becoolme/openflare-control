@@ -36,9 +36,9 @@ it('loads only for administrators and saves a revision without resending a store
   principal.value = { kind: 'admin' }
   await flushPromises()
   const port = wrapper.get('input[type="number"]')
-  expect(port.attributes('aria-describedby')).toBe('runtime-setting-smtp-port-help')
-  expect(wrapper.get('#runtime-setting-smtp-port-help').text()).toContain('SMTP server port')
-  expect(wrapper.get('#runtime-setting-smtp-port-help').text()).toContain('Allowed range: 1–65535')
+  expect(port.attributes('aria-describedby')).toBe('runtime-setting-smtp-port-hint')
+  expect(wrapper.get('#runtime-setting-smtp-port-hint').text()).toContain('SMTP server port')
+  expect(wrapper.get('#runtime-setting-smtp-port-hint').text()).toContain('Allowed range: 1–65535')
   await wrapper.get('input[type="text"]').setValue('new@example.org')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -85,11 +85,11 @@ it('separates a trailing unit from the server label and links it to the field he
   await flushPromises()
 
   expect(wrapper.text()).toContain('Idle timeout')
-  expect(wrapper.get('.setting-unit').text()).toBe('seconds')
-  expect(wrapper.get('.setting-help').text()).toContain('inactivity')
-  expect(wrapper.get('.setting-help').text()).toContain('Allowed range: 300–2592000 seconds')
+  expect(wrapper.get('.rs-unit').text()).toBe('seconds')
+  expect(wrapper.get('.ui-field-hint').text()).toContain('inactivity')
+  expect(wrapper.get('.ui-field-hint').text()).toContain('Allowed range: 300–2592000 seconds')
   expect(wrapper.get('input').attributes('aria-describedby')).toBe(
-    'runtime-setting-sessions-idle-help'
+    'runtime-setting-sessions-idle-hint'
   )
   wrapper.unmount()
 })
@@ -119,7 +119,7 @@ it('omits help for a server field the console does not know yet', async () => {
   const wrapper = mount(RuntimeSettings, { global: { stubs: { UiButton: true } } })
   await flushPromises()
 
-  expect(wrapper.find('.setting-help').exists()).toBe(false)
+  expect(wrapper.find('.ui-field-hint').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('runtimeSettings.help.smtp.futureField')
   expect(wrapper.get('input').attributes('aria-describedby')).toBeUndefined()
   wrapper.unmount()
