@@ -1844,12 +1844,15 @@ export async function performUpdate(job, store, config) {
     //   1. control: plane first. Tenant traffic never touches plane; if the
     //      new control plane cannot boot, the runtime is still running the
     //      old version and tenants see nothing at all.
-    //   2. edge: cell-router alone, while the old runtime still serves.
+    //   2. ingress: Traefik alone, while everything behind it still serves.
+    //      Nothing in front of it can hold requests, so it must never wait
+    //      for the runtime chain: its downtime is only its own restart.
+    //   3. edge: cell-router alone, while the old runtime still serves.
     //      Traefik's tenant-upgrade-hold retry covers its short restart.
-    //   3. runtime: the of-* chain. The tenant-facing interruption window —
+    //   4. runtime: the of-* chain. The tenant-facing interruption window —
     //      requests are held at cell-router (EDGE_UPSTREAM_HOLD_MS) instead
     //      of failing, and released as soon as of-host listens again.
-    //   4. console: management UI last — least important, and it confirms the
+    //   5. console: management UI last — least important, and it confirms the
     //      update API's own host is back.
     const rollout = await executeRolloutStages({
       compose,

@@ -498,9 +498,30 @@ function start(): void {
   logPlaneEvent('info', 'tls materializer polling', {
     details: { planeUrl, cellId, pollMs, dynamicDir },
   })
-  const tick = () => runWithJobContext('tls-materializer', () => materializeOnce(config))
+  let stopping = false
+  let running = 0
+  const tick = async () => {
+    if (stopping) return
+    running += 1
+    try {
+      await runWithJobContext('tls-materializer', () => materializeOnce(config))
+    } finally {
+      running -= 1
+      if (stopping && running === 0) process.exit(0)
+    }
+  }
   void tick()
   setInterval(() => void tick(), pollMs)
+  // Node running as PID 1 has no default SIGTERM action: without a handler
+  // `docker stop` (and every upgrade recreate) waits the whole stop grace and
+  // then SIGKILLs, stretching the runtime stage by ~10 s. Stop taking new
+  // ticks and exit as soon as an in-flight materialization finishes.
+  const stop = () => {
+    stopping = true
+    if (running === 0) process.exit(0)
+  }
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
 }
 
 if (isDirectRun()) start()
