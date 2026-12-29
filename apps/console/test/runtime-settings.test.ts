@@ -3,8 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { it, vi, expect, afterEach } from 'vitest'
 import RuntimeSettings from '~/components/RuntimeSettings.vue'
 import { useAction } from '~/composables/useAction'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  useI18n().setLocale('en')
+})
 it('loads only for administrators and saves a revision without resending a stored password', async () => {
   const principal = ref({ kind: 'member' })
   const api = vi.fn().mockResolvedValue({
@@ -122,5 +127,59 @@ it('omits help for a server field the console does not know yet', async () => {
   expect(wrapper.find('.setting-help').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('runtimeSettings.help.smtp.futureField')
   expect(wrapper.get('input').attributes('aria-describedby')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('renders server labels from the catalog while saving the raw option value', async () => {
+  useI18n().setLocale('zh-CN')
+  const principal = ref({ kind: 'admin' as const })
+  const api = vi.fn().mockResolvedValue({
+    groups: [
+      {
+        id: 'privacy',
+        title: 'Log privacy',
+        revision: 2,
+        fields: [
+          {
+            key: 'clientIpMode',
+            label: 'Client IP',
+            kind: 'select',
+            value: 'full',
+            options: ['full', 'truncate', 'off'],
+          },
+        ],
+      },
+    ],
+  })
+  for (const [key, value] of Object.entries({
+    ref,
+    watch,
+    computed,
+    useAction,
+    consoleApi: api,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
+  }))
+    vi.stubGlobal(key, value)
+  const wrapper = mount(RuntimeSettings, { global: { stubs: { UiButton: true } } })
+  await flushPromises()
+
+  expect(wrapper.get('.ch-h option').text()).toBe(zhCN['runtimeSettings.group.privacy'])
+  expect(wrapper.get('label[for="runtime-setting-privacy-clientIpMode"]').text()).toContain(
+    zhCN['runtimeSettings.field.privacy.clientIpMode']
+  )
+  const mode = wrapper.get('#runtime-setting-privacy-clientIpMode')
+  expect(mode.findAll('option').map((option) => option.text())).toEqual([
+    zhCN['runtimeSettings.option.full'],
+    zhCN['runtimeSettings.option.truncate'],
+    zhCN['runtimeSettings.option.off'],
+  ])
+  await mode.setValue('truncate')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(api).toHaveBeenLastCalledWith('/api/v1/system/settings', {
+    method: 'PUT',
+    body: { group: 'privacy', revision: 2, changes: { clientIpMode: 'truncate' } },
+  })
   wrapper.unmount()
 })

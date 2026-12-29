@@ -70,6 +70,7 @@ its context-specific translation instead of forcing one wording:
 | Action               | `audit.action`                             | audit event verb (`动作` / `動作`), not a UI operation column (`操作`)                        |
 | Active               | `versionLabel.active`                      | the version serving traffic (`当前版本` / `目前版本`), not an account state (`活跃` / `活躍`) |
 | Operations           | `ops.title`                                | the operations console (`运维` / `維運`), not a list of operations (`操作`)                   |
+| From                 | `runtimeSettings.field.smtp.from`          | mail sender (`发件人` / `寄件者`), not the start of a range (`从` / `從`)                     |
 | critical             | `workerLabels.valuePlaceholder`            | sample label value (`critical`), not the risk level (`严重` / `嚴重`)                         |
 | queues               | `storageHub.desc.queues`                   | counted noun fragment after a number (`个队列` / `個佇列`)                                    |
 | users                | `d1Transfer.targetTablePlaceholder`        | technical table-name example (`users`)                                                        |
