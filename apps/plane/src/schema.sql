@@ -5399,6 +5399,13 @@ create table if not exists plane_volume_backups (
 alter table plane_volume_backups add column if not exists declared_bytes bigint;
 alter table plane_volume_backups add column if not exists declared_sha256 text;
 alter table plane_volume_backups add column if not exists declared_parts integer;
+-- The upload identity (upload_id/object_key pair) that the independent
+-- post-completion verification actually measured. Start clears it, a
+-- successful completion records it, and the DONE ack requires it to match the
+-- row's current active upload identity so a completion can never certify a
+-- different upload.
+alter table plane_volume_backups add column if not exists upload_verified_id text;
+alter table plane_volume_backups add column if not exists upload_verified_key text;
 -- Where the object was actually written (endpoint/bucket/region at upload
 -- start). Retention and failed-upload release compare it with the live
 -- destination row: a destination re-pointed after the upload must not

@@ -133,6 +133,22 @@ describe('mappers', () => {
       new Date('2026-12-07T10:00:00.000Z')
     )
     expect(key).toBe('p/volumes/t/vol_1/2026-12-07T10-00-00-000Z-vbk_9.tar.zst.age')
+    const restarted = volumeObjectKey(
+      {
+        endpoint: 'http://s3',
+        bucket: 'b',
+        accessKey: 'a',
+        secretKey: 's',
+        region: 'auto',
+        prefix: 'p',
+      } as never,
+      { team_id: 't', volume_id: 'vol_1', id: 'vbk_9' },
+      new Date('2026-12-07T10:00:00.000Z'),
+      'abcdef123456'
+    )
+    expect(restarted).toBe(
+      'p/volumes/t/vol_1/2026-12-07T10-00-00-000Z-abcdef123456-vbk_9.tar.zst.age'
+    )
   })
 })
 

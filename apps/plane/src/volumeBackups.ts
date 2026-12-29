@@ -847,8 +847,10 @@ export async function releaseUpload(
   }
   if (opts.clear !== false) {
     await deps.pool.query(
-      'update plane_volume_backups set upload_id=null where id=$1 and upload_id=$2',
-      [row.id, row.upload_id]
+      `update plane_volume_backups
+          set upload_id=null, upload_verified_id=null, upload_verified_key=null
+        where id=$1 and upload_id=$2 and object_key=$3`,
+      [row.id, row.upload_id, row.object_key]
     )
   }
   return true
@@ -1262,11 +1264,19 @@ export async function runVolumeBackupTick(
 }
 
 /** Object key for a new archive: grouped by team and volume for operators
- * browsing the bucket. */
-export function volumeObjectKey(dest: S3Destination, row: Row, now = new Date()): string {
+ * browsing the bucket. A fresh upload attempt includes a unique nonce so an
+ * earlier attempt's late completion or failure cleanup can never address the
+ * object key of the replacement upload. */
+export function volumeObjectKey(
+  dest: S3Destination,
+  row: Row,
+  now = new Date(),
+  attemptNonce?: string
+): string {
   const stamp = now.toISOString().replace(/[:.]/g, '-')
+  const nonce = attemptNonce ? `${attemptNonce}-` : ''
   return prefixedKey(
     dest,
-    `volumes/${String(row.team_id)}/${String(row.volume_id)}/${stamp}-${String(row.id)}.tar.zst.age`
+    `volumes/${String(row.team_id)}/${String(row.volume_id)}/${stamp}-${nonce}${String(row.id)}.tar.zst.age`
   )
 }
