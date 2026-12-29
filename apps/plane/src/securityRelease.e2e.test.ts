@@ -54,6 +54,8 @@ function registeredRoutes(app: unknown): RouteRecord[] {
 
 const PUBLIC_ROUTES = new Set([
   'GET /healthz',
+  // Load-balancer readiness: only reports whether the database is writable.
+  'GET /readyz',
   'GET /.well-known/oauth-protected-resource/mcp',
   'GET /.well-known/oauth-protected-resource',
   'GET /.well-known/oauth-authorization-server',

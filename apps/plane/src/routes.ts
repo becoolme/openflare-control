@@ -1,4 +1,5 @@
 import type { MetricsStore } from './metrics/store.js'
+import { checkDatabaseReadiness } from './dbFailover.js'
 import type { LogStore, TailHub } from './logstore/index.js'
 import { createPrometheusApp } from './metrics/prometheusRoute.js'
 import { DEFAULT_ALERT_CONFIG } from './metrics/alerts.js'
@@ -402,6 +403,18 @@ export function createApp(deps: AppDeps): Hono {
       credentialSecret: deps.imageBuilds.buildRegistry.credentialSecret,
     })
   }
+
+  // Readiness, unlike `/healthz` (liveness): 200 only while the database is
+  // a writable primary that answers within the probe timeout. A load
+  // balancer in front of several plane replicas, or a supervisor after a
+  // Postgres primary switch, can take a replica out until it reconnects.
+  app.get('/readyz', async (c) => {
+    const readiness = await checkDatabaseReadiness(deps.pool)
+    c.header('Cache-Control', 'no-store')
+    return readiness.ready
+      ? c.json({ ok: true })
+      : c.json({ ok: false, reason: readiness.reason }, 503)
+  })
 
   app.get('/healthz', (c) => {
     const warningRatio = deps.alertConfig?.diskRatio ?? DEFAULT_ALERT_CONFIG.diskRatio
