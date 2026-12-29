@@ -181,6 +181,31 @@ maybe('reference plane routes', () => {
     ).toBe(401)
   })
 
+  it('readyz is 200 on a writable primary and 503 otherwise', async () => {
+    const ready = await app.request('/readyz')
+    expect(ready.status).toBe(200)
+    expect(await ready.json()).toEqual({ ok: true })
+    expect(ready.headers.get('cache-control')).toBe('no-store')
+
+    const standbyPool = {
+      query: async () => ({ rows: [{ in_recovery: true }] }),
+    } as unknown as Pool
+    const standbyApp = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool: standbyPool,
+      bundleStore: bundles,
+      secrets: TEST_SECRETS_CIPHER,
+      signing,
+      activationAckTimeoutMs: 0,
+    })
+    const standby = await standbyApp.request('/readyz')
+    expect(standby.status).toBe(503)
+    expect(await standby.json()).toEqual({ ok: false, reason: 'database_in_recovery' })
+    // Liveness stays independent of the database role.
+    expect((await standbyApp.request('/healthz')).status).toBe(200)
+  })
+
   it('healthz exposes live root and data-volume disk usage against alert thresholds', async () => {
     const diskApp = createApp({
       metrics: testMetricsStore(),
