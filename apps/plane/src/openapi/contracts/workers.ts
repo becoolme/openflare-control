@@ -705,7 +705,7 @@ export const workersContracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/upgrade': {
     summary: 'Upgrade a remote node to the plane release version',
     description:
-      'Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. An optional `Idempotency-Key` (1–128 letters, digits or ._:-) replays the same operation for this cell and version while retained. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
+      'Needs `cells:write` and is audited. A fresh upgrade is refused with 409 `OF_CELL_LOST` while the cell is LOST. It is also refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Callers relying on an observed cell lifecycle state, such as a specific `DRAINING` generation, may supply `ifStatus` with the observed `status` and `statusGeneration` as `generation`; the check runs under the same cell row lock as insertion and a stale status or generation answers 409 `OF_CELL_STATUS_CHANGED`. Omit `ifStatus` for an intentional manual upgrade. An optional `Idempotency-Key` (1–128 letters, digits or ._:-) replays the same operation for this cell and version while retained before fresh admission checks, so a lost response can be retried safely without enqueueing another op. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
     body: cellUpgradeInput,
     status: 202,
     response: z.looseObject({
