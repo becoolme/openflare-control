@@ -6849,6 +6849,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '仍有 1 个仓库绑定在使用它。请先在 Worker 设置中暂停并解除绑定。',
   'gitProviders.removeBlockedMany':
     '仍有 {count} 个仓库绑定在使用它。请先在 Worker 设置中暂停并解除绑定。',
+  'gitProviders.removeBindingsFailed': '无法加载已绑定的 Worker。上方的绑定数量仍然有效。',
+  'gitProviders.removeBindingsPartial':
+    '部分已绑定的 Worker 无法加载。列表不完整；上方的绑定数量仍然有效。',
   'gitProviders.removed': '已删除 {name}',
   'workers.templateUnavailableAdmin': '单元 {cell} 缺少 {missing}。',
   'containerMigration.timestampsWithTerminal': '创建于 {created} · 更新于 {updated} · 结束于 {at}',

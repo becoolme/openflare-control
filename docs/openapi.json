@@ -12187,7 +12187,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_git_deploy_bindings",
         "summary": "List Worker git bindings of a cell",
-        "description": "Worker-target bindings only (standalone-app bindings are served by the container surface), newest first, capped at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.",
+        "description": "Worker-target bindings only (standalone-app bindings are served by the container surface), newest first. `installationId` or `connectionId` filters to one provider before the row limit, `before` pages backwards by binding id, and `limit` caps each page at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.",
         "tags": [
           "cells",
           "git-deploy"
@@ -12199,6 +12199,42 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "installationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,39}$"
+            }
+          },
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^gc[a-z0-9]{24}$"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9]{26}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]?|[1-4][0-9]{2}|500)$"
             }
           }
         ],
@@ -12218,10 +12254,17 @@
                           "items": {
                             "$ref": "#/components/schemas/WorkerGitBinding"
                           }
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
-                        "bindings"
+                        "bindings",
+                        "nextCursor"
                       ]
                     }
                   },
@@ -12252,9 +12295,7 @@
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true,
         "x-openflare-pagination": {
-          "kind": "capped",
-          "cap": 500,
-          "signal": "unreported"
+          "kind": "cursor"
         }
       }
     },

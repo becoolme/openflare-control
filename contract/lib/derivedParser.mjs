@@ -50,6 +50,8 @@ export function validString(field) {
   if (pattern === '^[0-9a-f]{40}$' || pattern === '^(?!0{40}$)[0-9a-f]{40}$') return 'a'.repeat(40)
   if (pattern === '^[a-fA-F0-9]{4,40}$') return 'aaaa'
   if (pattern === '^([1-9][0-9]?|100)$') return '20'
+  if (pattern === '^([1-9][0-9]?|[1-4][0-9]{2}|500)$') return '20'
+  if (pattern === '^gc[a-z0-9]{24}$') return `gc${'a'.repeat(24)}`
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^\\/[\\x21-\\x7e]*$') return '/valid'
   if (pattern === '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$') return 'ab-c-1'
@@ -433,6 +435,7 @@ export const AT_MOST_ONE_OF = {
   'GET /api/v1/cells/{cellId}/logs query': ['before', 'afterId'],
   'GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/logs query': ['before', 'afterId'],
   'GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs query': ['before', 'afterId'],
+  'GET /api/v1/cells/{cellId}/git-deploy/bindings query': ['installationId', 'connectionId'],
 }
 
 /** Fields whose valid values depend on sibling fields (or on the current
