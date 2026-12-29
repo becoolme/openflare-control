@@ -536,6 +536,7 @@ maybe('feature overrides e2e', () => {
         durableObjects: 'existingDurableObjectClasses',
         r2PublicAccess: 'publicR2Buckets',
         d1TimeTravel: 'existingD1Databases',
+        tcpIngress: 'existingTcpRoutes',
       }
       for (const [featureId, countKey] of Object.entries(countKeys)) {
         const disabled = await fixture.call('PUT', `/api/v1/system/features/${featureId}`, admin, {
@@ -544,7 +545,10 @@ maybe('feature overrides e2e', () => {
         })
         expect(disabled.status, `${featureId}: ${disabled.text}`).toBe(200)
         expect(disabled.body.data.impact).toEqual({
-          message: 'Existing resources are not stopped by this override.',
+          message:
+            featureId === 'tcpIngress'
+              ? 'Turning this off closes the public TCP listeners of existing routes. The routes stay stored and reopen when it is turned back on.'
+              : 'Existing resources are not stopped by this override.',
           counts: { [countKey]: 0 },
         })
         await fixture.pool.query('delete from plane_feature_overrides where feature_id=$1', [
@@ -796,6 +800,7 @@ maybe('feature overrides e2e', () => {
         'durableObjects',
         'r2PublicAccess',
         'd1TimeTravel',
+        'tcpIngress',
       ])
       const queues = detailed.body.data.features.find((feature: any) => feature.id === 'queues')
       expect(queues).toMatchObject({

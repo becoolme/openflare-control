@@ -167,7 +167,32 @@ export async function buildPlaneCellView(
   const hostnamesByWorker = new Map<string, string[]>()
   const workflowsByWorker = new Map<string, Row[]>()
   const doClassesByWorker = new Map<string, Row[]>()
+  const tcpRoutesByWorker = new Map<string, { port: number; allowCidrs: string[] }[]>()
   if (workerIds.length > 0) {
+    // Inbound TCP routes render only while the feature is on for the
+    // installation AND the worker's team (labs: both need an explicit row;
+    // the stored overrides are the authority every replica shares) and the
+    // worker lives on this cell. Turning either off drops the routes from
+    // the next publication, so the cell closes the listeners.
+    for (const row of await queryRows(
+      `select r.worker_id, r.port, r.allow_cidrs
+         from plane_worker_tcp_routes r
+         join plane_workers w on w.id = r.worker_id and w.cluster_id = r.cluster_id
+        where r.worker_id = any($1::text[]) and r.cluster_id = $2 and r.released_at is null
+          and exists (select 1 from plane_feature_overrides o
+                       where o.scope = 'instance' and o.scope_id = 'instance'
+                         and o.feature_id = 'tcpIngress' and o.enabled)
+          and exists (select 1 from plane_feature_overrides o
+                       where o.scope = 'team' and o.scope_id = r.team_id
+                         and o.feature_id = 'tcpIngress' and o.enabled)
+        order by r.worker_id, r.port`,
+      [workerIds, clusterId]
+    )) {
+      const wid = String(row.worker_id)
+      const routes = tcpRoutesByWorker.get(wid) ?? []
+      routes.push({ port: Number(row.port), allowCidrs: row.allow_cidrs as string[] })
+      tcpRoutesByWorker.set(wid, routes)
+    }
     for (const row of await queryRows(
       `select worker_id, hostname from plane_hostnames
         where worker_id = any($1::text[]) and status='VERIFIED' and route_enabled
@@ -351,6 +376,11 @@ export async function buildPlaneCellView(
       // so the generation is only rendered for cells that claim it.
       ...((r.capabilities as OfCellCapabilities | null)?.placementGeneration === true
         ? { placementGeneration: Number(r.placement_generation ?? 0) }
+        : {}),
+      // Same wire-compat rule: only cells claiming `tcpIngress` parse it.
+      ...((r.capabilities as OfCellCapabilities | null)?.tcpIngress === true &&
+      tcpRoutesByWorker.get(String(r.id))?.length
+        ? { tcpRoutes: tcpRoutesByWorker.get(String(r.id))! }
         : {}),
       queueConsumers: version.queueConsumers ?? [],
       workflows: workflows.map((w) => ({

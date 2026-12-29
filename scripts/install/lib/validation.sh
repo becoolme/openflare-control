@@ -838,6 +838,33 @@ validate_standalone_public_tcp_or_die() {
     die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports covers more than 8192 ports'
 }
 
+# Worker TCP routes (labs feature tcpIngress). Empty or `off` keeps the
+# node listener off; MIN-MAX mirrors of-host's OF_TCP_INGRESS_PORTS rules
+# (>= 1024, at most 8192 ports) so a bad value fails here, not at runtime.
+validate_tcp_ingress_ports_or_die() {
+  local ports=${OPENFLARE_TCP_INGRESS_PORTS:-}
+  local min max public_min public_max
+  [[ $ports == off ]] && OPENFLARE_TCP_INGRESS_PORTS='' && return 0
+  [[ -n $ports ]] || return 0
+  [[ $ports =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] || \
+    die_input 'E_TCP_INGRESS_INPUT' '--tcp-ingress-ports must be MIN-MAX (e.g. 30000-30099) or off'
+  min=$((10#${BASH_REMATCH[1]}))
+  max=$((10#${BASH_REMATCH[2]}))
+  ((min >= 1024 && max <= 65535 && min <= max)) || \
+    die_input 'E_TCP_INGRESS_INPUT' '--tcp-ingress-ports needs 1024 <= MIN <= MAX <= 65535'
+  ((max - min + 1 <= 8192)) || \
+    die_input 'E_TCP_INGRESS_INPUT' '--tcp-ingress-ports covers more than 8192 ports'
+  # Both pools bind host ports; an overlap would make one of them fail.
+  local address=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+  if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 && -n $address && $address != off && \
+    ${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999} =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]]; then
+    public_min=$((10#${BASH_REMATCH[1]}))
+    public_max=$((10#${BASH_REMATCH[2]}))
+    ((max < public_min || min > public_max)) || \
+      die_input 'E_TCP_INGRESS_INPUT' "--tcp-ingress-ports $ports overlaps --standalone-public-tcp-ports ${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}"
+  fi
+}
+
 validate_tls_bind_input_or_die() {
   local bind=${OF_TLS_BIND:-}
   [[ -n $bind ]] || return 0
@@ -1128,6 +1155,7 @@ validate_input_configuration() {
   validate_modes_or_die
   validate_host_change_backup_inputs_or_die
   validate_containers_inputs_or_die
+  validate_tcp_ingress_ports_or_die
   validate_tls_bind_input_or_die
   validate_console_public_origin_or_die
   validate_registry_inputs_or_die

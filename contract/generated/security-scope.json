@@ -185,6 +185,15 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
       "scopes": [
         "cellId",
@@ -863,6 +872,15 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
       "scopes": [
         "cellId",
@@ -1149,6 +1167,15 @@
     {
       "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
       "scopes": [
         "cellId",
         "teamId",
@@ -1698,6 +1725,15 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
       "scopes": [
         "cellId",
         "teamId",

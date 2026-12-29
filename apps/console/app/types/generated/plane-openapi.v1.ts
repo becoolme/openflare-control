@@ -2862,6 +2862,16 @@ export type WorkerPendingTemplate = {
   }
 }
 
+export type WorkerTcpRoute = {
+  port: number
+  hostname: string | null
+  allowCidrs: Array<string>
+  protocol: 'tcp'
+  createdBy: string | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
 export type WorkerTransferabilityReport = {
   transferable: boolean
   blockers: Array<WorkerMoveBlocker>

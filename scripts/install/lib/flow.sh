@@ -130,6 +130,10 @@ print_install_summary() {
       printf 'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)\n'
     fi
   fi
+  if [[ -n ${OPENFLARE_TCP_INGRESS_PORTS:-} && ${OPENFLARE_TCP_INGRESS_PORTS:-} != off ]]; then
+    printf 'Worker TCP ports: %s (allow this TCP range in the host firewall / cloud security group; turn the tcpIngress feature on in the console)\n' \
+      "$OPENFLARE_TCP_INGRESS_PORTS"
+  fi
   if [[ $INSTALLER_DNS_CHECK_SKIPPED == 1 ]]; then
     printf 'DNS_CHECK_SKIPPED\n'
   fi

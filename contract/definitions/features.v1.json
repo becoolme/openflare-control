@@ -176,6 +176,7 @@
         "impact.counts.existingQueues",
         "impact.counts.existingWorkflows",
         "impact.counts.livePreviews",
+        "impact.counts.existingTcpRoutes",
         "impact.counts.publicR2Buckets",
         "impact.counts.registeredClients",
         "impact.message"
@@ -218,6 +219,7 @@
         "impact.counts.existingQueues",
         "impact.counts.existingWorkflows",
         "impact.counts.livePreviews",
+        "impact.counts.existingTcpRoutes",
         "impact.counts.publicR2Buckets",
         "impact.counts.registeredClients",
         "impact.message"
@@ -270,7 +272,8 @@
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.existingExtensions",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingTcpRoutes"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     },
@@ -309,7 +312,8 @@
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.existingExtensions",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingTcpRoutes"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     }

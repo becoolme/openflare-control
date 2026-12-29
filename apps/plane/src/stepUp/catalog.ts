@@ -1163,6 +1163,19 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       [`DELETE ${CONTAINER}/vars/:key`],
     ],
     [
+      'workers.tcp_route.create',
+      'medium',
+      'Open an inbound TCP port for a worker',
+      [`POST ${WORKER}/tcp-routes`],
+    ],
+    ['workers.tcp_route.update', 'medium', 'Edit TCP route', [`PATCH ${WORKER}/tcp-routes/:port`]],
+    [
+      'workers.tcp_route.delete',
+      'medium',
+      'Close a worker TCP route',
+      [`DELETE ${WORKER}/tcp-routes/:port`],
+    ],
+    [
       'containers.public_port.create',
       'medium',
       'Expose a container port publicly',

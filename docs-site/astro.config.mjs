@@ -104,6 +104,7 @@ export default defineConfig({
             { slug: 'guides/bindings' },
             { slug: 'guides/r2-storage' },
             { slug: 'guides/containers', badge: { text: 'Experimental', variant: 'caution' } },
+            { slug: 'guides/worker-tcp-routes', badge: { text: 'Labs', variant: 'caution' } },
             { slug: 'guides/management-api' },
             { slug: 'guides/extensions' },
           ],

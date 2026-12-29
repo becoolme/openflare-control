@@ -165,6 +165,11 @@
     "unit": "count"
   },
   {
+    "name": "MAX_WORKER_TCP_ROUTES",
+    "value": 16,
+    "unit": "count"
+  },
+  {
     "name": "MAX_WORKFLOWS_PER_WORKER",
     "value": 32,
     "unit": "count"

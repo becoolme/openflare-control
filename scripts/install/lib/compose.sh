@@ -844,6 +844,10 @@ compose_remove_disabled_feature_services_or_die() {
   else
     disabled+=(of-container-agent of-ingress-loopback of-container-runner of-container-gateway of-tcp-ingress)
   fi
+  # Worker TCP routes: turning the port range off retires the listener; its
+  # profile is inactive, so compose up would leave the stale container behind.
+  [[ -n ${OPENFLARE_TCP_INGRESS_PORTS:-} && ${OPENFLARE_TCP_INGRESS_PORTS:-} != off ]] || \
+    disabled+=(worker-tcp-ingress)
   ((${#disabled[@]} > 0)) || return 0
 
   for service in "${disabled[@]}"; do
