@@ -364,6 +364,28 @@ test('release digest URLs default to the canonical exact-tag asset and reject un
   )
 })
 
+test('an empty or blank digest URL template falls back to the canonical release asset', () => {
+  const canonical =
+    'https://github.com/becoolme/openflare-control/releases/download/v1.2.3/image-digests.txt'
+  assert.equal(releaseImageDigestsUrl('v1.2.3', ''), canonical)
+  assert.equal(releaseImageDigestsUrl('v1.2.3', '  '), canonical)
+  // The shipped node compose passes the variable through as `${VAR:-}`, so an
+  // operator who never set it gets an empty string in the updater container.
+  const saved = process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE
+  process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE = ''
+  try {
+    assert.equal(releaseImageDigestsUrl('v1.2.3'), canonical)
+    assert.equal(releaseImageDigestsUrl('v1.2.3', undefined), canonical)
+  } finally {
+    if (saved === undefined) delete process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE
+    else process.env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE = saved
+  }
+  assert.throws(
+    () => releaseImageDigestsUrl('v1.2.3', 'https://mirror.example/x'),
+    /exactly one \{tag\}/
+  )
+})
+
 test('post-pull verification fails closed on missing, mismatched, and malformed digest evidence', () => {
   const image = 'localhost:5555/openflare-plane:v1.2.3'
   const expected = hex(image)
