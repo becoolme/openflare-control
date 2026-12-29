@@ -11,12 +11,13 @@ import {
 } from '../../utils/logVolume'
 
 /** Log events over time, one bar per interval across the whole window.
- *  `window` is null until the first stats response has arrived. */
+ *  `window` is null while no loaded chart matches the current filters. */
 const props = defineProps<{
   buckets: LogVolumeBucket[]
   window: LogVolumeWindow | null
   pending: boolean
 }>()
+defineEmits<{ retry: [] }>()
 const { t } = useI18n()
 
 const slots = computed(() => (props.window ? logVolumeSlots(props.buckets, props.window) : []))
@@ -109,11 +110,11 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
     <div class="lv-head">
       <span class="sec-t">{{ t('logsExplorer.volume.title') }}</span>
       <template v-if="window">
-        <span class="lv-total"
+        <span class="lv-total" :class="{ 'is-stale': pending }"
           ><strong class="mono">{{ num(total) }}</strong>
           {{ t('logsExplorer.volume.events') }}</span
         >
-        <span class="lv-legend">
+        <span class="lv-legend" :class="{ 'is-stale': pending }">
           <span
             ><i class="lv-key lv-key-err" />{{ t('logsExplorer.volume.errors') }}
             <span class="mono">{{ num(errors) }}</span></span
@@ -137,7 +138,12 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
         :style="{ height: `${height}%` }"
       />
     </div>
-    <div v-else-if="!window" class="lv-none muted">{{ t('logsExplorer.volume.unavailable') }}</div>
+    <div v-else-if="!window" class="lv-none muted" role="alert">
+      <span>{{ t('logsExplorer.volume.unavailable') }}</span>
+      <UiButton variant="secondary" size="sm" @click="$emit('retry')">{{
+        t('common.retry')
+      }}</UiButton>
+    </div>
     <div v-else class="lv-body" :class="{ 'is-stale': pending }" :aria-busy="pending || undefined">
       <div class="lv-y mono" aria-hidden="true">
         <span v-for="tick in yTicks" :key="tick" :style="{ bottom: pct(tick) }">{{
@@ -268,8 +274,10 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
   border-radius: 3px 3px 0 0;
 }
 .lv-none {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   height: 138px;
   font-size: 12.5px;
 }
@@ -278,9 +286,13 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: 116px 22px;
   column-gap: 8px;
+}
+.lv-total,
+.lv-legend,
+.lv-body {
   transition: opacity 0.15s;
 }
-.lv-body.is-stale {
+.is-stale {
   opacity: 0.5;
 }
 .lv-y {
@@ -430,6 +442,8 @@ const SKELETON_BARS = Array.from({ length: 48 }, (_, i) => 22 + ((i * 37) % 11) 
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .lv-total,
+  .lv-legend,
   .lv-body {
     transition: none;
   }
