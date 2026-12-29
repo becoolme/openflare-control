@@ -357,6 +357,9 @@ const hostSchema = z
     node: z.string().min(1).max(128),
     sampledAtMs: z.number().int().nonnegative(),
     cpuUsageRatio: z.number().min(0).max(1).optional(),
+    // Online logical CPUs of the machine. Planes before this field reject it;
+    // the runtime then resends the report without it.
+    cpuCount: z.number().int().positive().optional(),
     memTotalBytes: count.optional(),
     memAvailableBytes: count.optional(),
     load1: z.number().min(0).optional(),

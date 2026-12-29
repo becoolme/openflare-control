@@ -226,7 +226,21 @@ const BYTE_UNITS = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB']
 export function formatBytes(bytes: NumericInput): string {
   const n = toNumber(bytes)
   if (n === null) return DASH
-  if (Math.abs(n) < 1024) return formatNumber(n, { maximumFractionDigits: 2 }) + ' B'
+  const { value, unit } = scaleBytes(n)
+  return `${value} ${unit}`
+}
+
+/** `5.7e9` of `8.2e9` → `5.3 / 7.6 GiB`; both units when they differ. */
+export function formatBytesOf(used: number, total: number): string {
+  const u = scaleBytes(used)
+  const t = scaleBytes(total)
+  return `${u.unit === t.unit ? u.value : `${u.value} ${u.unit}`} / ${t.value} ${t.unit}`
+}
+
+function scaleBytes(n: number): { value: string; unit: string } {
+  if (Math.abs(n) < 1024) {
+    return { value: formatNumber(n, { maximumFractionDigits: 2 }), unit: 'B' }
+  }
   let v = n
   let i = -1
   // promote when rounding would print e.g. "1024.0 KiB"
@@ -234,9 +248,10 @@ export function formatBytes(bytes: NumericInput): string {
     v /= 1024
     i++
   }
-  return (
-    formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' ' + BYTE_UNITS[i]
-  )
+  return {
+    value: formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    unit: BYTE_UNITS[i]!,
+  }
 }
 
 /** `2048` → `2,048 bytes`, with the unit pluralized by the active locale. */

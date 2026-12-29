@@ -3542,6 +3542,8 @@ export const en = {
   'hosts.diskPerMount': 'Disk (per mount)',
 
   'hosts.cpu': 'CPU',
+  'hosts.cores.one': '{count} core',
+  'hosts.cores.many': '{count} cores',
 
   'doList.eyebrow': 'Storage & Databases',
   'doList.title': 'Durable Objects',

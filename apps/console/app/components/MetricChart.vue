@@ -19,6 +19,9 @@ interface ChartSeries {
   label: string
   points: ChartPoint[]
   dashed?: boolean
+  /** Absolute figure behind the value at `t` (e.g. `5.3 / 7.6 GiB` for a
+   *  ratio); '' when unknown, which shows the value alone. */
+  detail?: (p: { t: number; v: number }) => string
 }
 const { t } = useI18n()
 const props = defineProps<{
@@ -40,6 +43,12 @@ const COLORS = [
   'var(--sky)',
 ]
 const fmt = (v: number) => (props.format ? props.format(v) : formatNumber(v))
+
+/** The formatted value, plus the series' absolute figure when it has one. */
+const reading = (s: Pick<ChartSeries, 'detail'>, p: { t: number; v: number }) => {
+  const detail = s.detail?.(p)
+  return detail ? `${fmt(p.v)} · ${detail}` : fmt(p.v)
+}
 
 const sampled = computed(() => props.series.flatMap((s) => s.points.filter((p) => p.v !== null)))
 const hasData = computed(() => sampled.value.length > 0)
@@ -119,11 +128,13 @@ function smooth(run: ChartPoint[]): string {
 const shaped = computed(() =>
   props.series.map((s, i) => {
     const r = runs(s.points.filter(visible))
+    const last = [...s.points].reverse().find((p) => p.v !== null)
     return {
       label: s.label,
       dashed: s.dashed === true,
       color: COLORS[i % COLORS.length]!,
       points: s.points,
+      detail: s.detail,
       d: r
         .filter((run) => run.length > 1)
         .map(smooth)
@@ -137,7 +148,7 @@ const shaped = computed(() =>
         )
         .join(' '),
       dots: r.filter((run) => run.length === 1).map((run) => run[0]!),
-      last: [...s.points].reverse().find((p) => p.v !== null)?.v ?? null,
+      last: last ? reading(s, { t: last.t, v: last.v as number }) : null,
     }
   })
 )
@@ -214,12 +225,16 @@ function onKeydown(event: KeyboardEvent) {
 const hover = computed(() => {
   const t = hoverT.value
   if (t === null) return null
-  const rows = shaped.value.map((s) => ({
-    label: s.label,
-    color: s.color,
-    dashed: s.dashed,
-    v: s.points.find((p) => p.t === t)?.v ?? null,
-  }))
+  const rows = shaped.value.map((s) => {
+    const v = s.points.find((p) => p.t === t)?.v ?? null
+    return {
+      label: s.label,
+      color: s.color,
+      dashed: s.dashed,
+      v,
+      text: v === null ? null : reading(s, { t, v }),
+    }
+  })
   const pct = (x(t) / W) * 100
   return { t, rows, pct, flip: pct > 60 }
 })
@@ -227,7 +242,7 @@ const bucketText = computed(() => {
   const current = hover.value
   if (!keyboardInspect.value || !current) return ''
   const values = current.rows
-    .map((row) => `${row.label}: ${row.v === null ? t('chart.noSample') : fmt(row.v)}`)
+    .map((row) => `${row.label}: ${row.text ?? t('chart.noSample')}`)
     .join('; ')
   return `${when(current.t)} — ${values}`
 })
@@ -240,7 +255,7 @@ const bucketText = computed(() => {
       <ul class="mc-legend">
         <li v-for="s in shaped" :key="s.label">
           <i :style="{ background: s.color }" :class="{ dashed: s.dashed }" />{{ s.label }}
-          <span v-if="s.last !== null" class="mono mc-last">{{ fmt(s.last) }}</span>
+          <span v-if="s.last !== null" class="mono mc-last">{{ s.last }}</span>
         </li>
       </ul>
     </header>
@@ -335,7 +350,7 @@ const bucketText = computed(() => {
           <div v-for="r in hover.rows" :key="r.label" class="mc-tip-r">
             <i :style="{ background: r.color }" :class="{ dashed: r.dashed }" />
             <span class="mc-tip-l">{{ r.label }}</span>
-            <span class="mono">{{ r.v === null ? '—' : fmt(r.v) }}</span>
+            <span class="mono">{{ r.text ?? '—' }}</span>
           </div>
         </div>
       </template>

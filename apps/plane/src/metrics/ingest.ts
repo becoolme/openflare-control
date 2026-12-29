@@ -254,6 +254,7 @@ function hostPoints(report: CellReport, now: number): Point[] {
   const out = new Points(Math.min(host.sampledAtMs, now + MAX_CLOCK_SKEW_MS))
   const labels = { cell: report.cellId, node: host.node || report.cellId }
   out.add('cpu_usage_ratio', 'gauge', labels, host.cpuUsageRatio)
+  out.add('cpu_count', 'gauge', labels, host.cpuCount)
   out.add('mem_total_bytes', 'gauge', labels, host.memTotalBytes)
   out.add('mem_available_bytes', 'gauge', labels, host.memAvailableBytes)
   out.add('load1', 'gauge', labels, host.load1)

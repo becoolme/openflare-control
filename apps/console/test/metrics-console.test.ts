@@ -429,6 +429,92 @@ describe('hosts page', () => {
     expect(hostMetrics.mock.calls.at(-1)![0]).toMatchObject({ node: 'plane' })
   })
 
+  describe('machine capacity', () => {
+    const GiB = 1024 ** 3
+    const series = (
+      metric: string,
+      vals: (number | null)[],
+      labels: Record<string, string> = {}
+    ) => ({ metric, labels: { cell: 'c1', node: 'cell-1', ...labels }, points: pts(vals) })
+    const mountHosts = async (list: ReturnType<typeof series>[], nodes = ['cell-1']) => {
+      hostMetrics.mockResolvedValue({ nodes, series: list })
+      const w = mount(HostsPage, { global })
+      await flushPromises()
+      return w
+    }
+    const legend = (w: Awaited<ReturnType<typeof mountHosts>>, chart: string) =>
+      w.findAll(`[data-chart="${chart}"] .mc-legend li`).map((li) => li.text())
+
+    it('names the cores, memory and each disk behind the percentages', async () => {
+      const w = await mountHosts([
+        series('cpu_usage_ratio', [0.1, 0.2, 0.35]),
+        series('cpu_count', [4, 4, 4]),
+        series('mem_used_ratio', [0.5, 0.5, 0.7]),
+        series('mem_total_bytes', [7.6 * GiB, 7.6 * GiB, 7.6 * GiB]),
+        series('disk_used_ratio', [0.5, 0.5, 0.5], { mount: '/' }),
+        series('disk_used_ratio', [0.01, 0.01, 0.01], { mount: '/data' }),
+        // Listed in the other order: a disk takes its own mount's size.
+        series('disk_total_bytes', [10 * GiB, 10 * GiB, 10 * GiB], { mount: '/data' }),
+        series('disk_total_bytes', [75 * GiB, 75 * GiB, 75 * GiB], { mount: '/' }),
+      ])
+      expect(legend(w, 'cpu')).toEqual(['CPU 35.0% · 4 cores'])
+      expect(legend(w, 'memory')).toEqual(['Memory 70.0% · 5.3 / 7.6 GiB'])
+      expect(legend(w, 'disk')).toEqual([
+        '/ 50.0% · 37.5 / 75.0 GiB',
+        '/data 1.0% · 102.4 MiB / 10.0 GiB',
+      ])
+    })
+
+    it('shows the size sampled with each point, and the percentage alone without one', async () => {
+      const w = await mountHosts([
+        series('cpu_usage_ratio', [0.1, 0.2, 0.35]),
+        series('cpu_count', [null, 1, 2]),
+      ])
+      const plot = w.get('[data-chart="cpu"] [data-plot]')
+      const at = async (key: string) => {
+        await plot.trigger('keydown', { key })
+        return [
+          w.get('[data-chart="cpu"] [data-tooltip] .mc-tip-r .mono').text(),
+          w.get('[data-chart="cpu"] [aria-live]').text().split(' — ')[1],
+        ]
+      }
+      expect(await at('End')).toEqual(['35.0% · 2 cores', 'CPU: 35.0% · 2 cores'])
+      expect(await at('ArrowLeft')).toEqual(['20.0% · 1 core', 'CPU: 20.0% · 1 core'])
+      expect(await at('Home')).toEqual(['10.0%', 'CPU: 10.0%'])
+    })
+
+    it('keeps the bare percentage for hosts and samples without a usable total', async () => {
+      const w = await mountHosts([
+        series('cpu_usage_ratio', [0.1, 0.2, 0.35]),
+        series('mem_used_ratio', [0.5, 0.5, 0.7]),
+        series('mem_total_bytes', [0, 0, 0]),
+        series('disk_used_ratio', [0.5, 0.5, 0.5], { mount: '/' }),
+        // Another cell's disk under the same node name is not this one's size.
+        series('disk_total_bytes', [GiB, GiB, GiB], { mount: '/', cell: 'c2' }),
+      ])
+      expect(legend(w, 'cpu')).toEqual(['CPU 35.0%'])
+      expect(legend(w, 'memory')).toEqual(['Memory 70.0%'])
+      expect(legend(w, 'disk')).toEqual(['/ 50.0%'])
+      expect(w.text()).not.toContain('NaN')
+    })
+
+    it('uses the size of the host that is picked', async () => {
+      const w = await mountHosts(
+        [
+          series('cpu_usage_ratio', [0.1, 0.1, 0.1]),
+          series('cpu_count', [4, 4, 4]),
+          series('cpu_usage_ratio', [0.2, 0.2, 0.2], { cell: 'c2', node: 'cell-2' }),
+          series('cpu_count', [16, 16, 16], { cell: 'c2', node: 'cell-2' }),
+        ],
+        ['cell-1', 'cell-2']
+      )
+      expect(legend(w, 'cpu')).toEqual(['CPU 10.0% · 4 cores'])
+      await w.get('select[aria-label="Host"]').setValue('cell-2')
+      await flushPromises()
+      expect(legend(w, 'cpu')).toEqual(['CPU 20.0% · 16 cores'])
+    })
+  })
+
   it('shows the plane error instead of charts when the request fails', async () => {
     hostMetrics.mockRejectedValue(new Error('boom'))
     const w = mount(HostsPage, { global })

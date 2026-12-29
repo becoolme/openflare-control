@@ -77,7 +77,9 @@ The plane samples its own append-only tables and every scheduled job into the
   interval.
 
 `GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
-disk usage, so a table that only grows or a job whose duration climbs toward
+disk usage and the machine's capacity (`cpu_count`, `mem_total_bytes`, and
+`disk_total_bytes` per mount; a host that never reported one simply has no such
+series), so a table that only grows or a job whose duration climbs toward
 its cadence is visible before it turns into an incident. Operator API keys
 with `observability:read` may read it; members and worker tokens cannot.
 

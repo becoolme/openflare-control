@@ -3362,6 +3362,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hosts.diskPerMount': '磁盘（按挂载点）',
 
   'hosts.cpu': 'CPU',
+  'hosts.cores.one': '{count} 核',
+  'hosts.cores.many': '{count} 核',
 
   'doList.eyebrow': '存储与数据库',
   'doList.title': 'Durable Objects',

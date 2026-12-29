@@ -3363,6 +3363,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'hosts.diskPerMount': '磁碟（按掛載點）',
 
   'hosts.cpu': 'CPU',
+  'hosts.cores.one': '{count} 核心',
+  'hosts.cores.many': '{count} 核心',
 
   'doList.eyebrow': '儲存與資料庫',
   'doList.title': 'Durable Objects',

@@ -77,6 +77,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     const stored = deps.metrics.query('host', {
       metric: [
         'cpu_usage_ratio',
+        'cpu_count',
         'load1',
         'mem_total_bytes',
         'mem_available_bytes',
@@ -107,6 +108,11 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     const diskFree = pick('disk_free_bytes')
     const series: Series[] = [
       ...pick('cpu_usage_ratio'),
+      // Capacity next to each ratio, so a reader can show absolute usage
+      // (ratio x total). Absent for samples that never recorded it.
+      ...pick('cpu_count'),
+      ...pick('mem_total_bytes'),
+      ...pick('disk_total_bytes'),
       ...pick('mem_total_bytes').map((s) =>
         ratioSeries('mem_used_ratio', s, find(memAvailable, s), (t, a) => 1 - a / t)
       ),
