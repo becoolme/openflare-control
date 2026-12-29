@@ -5579,6 +5579,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2Objects.delete.folderNone': '没有对象位于 {folder} 下。',
   'r2Objects.delete.folderCappedHint': '该文件夹包含更多对象；请再次运行删除以处理其余对象。',
   'r2Objects.delete.andMore': '…另外还有 {count} 个',
+  'r2Objects.delete.folderPrefixAria': '文件夹前缀',
   'r2Objects.delete.permanentHint': '此操作会永久删除这些对象，且无法撤销。',
   'r2Objects.delete.permanentHintOne': '此操作会永久删除该对象，且无法撤销。',
   'r2Objects.deleteBucketBody': '删除此存储桶及其所有对象。此操作无法撤销。',

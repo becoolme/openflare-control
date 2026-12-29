@@ -223,6 +223,9 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
     const h = el as HTMLElement
     if (!h.innerText?.trim()) continue
     const cs = getComputedStyle(el)
+    // Screen-reader-only text (.sr-only) is clipped to a 1px box on purpose.
+    if (h.clientWidth <= 1 && h.clientHeight <= 1 && (cs.clip !== 'auto' || cs.clipPath !== 'none'))
+      continue
     if (cs.textOverflow === 'ellipsis' || cs.webkitLineClamp !== 'none') continue
     // A descendant that ellipsizes is handling the overflow itself.
     if ([...el.querySelectorAll('*')].some((c) => getComputedStyle(c).textOverflow === 'ellipsis'))

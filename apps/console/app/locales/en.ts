@@ -5885,6 +5885,7 @@ export const en = {
   'r2Objects.delete.folderCappedHint':
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
+  'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
   'r2Objects.delete.permanentHintOne': 'This permanently deletes the object; it cannot be undone.',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',

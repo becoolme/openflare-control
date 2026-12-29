@@ -1909,6 +1909,7 @@ const publicObjectLinks = computed(() => {
               class="inp mono"
               autocomplete="off"
               spellcheck="false"
+              :aria-label="t('r2Objects.delete.folderPrefixAria')"
               @keydown.enter="submitDelete"
             />
           </UiField>
