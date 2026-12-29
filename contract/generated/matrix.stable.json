@@ -9144,8 +9144,10 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellUpgradeInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/nodeUpgrade.e2e.test.ts exercises version validation, capability refusal, single-pending admission and op creation.",
+          "evidence": "Production schema cellUpgradeInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/nodeUpgrade.e2e.test.ts exercises version validation, capability refusal, single-pending admission, LOST refusal, ifStatus generation preconditions, idempotent replay and op creation.",
           "fields": [
+            "ifStatus.generation",
+            "ifStatus.status",
             "version"
           ],
           "io": "body",

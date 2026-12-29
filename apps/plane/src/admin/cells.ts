@@ -76,16 +76,17 @@ export const cellEndpointsInput = z
   .object({ endpoints: z.array(z.string().min(1).max(300)).min(1).max(8) })
   .strict()
 
+const cellStatusPrecondition = z
+  .object({
+    status: z.enum(['ACTIVE', 'DRAINING']),
+    generation: z.number().int().min(1),
+  })
+  .strict()
+
 export const cellStatusInput = z
   .object({
     status: z.enum(['ACTIVE', 'DRAINING']),
-    ifStatus: z
-      .object({
-        status: z.enum(['ACTIVE', 'DRAINING']),
-        generation: z.number().int().min(1),
-      })
-      .strict()
-      .optional(),
+    ifStatus: cellStatusPrecondition.optional(),
   })
   .strict()
 
@@ -106,7 +107,12 @@ export const CELL_LOST_FENCE_FUTURE_SKEW_MS = 5_000
 
 const releaseVersion = z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN)
 
-export const cellUpgradeInput = z.object({ version: releaseVersion }).strict()
+export const cellUpgradeInput = z
+  .object({
+    version: releaseVersion,
+    ifStatus: cellStatusPrecondition.optional(),
+  })
+  .strict()
 
 function mapLatestNodeUpgrade(row: Record<string, unknown> | null | undefined) {
   if (!row) return null
@@ -584,8 +590,13 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   // the resulting NODE_UPGRADE cell op, verifies the target release evidence
   // and performs the rollback-safe recreate locally. Admission is deliberately
   // strict: only the currently running plane version may be targeted, the
-  // cell must have reported the node-updater capability, and at most one node
-  // upgrade may be pending per cell.
+  // cell must not be LOST, the cell must have reported the node-updater
+  // capability, and at most one node upgrade may be pending per cell. A
+  // retained Idempotency-Key replay returns the original op before these
+  // fresh-admission checks, so a retried response can never enqueue twice.
+  // Callers relying on an observed lifecycle state (for example a specific
+  // DRAINING generation) may pin it with `ifStatus`; the check runs under the
+  // same cell row lock as insertion.
   app.post('/api/v1/cells/:cellId/upgrade', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
@@ -615,7 +626,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const op = await withTransaction(deps, async (db) => {
       const [state] = await rows(
         db,
-        'select capabilities from plane_cells where cell_id=$1 for update',
+        'select status, status_generation, capabilities from plane_cells where cell_id=$1 for update',
         [cell]
       )
       if (!state) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
@@ -639,6 +650,25 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             )
           return { id: String(previous.id), seq: Number(previous.seq) }
         }
+      }
+      const status = String(state.status)
+      if (status === 'LOST') {
+        throw new OfControlError(
+          409,
+          `Cell ${cell} is lost: node upgrades are refused until it is activated again`,
+          'OF_CELL_LOST'
+        )
+      }
+      if (
+        body.ifStatus &&
+        (body.ifStatus.status !== status ||
+          body.ifStatus.generation !== Number(state.status_generation))
+      ) {
+        throw new OfControlError(
+          409,
+          'Cell status changed since it was read',
+          'OF_CELL_STATUS_CHANGED'
+        )
       }
       const [active] = await rows(
         db,

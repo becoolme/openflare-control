@@ -67,6 +67,7 @@ maybe('remote node upgrade e2e', () => {
     if (previousVersion === undefined) delete process.env.OPENFLARE_VERSION
     else process.env.OPENFLARE_VERSION = previousVersion
     await pool.query('delete from plane_cell_ops where cell_id=$1', [cell])
+    await pool.query('delete from plane_publications where cell_id=$1', [cell])
     await pool.query('delete from plane_workers where cluster_id=$1', [cell])
     await pool.query('delete from plane_cells where cell_id=$1', [cell])
     await pool.query('delete from plane_teams where team_id=$1', [team])
@@ -93,6 +94,21 @@ maybe('remote node upgrade e2e', () => {
       cell,
       JSON.stringify({ cron: true, assets: true, ...capabilities }),
     ])
+  }
+
+  async function nodeUpgradeRowCounts(): Promise<{ total: number; pending: number }> {
+    const { rows } = await pool.query(
+      `select count(*)::int as total,
+              count(*) filter (where status='PENDING')::int as pending
+         from plane_cell_ops
+        where cell_id=$1 and kind='NODE_UPGRADE'`,
+      [cell]
+    )
+    return { total: Number(rows[0].total), pending: Number(rows[0].pending) }
+  }
+
+  async function clearNodeUpgrades(): Promise<void> {
+    await pool.query(`delete from plane_cell_ops where cell_id=$1 and kind='NODE_UPGRADE'`, [cell])
   }
 
   it('lists version skew and refuses non-node-updater or mismatched-version upgrades', async () => {
@@ -233,5 +249,159 @@ maybe('remote node upgrade e2e', () => {
     expect(detail.body.data.capabilities.cron).toBe(false)
     expect(detail.body.data.capabilities.nodeUpdater).toBe(true)
     expect(detail.body.data.trainVersion).toBe('v2.1.0')
+  })
+
+  it('refuses fresh upgrades on a LOST cell and creates no work on readmission', async () => {
+    await setCapabilities({ nodeUpdater: true, trainVersion: 'v2.1.0' })
+    await clearNodeUpgrades()
+    expect((await call('PUT', `${base}/status`, { status: 'ACTIVE' })).status).toBe(200)
+    const declared = await call('POST', `${base}/declare-lost`, {
+      expectLastPollBefore: '1970-01-01T00:00:00.000Z',
+      reason: 'node upgrade guard test',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+
+    const rejected = await call(
+      'POST',
+      `${base}/upgrade`,
+      { version: PLANE_VERSION },
+      `lost-fresh-${suffix}`
+    )
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('OF_CELL_LOST')
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 0, pending: 0 })
+
+    const readmitted = await call('PUT', `${base}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 0, pending: 0 })
+  })
+
+  it('replays a retained Idempotency-Key without enqueueing a duplicate after a lost response or status change', async () => {
+    await setCapabilities({ nodeUpdater: true, trainVersion: 'v2.1.0' })
+    await clearNodeUpgrades()
+    expect((await call('PUT', `${base}/status`, { status: 'ACTIVE' })).status).toBe(200)
+    const active = await call('GET', base)
+    const activeGeneration = active.body.data.statusGeneration as number
+    const key = `replay-key-${suffix}`
+    const body = {
+      version: PLANE_VERSION,
+      ifStatus: { status: 'ACTIVE', generation: activeGeneration },
+    }
+    const accepted = await call('POST', `${base}/upgrade`, body, key)
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(202)
+    const opId = accepted.body.data.opId as string
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+
+    // Simulate a lost response: retrying the same key returns the same op and
+    // leaves the database row count unchanged.
+    const replayed = await call('POST', `${base}/upgrade`, body, key)
+    expect(replayed.status).toBe(202)
+    expect(replayed.body.data.opId).toBe(opId)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+
+    // Once the cell is lost the retained key still replays the original op,
+    // while a fresh key is refused and cannot enqueue more work.
+    const declared = await call('POST', `${base}/declare-lost`, {
+      expectLastPollBefore: '1970-01-01T00:00:00.000Z',
+      reason: 'replay guard test',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+    const replayAfterLoss = await call('POST', `${base}/upgrade`, body, key)
+    expect(replayAfterLoss.status).toBe(202)
+    expect(replayAfterLoss.body.data.opId).toBe(opId)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+
+    const freshAfterLoss = await call(
+      'POST',
+      `${base}/upgrade`,
+      { version: PLANE_VERSION },
+      `fresh-after-loss-${suffix}`
+    )
+    expect(freshAfterLoss.status).toBe(409)
+    expect(freshAfterLoss.body.error.code).toBe('OF_CELL_LOST')
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+  })
+
+  it('enforces the ifStatus generation precondition while preserving manual upgrades', async () => {
+    await setCapabilities({ nodeUpdater: true, trainVersion: 'v2.1.0' })
+    await clearNodeUpgrades()
+    const restored = await call('PUT', `${base}/status`, { status: 'ACTIVE' })
+    expect(restored.status).toBe(200)
+    const active = await call('GET', base)
+    const activeGeneration = active.body.data.statusGeneration as number
+
+    const drained = await call('PUT', `${base}/status`, { status: 'DRAINING' })
+    expect(drained.status).toBe(200)
+    const firstDrainGeneration = drained.body.data.statusGeneration as number
+    expect(firstDrainGeneration).toBeGreaterThan(activeGeneration)
+
+    const staleStatus = await call(
+      'POST',
+      `${base}/upgrade`,
+      {
+        version: PLANE_VERSION,
+        ifStatus: { status: 'ACTIVE', generation: activeGeneration },
+      },
+      `stale-status-${suffix}`
+    )
+    expect(staleStatus.status).toBe(409)
+    expect(staleStatus.body.error.code).toBe('OF_CELL_STATUS_CHANGED')
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 0, pending: 0 })
+
+    const staleGeneration = await call(
+      'POST',
+      `${base}/upgrade`,
+      {
+        version: PLANE_VERSION,
+        ifStatus: { status: 'DRAINING', generation: activeGeneration },
+      },
+      `stale-generation-${suffix}`
+    )
+    expect(staleGeneration.status).toBe(409)
+    expect(staleGeneration.body.error.code).toBe('OF_CELL_STATUS_CHANGED')
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 0, pending: 0 })
+
+    const manual = await call(
+      'POST',
+      `${base}/upgrade`,
+      { version: PLANE_VERSION },
+      `manual-draining-${suffix}`
+    )
+    expect(manual.status, JSON.stringify(manual.body)).toBe(202)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+    await clearNodeUpgrades()
+
+    expect((await call('PUT', `${base}/status`, { status: 'ACTIVE' })).status).toBe(200)
+    const drainedAgain = await call('PUT', `${base}/status`, { status: 'DRAINING' })
+    expect(drainedAgain.status).toBe(200)
+    const secondDrainGeneration = drainedAgain.body.data.statusGeneration as number
+    expect(secondDrainGeneration).toBeGreaterThan(firstDrainGeneration)
+
+    // Returning to the same status string with a newer generation still
+    // rejects the old DRAINING generation.
+    const staleCycle = await call(
+      'POST',
+      `${base}/upgrade`,
+      {
+        version: PLANE_VERSION,
+        ifStatus: { status: 'DRAINING', generation: firstDrainGeneration },
+      },
+      `stale-drain-cycle-${suffix}`
+    )
+    expect(staleCycle.status).toBe(409)
+    expect(staleCycle.body.error.code).toBe('OF_CELL_STATUS_CHANGED')
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 0, pending: 0 })
+
+    const guarded = await call(
+      'POST',
+      `${base}/upgrade`,
+      {
+        version: PLANE_VERSION,
+        ifStatus: { status: 'DRAINING', generation: secondDrainGeneration },
+      },
+      `guarded-draining-${suffix}`
+    )
+    expect(guarded.status, JSON.stringify(guarded.body)).toBe(202)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
   })
 })

@@ -63,10 +63,26 @@ POST /api/v1/cells/<cell-id>/upgrade
 { "version": "vX.Y.Z" }
 ```
 
-The call needs `cells:write` and is audited. It is refused unless the plane
-itself runs that exact release version, the cell reports `nodeUpdater`, and no
-other node upgrade is pending on the cell. It enqueues one `NODE_UPGRADE` cell
-op carrying only the target version; progress is read through the normal cell
+The call needs `cells:write` and is audited. A fresh upgrade is refused with
+`409 OF_CELL_LOST` while the cell is `LOST`. It is also refused unless the
+plane itself runs that exact release version, the cell reports `nodeUpdater`,
+and no other node upgrade is pending on the cell. Intentional manual upgrades
+may omit any status condition and remain allowed on `ACTIVE` and `DRAINING`
+cells. Callers whose upgrade relies on observing a specific lifecycle state,
+for example a `DRAINING` cell at a particular `statusGeneration`, add an
+`ifStatus` precondition:
+
+```json
+{ "version": "vX.Y.Z", "ifStatus": { "status": "DRAINING", "generation": 12 } }
+```
+
+The status and generation are compared with the cell row under the same lock
+as insertion; a stale observation — including an old `DRAINING` generation
+after the cell returned to `ACTIVE` and drained again — is refused with
+`409 OF_CELL_STATUS_CHANGED`. A retained `Idempotency-Key` replay returns the
+original operation before the status checks, so retrying a lost response is
+safe and never enqueues a second op. It enqueues one `NODE_UPGRADE` cell op
+carrying only the target version; progress is read through the normal cell
 op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`). The console Cells
 list shows each node's `trainVersion`, its latest upgrade result and an
 "Upgrade to vX" action targeting the plane's running version.
