@@ -69,7 +69,7 @@ const { t } = useI18n()
 const { copy } = useCopy()
 const route = useRoute()
 const router = useRouter()
-const { activeTeam } = useTeamSelection()
+const { activeTeam, resolving: teamResolving } = useTeamSelection()
 
 const keys = [
   'view',
@@ -163,8 +163,10 @@ const invocations = ref<InvocationRow[]>([])
 const nextCursor = ref<string | null>(null)
 const invocationCursor = ref<string | null>(null)
 const stats = ref<StatsBucket[]>([])
-/** Time axis of the loaded `stats`; null until the first response arrives. */
+/** Time axis of the loaded `stats`; null when no loaded chart matches the
+ *  current filters. */
 const statsWindow = ref<LogVolumeWindow | null>(null)
+const statsPending = ref(false)
 const fieldKeys = ref<string[]>([])
 const fieldsState = ref<'pending' | 'ready' | 'error'>('pending')
 const pending = ref(false)
@@ -181,6 +183,7 @@ let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 /* Sequence guards: a slow response for an older filter (or an older drawer
  * invocation) must never overwrite the rows for the current selection. */
 let requestSeq = 0
+let statsSeq = 0
 let drawerSeq = 0
 let fieldsSeq = 0
 const drawerPanel = ref<HTMLElement | null>(null)
@@ -201,7 +204,15 @@ const boundMs = (raw: string | null) => {
   const ms = /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw)
   return Number.isFinite(ms) ? ms : null
 }
-async function load() {
+/** The rows and the chart settle on their own: the chart reads the whole window
+ *  and can take far longer than one page. The plane runs log reads one at a
+ *  time, so the rows get a head start; otherwise they could queue behind the
+ *  chart. The wait is bounded, so slow rows do not hold the chart back. */
+const ROWS_HEAD_START_MS = 100
+function load() {
+  void loadStats(loadRows())
+}
+async function loadRows() {
   const seq = ++requestSeq
   const snapshotParams = params.value
   const snapshotView = view.value
@@ -210,34 +221,19 @@ async function load() {
   loadingMore.value = false
   loadMoreError.value = ''
   try {
-    // Fetch the page and the histogram concurrently, but assign them only
-    // after both settle, so a partial failure cannot leave new rows beside
-    // the previous filter's stats (or vice versa); on any failure the
-    // previous results stay untouched.
     const p = new URLSearchParams(snapshotParams)
     p.set('limit', snapshotView === 'events' ? '200' : '100')
-    const pageFetch: Promise<LogPageResult> =
-      snapshotView === 'events'
-        ? consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
-            `/api/v1/observability/logs?${p}`
-          ).then((data) => ({ view: 'events' as const, rows: data.logs, cursor: data.nextCursor }))
-        : consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
-            `/api/v1/observability/invocations?${p}`
-          ).then((data) => ({
-            view: 'invocations' as const,
-            rows: data.invocations,
-            cursor: data.nextCursor,
-          }))
-    const sp = new URLSearchParams(snapshotParams)
-    sp.set('groupBy', 'level')
-    const sinceMs = boundMs(sp.get('since')) ?? Date.now() - 3_600_000
-    const untilMs = boundMs(sp.get('until')) ?? Date.now()
-    const intervalMs = logVolumeInterval(sinceMs, untilMs)
-    sp.set('interval', String(intervalMs))
-    const statsFetch = consoleApi<{ buckets: StatsBucket[] }>(
-      `/api/v1/observability/logs/stats?${sp}`
-    )
-    const [page, st] = await Promise.all([pageFetch, statsFetch])
+    const page: LogPageResult = await (snapshotView === 'events'
+      ? consoleApi<{ logs: LogRow[]; nextCursor: string | null }>(
+          `/api/v1/observability/logs?${p}`
+        ).then((data) => ({ view: 'events' as const, rows: data.logs, cursor: data.nextCursor }))
+      : consoleApi<{ invocations: InvocationRow[]; nextCursor: string | null }>(
+          `/api/v1/observability/invocations?${p}`
+        ).then((data) => ({
+          view: 'invocations' as const,
+          rows: data.invocations,
+          cursor: data.nextCursor,
+        })))
     if (seq !== requestSeq) return
     if (page.view === 'events') {
       logs.value = page.rows
@@ -246,14 +242,49 @@ async function load() {
       invocations.value = page.rows
       invocationCursor.value = page.cursor
     }
-    stats.value = st.buckets
-    statsWindow.value = { sinceMs, untilMs, intervalMs }
     error.value = ''
   } catch (e) {
     // Keep any already-loaded rows visible; the banner marks them stale.
     if (seq === requestSeq) error.value = e instanceof Error ? e.message : String(e)
   } finally {
     if (seq === requestSeq) pending.value = false
+  }
+}
+/** Filters of the chart on screen, without the default window's clock. */
+let statsFilters = ''
+async function loadStats(rows?: Promise<void>) {
+  const seq = ++statsSeq
+  const filters = filterParams.value
+  // The rows may arrive first. A chart of other filters must not stand beside
+  // them; one of the same filters stays, dimmed, until its refresh arrives.
+  if (filters !== statsFilters) statsWindow.value = null
+  statsPending.value = true
+  // The team is about to change the filters; this chart would be thrown away
+  // after holding up the rows of the real one.
+  if (teamResolving.value && !props.lockedWorkerId) return
+  if (rows) {
+    await Promise.race([rows, new Promise((done) => setTimeout(done, ROWS_HEAD_START_MS))])
+    if (seq !== statsSeq) return
+  }
+  const p = new URLSearchParams(params.value)
+  p.set('groupBy', 'level')
+  const sinceMs = boundMs(p.get('since')) ?? Date.now() - 3_600_000
+  const untilMs = boundMs(p.get('until')) ?? Date.now()
+  const intervalMs = logVolumeInterval(sinceMs, untilMs)
+  p.set('interval', String(intervalMs))
+  try {
+    const data = await consoleApi<{ buckets: StatsBucket[] }>(
+      `/api/v1/observability/logs/stats?${p}`
+    )
+    if (seq !== statsSeq) return
+    stats.value = data.buckets
+    statsWindow.value = { sinceMs, untilMs, intervalMs }
+    statsFilters = filters
+  } catch {
+    // The chart shows that it is unavailable, with its own Retry.
+    if (seq === statsSeq) statsWindow.value = null
+  } finally {
+    if (seq === statsSeq) statsPending.value = false
   }
 }
 async function loadMore() {
@@ -400,7 +431,11 @@ watch(
   },
   { immediate: true }
 )
-watch([params, view], () => void load(), { immediate: true })
+watch([params, view], load, { immediate: true })
+// Without any team the filters stay as they are, so nothing else starts it.
+watch(teamResolving, (resolving) => {
+  if (!resolving && !activeTeam.value) void loadStats()
+})
 
 /* The drawer is a right-hand panel, not the centered UiDialog shell, so it
  * replicates that dialog's focus handling: remember the opener, focus the
@@ -467,6 +502,7 @@ onMounted(() => {
 watch([activeTeam, () => props.lockedWorkerId], () => void loadFields())
 onBeforeUnmount(() => {
   ++requestSeq
+  ++statsSeq
   ++drawerSeq
   ++fieldsSeq
   restoreDrawerFocus()
@@ -859,7 +895,12 @@ const timelineMetaOf = (row: LogRow) => {
       {{ t('logsExplorer.defaultWindowHint') }}
     </p>
 
-    <LogVolumeChart :buckets="stats" :window="statsWindow" :pending="pending" />
+    <LogVolumeChart
+      :buckets="stats"
+      :window="statsWindow"
+      :pending="statsPending"
+      @retry="loadStats()"
+    />
 
     <div class="logs-layout">
       <section class="card" style="padding: 0; min-width: 0">
