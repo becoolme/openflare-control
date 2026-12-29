@@ -32,6 +32,10 @@ services:
       # generates it; re-running it backfills older .env files).
       OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       OF_CACHE_UPPER_URL: ${OF_CACHE_UPPER_URL:-}
+      # Optional private plane CA (install-node.sh --plane-ca): trusted in
+      # addition to the bundled public roots, never instead of them. Empty
+      # keeps the bundled roots only.
+      OF_TLS_EXTRA_CA_FILE: ${OF_TLS_EXTRA_CA_FILE:-}
     # The cell-router fleet reaches the ingress here — this is the one port
     # a node must expose. OF_BIND is required with no wildcard fallback:
     # the installer binds the one interface facing the management node
@@ -73,6 +77,7 @@ services:
       OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
       OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
+      OF_TLS_EXTRA_CA_FILE: ${OF_TLS_EXTRA_CA_FILE:-}
     volumes:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro

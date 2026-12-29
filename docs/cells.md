@@ -58,6 +58,12 @@ Run these steps from a checkout or release bundle of this repository.
    A wildcard ingress bind is refused unless the operator explicitly opts in,
    and even then the firewall is the only gate in front of the edge.
 
+   When the plane's TLS certificate is issued by a private CA, also pass
+   `--plane-ca <file>`: a PEM file holding the issuing CA certificate(s),
+   not the plane's own certificate and never a key. See
+   [Private plane CA](upgrades.md#private-plane-ca) for what it changes and
+   which runtime release it needs.
+
 3. Verify enrollment on the management plane. The Cells page lists the
    endpoints, then the health should become `healthy` once the first periodic
    reports arrive. `last report` is the newest telemetry sample; `stale`
