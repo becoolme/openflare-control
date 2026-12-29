@@ -628,7 +628,42 @@ export async function putObject(
   options?: S3TransportOptions,
   timeoutMs = 30_000
 ): Promise<{ etag: string | null }> {
-  const url = objectUrl(dest, key)
+  return putBytes(dest, objectUrl(dest, key), body, contentType, 'PutObject', options, timeoutMs)
+}
+
+/** Upload one part of a multipart upload the plane itself drives (the
+ * part body is signed, unlike the presigned parts a cell uploads). */
+export async function uploadPart(
+  dest: S3Destination,
+  key: string,
+  uploadId: string,
+  partNumber: number,
+  body: Uint8Array,
+  options?: S3TransportOptions,
+  timeoutMs = 5 * 60_000
+): Promise<S3Part> {
+  const { etag } = await putBytes(
+    dest,
+    objectUrl(dest, key, { partNumber: String(partNumber), uploadId }),
+    body,
+    'application/octet-stream',
+    'UploadPart',
+    options,
+    timeoutMs
+  )
+  if (!etag) throw new S3RequestError('S3 UploadPart returned no ETag', 0)
+  return { n: partNumber, etag }
+}
+
+async function putBytes(
+  dest: S3Destination,
+  url: string,
+  body: string | Uint8Array,
+  contentType: string,
+  op: string,
+  options: S3TransportOptions | undefined,
+  timeoutMs: number
+): Promise<{ etag: string | null }> {
   const signed = signRequest({
     method: 'PUT',
     url,
@@ -657,9 +692,9 @@ export async function putObject(
   }
   if (res.status < 200 || res.status >= 300) {
     const text = await readBoundedResponseText(res, 16 * 1024)
-    throw s3Error('PutObject', res.status, text)
+    throw s3Error(op, res.status, text)
   }
-  // PutObject success carries no XML the caller needs. Do not let a broken
+  // A PUT success carries no XML the caller needs. Do not let a broken
   // endpoint keep the batch open by streaming an unnecessary success body.
   await res.body?.cancel().catch(() => undefined)
   return { etag: res.headers.get('etag') }

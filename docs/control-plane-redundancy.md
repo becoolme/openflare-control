@@ -31,11 +31,11 @@ on separate [cell nodes](cells.md), not on the management node's built-in
 under the same API address, before its snapshot expires.
 
 Only one plane runs at a time. Running two planes against two databases
-would split the state. Bundles and static assets can live in a shared bucket
-([object store](operations.md#bundle-and-asset-object-store)); with
+would split the state. Bundles, static assets, Browser Run artifacts, D1
+transfer files and container uploads can live in a shared bucket
+([object store](operations.md#plane-object-store)); with
 `PLANE_OBJECT_STORE=s3` on both machines, `sync --blobs` has nothing to copy
-for them. Other plane files are still local, so two planes against one
-database are not supported yet.
+for them.
 
 ## Requirements
 
@@ -211,10 +211,10 @@ stopped until you reinstall or restore it.
 - Single-instance services stay single-instance: one plane, one console,
   one updater, one set of scheduled jobs. The standby is cold for those and
   starts them on promote.
-- Two planes at once (active-active) are not supported. Bundles and assets
-  can use a shared [object store](operations.md#bundle-and-asset-object-store),
-  but browser-run artifacts, D1 transfer artifacts and container uploads are
-  still local to one plane.
+- Two planes at once (active-active) are not supported by this procedure,
+  which keeps one plane per database. With a shared
+  [object store](operations.md#plane-object-store) no plane file is local to
+  one machine any more.
 - The built-in `local` cell on the management node is not replicated.
 - `--primary local` runs the "remote" side on the same machine; it exists for
   drills with two compose projects (`--project`, `--primary-project`) and is

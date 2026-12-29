@@ -4,7 +4,15 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { bundleKeyFor } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
+import {
+  S3BrowserRunArtifactStore,
+  S3ContainerUploadStore,
+  S3D1TransferArtifactStore,
+} from './artifactObjectStores.js'
+import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirBundleStore } from './bundleStore.js'
+import { DirContainerUploadStore } from './containerUploadStore.js'
+import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import {
   OBJECT_STORE_TRANSPORT,
   S3AssetStore,
@@ -172,12 +180,25 @@ describe('S3 object store layout and failures', () => {
   })
 
   it('selects the stores from configuration', () => {
-    const dir = createObjectStores({ kind: 'dir', bundleDir: '/b', assetDir: '/a' })
+    const dir = createObjectStores({
+      kind: 'dir',
+      bundleDir: '/b',
+      assetDir: '/a',
+      browserArtifactDir: '/br',
+      d1TransferArtifactDir: '/d1',
+      containerUploadDir: '/cu',
+    })
     expect(dir.bundleStore).toBeInstanceOf(DirBundleStore)
     expect(dir.assetStore).toBeInstanceOf(DirAssetStore)
+    expect(dir.browserRunArtifactStore).toBeInstanceOf(DirBrowserRunArtifactStore)
+    expect(dir.d1TransferArtifactStore).toBeInstanceOf(DirD1TransferArtifactStore)
+    expect(dir.containerUploadStore).toBeInstanceOf(DirContainerUploadStore)
     const s3 = createObjectStores({ kind: 's3', destination })
     expect(s3.bundleStore).toBeInstanceOf(S3BundleStore)
     expect(s3.assetStore).toBeInstanceOf(S3AssetStore)
+    expect(s3.browserRunArtifactStore).toBeInstanceOf(S3BrowserRunArtifactStore)
+    expect(s3.d1TransferArtifactStore).toBeInstanceOf(S3D1TransferArtifactStore)
+    expect(s3.containerUploadStore).toBeInstanceOf(S3ContainerUploadStore)
   })
 })
 
@@ -289,13 +310,30 @@ describe('object store configuration', () => {
       kind: 'dir',
       bundleDir: './data/bundles',
       assetDir: './data/assets',
+      browserArtifactDir: './data/browser-artifacts',
+      d1TransferArtifactDir: './data/d1-transfer-artifacts',
+      containerUploadDir: './data/container-uploads',
     })
     expect(
       objectStoreConfigFromEnv(
-        { PLANE_OBJECT_STORE: ' dir ', PLANE_BUNDLE_DIR: '/b', PLANE_ASSET_DIR: '/a' },
+        {
+          PLANE_OBJECT_STORE: ' dir ',
+          PLANE_BUNDLE_DIR: '/b',
+          PLANE_ASSET_DIR: '/a',
+          PLANE_BROWSER_ARTIFACT_DIR: '/br',
+          PLANE_D1_TRANSFER_ARTIFACT_DIR: '/d1',
+          PLANE_CONTAINER_UPLOAD_DIR: '/cu',
+        },
         keys
       )
-    ).toEqual({ kind: 'dir', bundleDir: '/b', assetDir: '/a' })
+    ).toEqual({
+      kind: 'dir',
+      bundleDir: '/b',
+      assetDir: '/a',
+      browserArtifactDir: '/br',
+      d1TransferArtifactDir: '/d1',
+      containerUploadDir: '/cu',
+    })
   })
 
   it('parses an S3 destination', () => {

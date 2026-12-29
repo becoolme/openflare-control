@@ -1,11 +1,14 @@
 /**
- * Object storage backends for plane bundles and assets (#2540).
+ * Object storage backends for plane bundles, assets and operational
+ * artifacts (#2540).
  *
- * `PLANE_OBJECT_STORE=dir` (the default) keeps both on the local filesystem
- * under `PLANE_BUNDLE_DIR` / `PLANE_ASSET_DIR`. `PLANE_OBJECT_STORE=s3` puts
- * them in one S3-compatible bucket, so several plane processes that share a
- * database also share the bytes: a bundle written through one replica is
- * served by every other, and retention deletes reach every replica at once.
+ * `PLANE_OBJECT_STORE=dir` (the default) keeps everything on the local
+ * filesystem under `PLANE_BUNDLE_DIR`, `PLANE_ASSET_DIR` and the artifact
+ * directories. `PLANE_OBJECT_STORE=s3` puts all of it in one S3-compatible
+ * bucket, so several plane processes that share a database also share the
+ * bytes: a bundle written through one replica is served by every other, and
+ * retention deletes reach every replica at once. The artifact layout lives
+ * in artifactObjectStores.ts.
  *
  * Key layout mirrors the directory layout under the configured prefix, so an
  * existing install migrates by copying its directories into the bucket:
@@ -30,7 +33,15 @@ import {
   type AssetStore,
   type AssetStoreFile,
 } from './assetStore.js'
+import {
+  S3BrowserRunArtifactStore,
+  S3ContainerUploadStore,
+  S3D1TransferArtifactStore,
+} from './artifactObjectStores.js'
+import { DirBrowserRunArtifactStore, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirBundleStore } from './bundleStore.js'
+import { DirContainerUploadStore, type ContainerUploadStore } from './containerUploadStore.js'
+import { DirD1TransferArtifactStore, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { envSecret } from './envSecret.js'
 import {
   CLOUD_METADATA_HOSTNAMES,
@@ -58,7 +69,15 @@ const BUNDLE_PUT_TIMEOUT_MS = 10 * 60_000
 const DIGEST = /^[0-9a-f]{64}$/
 
 export type ObjectStoreConfig =
-  { kind: 'dir'; bundleDir: string; assetDir: string } | { kind: 's3'; destination: S3Destination }
+  | {
+      kind: 'dir'
+      bundleDir: string
+      assetDir: string
+      browserArtifactDir: string
+      d1TransferArtifactDir: string
+      containerUploadDir: string
+    }
+  | { kind: 's3'; destination: S3Destination }
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -77,6 +96,9 @@ export function objectStoreConfigFromEnv(
       kind: 'dir',
       bundleDir: env.PLANE_BUNDLE_DIR || './data/bundles',
       assetDir: env.PLANE_ASSET_DIR || './data/assets',
+      browserArtifactDir: env.PLANE_BROWSER_ARTIFACT_DIR || './data/browser-artifacts',
+      d1TransferArtifactDir: env.PLANE_D1_TRANSFER_ARTIFACT_DIR || './data/d1-transfer-artifacts',
+      containerUploadDir: env.PLANE_CONTAINER_UPLOAD_DIR || './data/container-uploads',
     }
   }
   if (kind !== 's3') throw new Error('PLANE_OBJECT_STORE must be dir or s3')
@@ -360,19 +382,33 @@ export class S3AssetStore implements AssetStore {
   }
 }
 
-/** Build the bundle and asset stores the configuration selects. */
+export interface ObjectStores {
+  bundleStore: BundleStore
+  assetStore: AssetStore
+  browserRunArtifactStore: BrowserRunArtifactStore
+  d1TransferArtifactStore: D1TransferArtifactStore
+  containerUploadStore: ContainerUploadStore
+}
+
+/** Build every byte store the configuration selects. */
 export function createObjectStores(
   config: ObjectStoreConfig,
   transport: S3TransportOptions = OBJECT_STORE_TRANSPORT
-): { bundleStore: BundleStore; assetStore: AssetStore } {
+): ObjectStores {
   if (config.kind === 'dir') {
     return {
       bundleStore: new DirBundleStore(config.bundleDir),
       assetStore: new DirAssetStore(config.assetDir),
+      browserRunArtifactStore: new DirBrowserRunArtifactStore(config.browserArtifactDir),
+      d1TransferArtifactStore: new DirD1TransferArtifactStore(config.d1TransferArtifactDir),
+      containerUploadStore: new DirContainerUploadStore(config.containerUploadDir),
     }
   }
   return {
     bundleStore: new S3BundleStore(config.destination, transport),
     assetStore: new S3AssetStore(config.destination, transport),
+    browserRunArtifactStore: new S3BrowserRunArtifactStore(config.destination, transport),
+    d1TransferArtifactStore: new S3D1TransferArtifactStore(config.destination, transport),
+    containerUploadStore: new S3ContainerUploadStore(config.destination, transport),
   }
 }

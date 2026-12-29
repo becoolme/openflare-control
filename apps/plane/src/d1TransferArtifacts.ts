@@ -127,6 +127,14 @@ export function d1TransferExportRef(
   }
 }
 
+/** One stored artifact. `modifiedAtMs` is the object's write time (file
+ * mtime, S3 LastModified); null when it could not be read. */
+export interface D1TransferArtifactObject {
+  cellId: string
+  artifactId: string
+  modifiedAtMs: number | null
+}
+
 export interface D1TransferArtifactStore {
   /** Stream bytes into the content-addressed object, returning the observed
    * digest and byte count. Fails closed past maxBytes with
@@ -137,10 +145,11 @@ export interface D1TransferArtifactStore {
     source: Readable,
     maxBytes: number
   ): Promise<{ sha256: string; bytes: number }>
-  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null
+  /** Open the object for streaming; null when it does not exist. */
+  createReadStream(cellId: string, artifactId: string): Promise<Readable | null>
   stat(cellId: string, artifactId: string): Promise<{ bytes: number } | null>
   delete(cellId: string, artifactId: string): Promise<void>
-  list(): Promise<{ cellId: string; artifactId: string }[]>
+  list(): Promise<D1TransferArtifactObject[]>
 }
 
 /** The stream exceeded the caller's byte cap. Distinguished from storage
@@ -207,7 +216,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
     return { sha256: hash.digest('hex'), bytes }
   }
 
-  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null {
+  async createReadStream(cellId: string, artifactId: string): Promise<Readable | null> {
     if (!validKey(cellId, artifactId)) return null
     try {
       return createReadStream(this.path(cellId, artifactId))
@@ -231,8 +240,8 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
     await rm(this.path(cellId, artifactId), { force: true }).catch(() => undefined)
   }
 
-  async list(): Promise<{ cellId: string; artifactId: string }[]> {
-    const out: { cellId: string; artifactId: string }[] = []
+  async list(): Promise<D1TransferArtifactObject[]> {
+    const out: D1TransferArtifactObject[] = []
     let cells: string[]
     try {
       cells = await readdir(this.root)
@@ -250,9 +259,14 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
         continue
       }
       for (const file of files) {
-        if (D1_TRANSFER_ARTIFACT_ID_SHAPE.test(file)) {
-          out.push({ cellId, artifactId: file })
+        if (!D1_TRANSFER_ARTIFACT_ID_SHAPE.test(file)) continue
+        let modifiedAtMs: number | null = null
+        try {
+          modifiedAtMs = (await stat(join(dir, file))).mtimeMs
+        } catch {
+          // ignore: the file vanished between readdir and stat (concurrent delete); a null age lets the prune pass retry the idempotent delete
         }
+        out.push({ cellId, artifactId: file, modifiedAtMs })
       }
     }
     return out
@@ -262,6 +276,7 @@ export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
 /** In-memory store for tests — same contract, no filesystem. */
 export class MemoryD1TransferArtifactStore implements D1TransferArtifactStore {
   private readonly files = new Map<string, Uint8Array>()
+  private readonly modifiedAt = new Map<string, number>()
 
   async putStream(
     cellId: string,
@@ -280,10 +295,11 @@ export class MemoryD1TransferArtifactStore implements D1TransferArtifactStore {
       chunks.push(buf)
     }
     this.files.set(`${cellId}/${artifactId}`, concatBytes(chunks, bytes))
+    this.modifiedAt.set(`${cellId}/${artifactId}`, Date.now())
     return { sha256: hash.digest('hex'), bytes }
   }
 
-  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null {
+  async createReadStream(cellId: string, artifactId: string): Promise<Readable | null> {
     const bytes = this.files.get(`${cellId}/${artifactId}`)
     if (!bytes) return null
     return Readable.from([bytes])
@@ -296,13 +312,20 @@ export class MemoryD1TransferArtifactStore implements D1TransferArtifactStore {
 
   async delete(cellId: string, artifactId: string): Promise<void> {
     this.files.delete(`${cellId}/${artifactId}`)
+    this.modifiedAt.delete(`${cellId}/${artifactId}`)
   }
 
-  async list(): Promise<{ cellId: string; artifactId: string }[]> {
-    const out: { cellId: string; artifactId: string }[] = []
+  async list(): Promise<D1TransferArtifactObject[]> {
+    const out: D1TransferArtifactObject[] = []
     for (const key of this.files.keys()) {
       const idx = key.indexOf('/')
-      if (idx > 0) out.push({ cellId: key.slice(0, idx), artifactId: key.slice(idx + 1) })
+      if (idx > 0) {
+        out.push({
+          cellId: key.slice(0, idx),
+          artifactId: key.slice(idx + 1),
+          modifiedAtMs: this.modifiedAt.get(key) ?? null,
+        })
+      }
     }
     return out
   }
@@ -326,6 +349,11 @@ function concatBytes(chunks: Uint8Array[], total: number): Uint8Array {
  * own bounded TTL. Byte objects are deleted ONLY when no metadata row
  * references them, never the other way around. */
 export const D1_TRANSFER_UNBOUND_ASSET_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** Bytes land before their metadata row commits, so an unreferenced object
+ * is only an orphan once it is older than this. With a store shared by
+ * several plane replicas the sweep on one replica must not collect what
+ * another replica is about to register. */
+export const D1_TRANSFER_ARTIFACT_ORPHAN_GRACE_MS = 60 * 60 * 1000
 
 export async function pruneD1TransferArtifacts(
   pool: {
@@ -334,7 +362,8 @@ export async function pruneD1TransferArtifacts(
       values?: unknown[]
     ) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }>
   },
-  store: D1TransferArtifactStore
+  store: D1TransferArtifactStore,
+  options: { now?: number; orphanGraceMs?: number } = {}
 ): Promise<number> {
   // Expire unbound import assets first so their objects become orphans in
   // the same sweep.
@@ -344,7 +373,11 @@ export async function pruneD1TransferArtifacts(
          and created_at < now() - ($1::bigint * interval '1 millisecond')`,
     [D1_TRANSFER_UNBOUND_ASSET_TTL_MS]
   )
-  const files = await store.list()
+  const orphanBefore =
+    (options.now ?? Date.now()) - (options.orphanGraceMs ?? D1_TRANSFER_ARTIFACT_ORPHAN_GRACE_MS)
+  const files = (await store.list()).filter(
+    (file) => file.modifiedAtMs === null || file.modifiedAtMs <= orphanBefore
+  )
   if (files.length === 0) return 0
   const { rows } = await pool.query('select cell_id, artifact_id from plane_d1_transfer_artifacts')
   const live = new Set(rows.map((r) => `${r.cell_id}/${r.artifact_id}`))

@@ -798,7 +798,7 @@
       "file": "apps/plane/src/objectStore.e2e.test.ts",
       "owner": "control-plane",
       "environment": "s3-compatible-server",
-      "reason": "requires a real S3-compatible server and an existing bucket (PLANE_OBJECT_STORE_TEST_S3_*), plus DATABASE_URL for the two-replica acceptance; the unit suite covers the same contract over an in-process fake, so run this against a disposable MinIO/SeaweedFS container when changing the S3 object store"
+      "reason": "requires a real S3-compatible server and an existing bucket (PLANE_OBJECT_STORE_TEST_S3_*), plus DATABASE_URL for the two-replica bundle and artifact orphan-sweep acceptance; the unit suite covers the same bundle, asset and artifact store contracts (including multipart uploads) over an in-process fake, so run this against a disposable MinIO/SeaweedFS container when changing the S3 object store"
     },
     {
       "file": "apps/plane/src/observabilityOperations.e2e.test.ts",

@@ -1397,7 +1397,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!stat || stat.bytes !== Number(artifact.bytes)) {
         throw new OfControlError(410, 'artifact bytes are no longer available')
       }
-      const stream = store.createReadStream(String(artifact.cell_id), artifactId)
+      const stream = await store.createReadStream(String(artifact.cell_id), artifactId)
       if (!stream) {
         throw new OfControlError(410, 'artifact bytes are no longer available')
       }

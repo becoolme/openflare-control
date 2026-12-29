@@ -76,11 +76,20 @@ export function contentTypeMatchesAction(action: string, contentType: string): b
   return false
 }
 
+/** One stored artifact. `modifiedAtMs` is the object's write time (file
+ * mtime, S3 LastModified); null when it could not be read. */
+export interface BrowserRunArtifactObject {
+  cellId: string
+  opId: string
+  digest: string
+  modifiedAtMs: number | null
+}
+
 export interface BrowserRunArtifactStore {
   put(cellId: string, opId: string, digest: string, bytes: Uint8Array): Promise<void>
   get(cellId: string, opId: string, digest: string): Promise<Uint8Array | null>
   delete(cellId: string, opId: string, digest: string): Promise<void>
-  list(): Promise<{ cellId: string; opId: string; digest: string }[]>
+  list(): Promise<BrowserRunArtifactObject[]>
 }
 
 function validKey(cellId: string, opId: string, digest: string): boolean {
@@ -129,8 +138,8 @@ export class DirBrowserRunArtifactStore implements BrowserRunArtifactStore {
     await rm(this.path(cellId, opId, digest), { force: true }).catch(() => undefined)
   }
 
-  async list(): Promise<{ cellId: string; opId: string; digest: string }[]> {
-    const out: { cellId: string; opId: string; digest: string }[] = []
+  async list(): Promise<BrowserRunArtifactObject[]> {
+    const out: BrowserRunArtifactObject[] = []
     let cells: string[]
     try {
       cells = await readdir(this.root)
@@ -149,7 +158,14 @@ export class DirBrowserRunArtifactStore implements BrowserRunArtifactStore {
       }
       for (const file of files) {
         const match = /^([0-9a-f-]{36})\.([0-9a-f]{64})$/.exec(file)
-        if (match) out.push({ cellId, opId: match[1]!, digest: match[2]! })
+        if (!match) continue
+        let modifiedAtMs: number | null = null
+        try {
+          modifiedAtMs = (await stat(join(dir, file))).mtimeMs
+        } catch {
+          // ignore: the file vanished between readdir and stat (concurrent delete); a null age lets the prune pass retry the idempotent delete
+        }
+        out.push({ cellId, opId: match[1]!, digest: match[2]!, modifiedAtMs })
       }
     }
     return out
@@ -158,23 +174,31 @@ export class DirBrowserRunArtifactStore implements BrowserRunArtifactStore {
 
 export class MemoryBrowserRunArtifactStore implements BrowserRunArtifactStore {
   readonly objects = new Map<string, Uint8Array>()
+  readonly modifiedAt = new Map<string, number>()
   private key(cellId: string, opId: string, digest: string): string {
     return `${cellId}/${opId}/${digest}`
   }
   async put(cellId: string, opId: string, digest: string, bytes: Uint8Array): Promise<void> {
     if (!validKey(cellId, opId, digest)) throw new Error('invalid browser artifact key')
     this.objects.set(this.key(cellId, opId, digest), bytes)
+    this.modifiedAt.set(this.key(cellId, opId, digest), Date.now())
   }
   async get(cellId: string, opId: string, digest: string): Promise<Uint8Array | null> {
     return this.objects.get(this.key(cellId, opId, digest)) ?? null
   }
   async delete(cellId: string, opId: string, digest: string): Promise<void> {
     this.objects.delete(this.key(cellId, opId, digest))
+    this.modifiedAt.delete(this.key(cellId, opId, digest))
   }
-  async list(): Promise<{ cellId: string; opId: string; digest: string }[]> {
+  async list(): Promise<BrowserRunArtifactObject[]> {
     return [...this.objects.keys()].map((key) => {
       const [cellId, opId, digest] = key.split('/')
-      return { cellId: cellId!, opId: opId!, digest: digest! }
+      return {
+        cellId: cellId!,
+        opId: opId!,
+        digest: digest!,
+        modifiedAtMs: this.modifiedAt.get(key) ?? null,
+      }
     })
   }
 }
@@ -182,14 +206,25 @@ export class MemoryBrowserRunArtifactStore implements BrowserRunArtifactStore {
 export const browserArtifactSha256 = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex')
 
+/** Bytes are written before their metadata row commits, so an unreferenced
+ * object is only an orphan once it is older than this. With a store shared by
+ * several plane replicas the sweep on one replica must not collect what
+ * another replica is about to register. */
+export const BROWSER_RUN_ARTIFACT_ORPHAN_GRACE_MS = 60 * 60 * 1000
+
 /** Delete byte objects whose metadata disappeared (op retention, worker
  * deletion, or a crash between file write and metadata commit). Live metadata
  * is never used as authority for deletion; only absence is. */
 export async function pruneBrowserRunArtifacts(
   pool: Pool,
-  store: BrowserRunArtifactStore
+  store: BrowserRunArtifactStore,
+  options: { now?: number; orphanGraceMs?: number } = {}
 ): Promise<number> {
-  const files = await store.list()
+  const orphanBefore =
+    (options.now ?? Date.now()) - (options.orphanGraceMs ?? BROWSER_RUN_ARTIFACT_ORPHAN_GRACE_MS)
+  const files = (await store.list()).filter(
+    (file) => file.modifiedAtMs === null || file.modifiedAtMs <= orphanBefore
+  )
   if (files.length === 0) return 0
   const { rows } = await pool.query(
     'select cell_id, op_id, sha256 from plane_browser_run_artifacts'

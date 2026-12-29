@@ -26,6 +26,12 @@ export class ContainerUploadTooLargeError extends Error {
   }
 }
 
+/** One stored upload; `createdAtMs` is its write time (null if unreadable). */
+export interface ContainerUploadObject {
+  uploadId: string
+  createdAtMs: number | null
+}
+
 export interface ContainerUploadStore {
   putStream(
     uploadId: string,
@@ -37,7 +43,7 @@ export interface ContainerUploadStore {
    * without loading the whole compressed upload into memory. */
   open(uploadId: string): Promise<Readable | null>
   delete(uploadId: string): Promise<void>
-  list(): Promise<{ uploadId: string; createdAtMs: number | null }[]>
+  list(): Promise<ContainerUploadObject[]>
 }
 
 const validUploadId = (uploadId: string): boolean => CONTAINER_UPLOAD_ID_SHAPE.test(uploadId)

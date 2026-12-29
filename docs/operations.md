@@ -779,7 +779,8 @@ before packing a context.
 
 - `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
   plane-private object store for gzip-compressed build contexts, separate from
-  static assets and runtime bundles.
+  static assets and runtime bundles. With `PLANE_OBJECT_STORE=s3` the contexts
+  go to the shared bucket instead (see [Plane object store](#plane-object-store)).
 - `PLANE_CONTAINER_UPLOAD_MAX_BYTES` (default `104857600`, 100 MiB): maximum
   compressed request body. Declared larger lengths are rejected before streaming
   and the stream is still capped while it is read.
@@ -1346,14 +1347,18 @@ Upgrading the plane does not restart cells. Upgrading cells is a normal Deployme
 re-pulls the latest desired snapshot and ACKs it. A revision fence ensures a
 restored plane database can never re-sign a revision a cell already applied.
 
-## Bundle and asset object store
+## Plane object store
 
-By default the plane keeps worker bundles in `PLANE_BUNDLE_DIR` and static
-assets in `PLANE_ASSET_DIR` on local disk. Set `PLANE_OBJECT_STORE=s3` to keep
-both in one S3-compatible bucket instead (AWS S3, MinIO, SeaweedFS, Ceph RGW
-or any service that speaks path-style S3). A shared bucket is what lets more
-than one plane process serve the same database: a cell that asks any plane
-for a bundle gets the bytes another plane stored, instead of a 404 the cell
+By default the plane keeps its bytes on local disk: worker bundles in
+`PLANE_BUNDLE_DIR`, static assets in `PLANE_ASSET_DIR`, Browser Run artifacts
+in `PLANE_BROWSER_ARTIFACT_DIR`, D1 import/export files in
+`PLANE_D1_TRANSFER_ARTIFACT_DIR` and container build contexts in
+`PLANE_CONTAINER_UPLOAD_DIR`. Set `PLANE_OBJECT_STORE=s3` to keep all of them
+in one S3-compatible bucket instead (AWS S3, MinIO, SeaweedFS, Ceph RGW or any
+service that speaks path-style S3); the five directories are then not used. A
+shared bucket is what lets more than one plane process serve the same
+database: a cell that asks any plane for a bundle, a D1 export or an image
+build context gets the bytes another plane stored, instead of a 404 the cell
 treats as final.
 
 | Variable                                  | Default           | Description                                                                                                               |
@@ -1371,40 +1376,49 @@ value stops the plane at boot instead of falling back to local disk. The
 endpoint may be a loopback or private address (an in-cluster MinIO, for
 example); cloud metadata addresses are refused.
 
-The credentials need `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
-`s3:ListBucket` on the bucket. Without `s3:ListBucket`, AWS answers a read of
+The credentials need `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`,
+`s3:ListBucket` and `s3:AbortMultipartUpload` on the bucket. D1 transfer files
+and container uploads larger than 8 MiB are streamed as multipart uploads; a
+failed or oversized upload is aborted, so no partial object is left behind. To
+reclaim parts an interrupted plane never aborted, add a bucket lifecycle rule
+that aborts incomplete multipart uploads after a day. Without `s3:ListBucket`, AWS answers a read of
 a missing object with 403 instead of 404, and the plane reports it as a
 store failure. Any failure other than "not found" is returned to the cell as
 a server error, which the cell retries; it never becomes a 404.
 
 Objects keep the directory layout under the prefix:
 
-| Local path                                       | Object key                                       |
-| ------------------------------------------------ | ------------------------------------------------ |
-| `PLANE_BUNDLE_DIR/<digest>`                      | `<prefix>/bundles/<digest>`                      |
-| `PLANE_ASSET_DIR/<team>/manifests/<digest>.json` | `<prefix>/assets/<team>/manifests/<digest>.json` |
-| `PLANE_ASSET_DIR/<team>/objects/<digest>`        | `<prefix>/assets/<team>/objects/<digest>`        |
+| Local path                                        | Object key                                        |
+| ------------------------------------------------- | ------------------------------------------------- |
+| `PLANE_BUNDLE_DIR/<digest>`                       | `<prefix>/bundles/<digest>`                       |
+| `PLANE_ASSET_DIR/<team>/manifests/<digest>.json`  | `<prefix>/assets/<team>/manifests/<digest>.json`  |
+| `PLANE_ASSET_DIR/<team>/objects/<digest>`         | `<prefix>/assets/<team>/objects/<digest>`         |
+| `PLANE_BROWSER_ARTIFACT_DIR/<cell>/<op>.<digest>` | `<prefix>/browser-artifacts/<cell>/<op>.<digest>` |
+| `PLANE_D1_TRANSFER_ARTIFACT_DIR/<cell>/<id>`      | `<prefix>/d1-transfer-artifacts/<cell>/<id>`      |
+| `PLANE_CONTAINER_UPLOAD_DIR/<upload>`             | `<prefix>/container-uploads/<upload>`             |
 
-To move an existing installation, stop the plane, copy both directories into
+To move an existing installation, stop the plane, copy the directories into
 the bucket with any S3 sync tool (for example
 `aws s3 sync "$PLANE_BUNDLE_DIR" s3://<bucket>/<prefix>/bundles/` and
 `aws s3 sync "$PLANE_ASSET_DIR" s3://<bucket>/<prefix>/assets/`), set the
 variables and start the plane again. Skip in-progress `.part` and temporary
-files; the plane ignores them anyway.
+files; the plane ignores them anyway. The artifact and upload directories hold
+short-lived files: copy them the same way to keep in-flight exports and
+builds, or let the operations that need them fail and be retried.
 
 Retention does not change. Bundle and asset retention decide from the
 database and delete through the store, so with a shared bucket a sweep run by
-any plane removes the bytes for all of them. The asset orphan sweep lists the
-bucket and only deletes files older than 24 hours (by the object's
-`LastModified`) that the database does not reference.
+any plane removes the bytes for all of them. The orphan sweeps list the
+bucket and delete only objects the database does not reference that are older
+than a grace period (by the object's `LastModified`): 24 hours for assets and
+one hour for Browser Run artifacts, D1 transfer files and container uploads.
+The grace covers the window between another plane writing an object and
+committing the row that references it.
 
 The system backup archives local volumes only. With `PLANE_OBJECT_STORE=s3`
 the `plane-bundles` and `plane-assets` volumes stay empty, so back up the
 bucket with the object store's own tooling (versioning, replication or a
 scheduled sync).
-
-Browser-run artifacts, D1 transfer artifacts and container image uploads are
-still kept on the local disk of the plane that received them.
 
 ## Backups
 

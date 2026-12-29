@@ -394,9 +394,14 @@ export function registerCellArtifactRoutes(
       if (!artifact) {
         throw new OfControlError(404, 'Transfer artifact not found', 'OF_ARTIFACT_NOT_FOUND')
       }
+      // Validate before opening: a stream (file descriptor or object-store
+      // connection) opened for a request that is about to fail 410 would leak.
       const stat = await store.stat(cellId, artifactId)
-      const stream = store.createReadStream(cellId, artifactId)
-      if (!stat || !stream || stat.bytes !== Number(artifact.bytes)) {
+      if (!stat || stat.bytes !== Number(artifact.bytes)) {
+        throw new OfControlError(410, 'Transfer artifact bytes are no longer available')
+      }
+      const stream = await store.createReadStream(cellId, artifactId)
+      if (!stream) {
         throw new OfControlError(410, 'Transfer artifact bytes are no longer available')
       }
       const { Readable } = await import('node:stream')
