@@ -20,6 +20,7 @@ import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import type { ConsoleMessageKey } from '~/locales/en'
 
 type Mode = 'off' | 'grace' | 'always'
 type Preset = 'recommended' | 'strict' | 'off'
@@ -61,6 +62,26 @@ interface Draft {
 
 const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
 const { t } = useI18n()
+// The plane sends English category names; show the locale's name for the ones
+// the console knows and fall back to the server's for any new category.
+const CATEGORY_LABELS: Record<string, ConsoleMessageKey> = {
+  auth: 'stepUpPolicy.category.auth',
+  identity: 'stepUpPolicy.category.identity',
+  destructive: 'stepUpPolicy.category.destructive',
+  secrets: 'stepUpPolicy.category.secrets',
+  installation: 'stepUpPolicy.category.installation',
+  sensitive_reads: 'stepUpPolicy.category.sensitive_reads',
+  workers: 'stepUpPolicy.category.workers',
+  containers: 'stepUpPolicy.category.containers',
+  data: 'stepUpPolicy.category.data',
+  domains: 'stepUpPolicy.category.domains',
+  teams: 'stepUpPolicy.category.teams',
+  operations: 'stepUpPolicy.category.operations',
+}
+const categoryLabel = (cat: CatalogCategory) => {
+  const key = CATEGORY_LABELS[cat.id]
+  return key ? t(key) : cat.label
+}
 const categories = ref<CatalogCategory[]>([])
 const policy = ref<Policy | null>(null)
 const draft = reactive<Draft>({
@@ -405,7 +426,7 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
         :data-test="`step-up-category-${cat.id}`"
       >
         <summary
-          ><span class="su-cat-t">{{ cat.label }}</span
+          ><span class="su-cat-t">{{ categoryLabel(cat) }}</span
           ><span class="pnl-sub">{{
             t('stepUpPolicy.protectedCount', {
               count: protectedCount(cat),
@@ -497,6 +518,12 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
 .su-cat {
   padding-top: 10px;
   border-top: 1px solid var(--b1);
+}
+.su-cat + .su-cat {
+  margin-top: 0;
+}
+.su-cat > summary {
+  padding-bottom: 10px;
 }
 .su-cat > summary {
   display: flex;

@@ -10,6 +10,8 @@
  * Fails with a report of new findings. Fix the UI, mark the element with
  * `data-lint-ignore="<rule>"`, or add an entry to test/ui-lint/allowlist.ts.
  * Set UI_LINT_OUT=<dir> to also write report.txt and screenshots there.
+ * Add UI_LINT_SHOTS=all to screenshot every page and dialog, not only
+ * those with findings, for a visual review.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,6 +23,7 @@ import { formatViolations, lintPage, violationKey, type Violation } from './ui-l
 const run =
   Boolean(process.env.DATABASE_URL) && existsSync(join(process.cwd(), '.output/public/index.html'))
 const OUT = process.env.UI_LINT_OUT
+const ALL_SHOTS = process.env.UI_LINT_SHOTS === 'all'
 
 /** Buttons that open a create/edit dialog or inline form. Destructive or
  * fire-and-forget actions (Delete, Deploy, Run…) are deliberately absent. */
@@ -161,7 +164,11 @@ describe.skipIf(!run)('ui lint crawl', () => {
         fresh = true
       }
     }
-    if (fresh && OUT) await page.screenshot({ path: join(OUT, `${shot.replace(/\W+/g, '_')}.png`) })
+    if ((fresh || ALL_SHOTS) && OUT)
+      await page.screenshot({
+        path: join(OUT, `${shot.replace(/\W+/g, '_')}.png`),
+        fullPage: ALL_SHOTS,
+      })
   }
 
   /** Internal links worth visiting from this page: nav, settings menu, and
@@ -189,6 +196,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
     return hrefs.filter((href) => !/^\/(api|_nuxt|logout)\b/.test(href) && !/\.\w{2,4}$/.test(href))
   }
 
+  let paletteDone = false
   async function lintRoute(path: string): Promise<string[]> {
     const page = await openPage(path)
     try {
@@ -235,6 +243,18 @@ describe.skipIf(!run)('ui lint crawl', () => {
           // replaces "+ New rule"); rescan from the start, `tried` skips repeats.
           i = -1
         }
+      }
+      // The command palette (top bar search) is the same on every page: lint it once.
+      if (!paletteDone) {
+        paletteDone = true
+        await page.locator('button.search').first().click({ timeout: 3000 })
+        const pal = page.locator('[role="dialog"]:visible').last()
+        await pal.waitFor({ timeout: 3000 })
+        await page.waitForTimeout(250)
+        await pal.evaluate((el) => el.setAttribute('data-lint-root', ''))
+        const where = `${path} command palette`
+        await record(page, await lintThemes(page, { where, root: '[data-lint-root]' }), where)
+        await page.keyboard.press('Escape')
       }
       return await discover(page)
     } finally {
