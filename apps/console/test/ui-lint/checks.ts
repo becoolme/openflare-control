@@ -34,6 +34,13 @@
  *                 right edge (the block has no padding on that side).
  *  - gutter       page content touches the side of the main area (the page
  *                 forgot the shared `.wrap` gutter).
+ *  - untranslated (only with `locale` set to a non-English locale) a phrase
+ *                 of three or more English words in the page text, a
+ *                 placeholder or an aria-label. Monospace text (ids, code,
+ *                 keys) is skipped.
+ *  - focus-ring   (only with `focus: true`; it moves focus) a field shows no
+ *                 visible change when focused, or an ancestor that clips
+ *                 cuts its focus ring off.
  *  - theme        a control paints a color that is not one of the page's
  *                 theme tokens (custom properties on :root), or a field's
  *                 background is far from the surface it sits on (a dark
@@ -59,6 +66,8 @@ export type UiLintRule =
   | 'text-gap'
   | 'inset'
   | 'gutter'
+  | 'untranslated'
+  | 'focus-ring'
   | 'theme'
   | 'contrast'
 
@@ -97,6 +106,10 @@ export interface UiLintConfig {
   /** A field background may differ from its surface by at most this
    * contrast ratio (light field on light page, dark on dark). */
   fieldSurfaceRatio: number
+  /** UI locale of the page; anything but `en` turns on `untranslated`. */
+  locale?: string
+  /** Focus every field once to check its focus ring (moves focus). */
+  focus?: boolean
 }
 
 export interface RawViolation {
@@ -202,7 +215,17 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
       const by = Math.max(r.right - b.right, b.left - r.left)
       if (by > 1) {
         seen.add(el)
-        push('overflow', el, `sticks out of ${sel(box)} by ${Math.round(by)}px`)
+        // A box that scrolls sideways is how narrow screens fit a wide table;
+        // on a desktop-wide window, a control behind that scroll is still lost.
+        const scrolls = /(auto|scroll)/.test(getComputedStyle(box).overflowX)
+        if (scrolls && vw < 1024) continue
+        push(
+          'overflow',
+          el,
+          scrolls
+            ? `only reachable by scrolling ${sel(box)} sideways (${Math.round(by)}px past its edge)`
+            : `sticks out of ${sel(box)} by ${Math.round(by)}px`
+        )
       }
     }
   }
@@ -638,6 +661,8 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
   const mainEl = cfg.root ? null : document.querySelector(cfg.main)
   if (mainEl && visible(mainEl)) {
     const m = mainEl.getBoundingClientRect()
+    // .wrap narrows its gutter to 16px below the 900px breakpoint.
+    const gutter = vw <= 900 ? Math.min(cfg.gutterPx, 16) : cfg.gutterPx
     const items = [
       ...texts.filter((t) => mainEl.contains(t.el)),
       ...boxes.filter((b) => mainEl.contains(b.el) && b.layer === document.body),
@@ -646,11 +671,11 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
       if (ignored(it.el, 'gutter') || clippedBetween(it.el, mainEl)) continue
       const left = it.r.left - m.left
       const right = m.right - it.r.right
-      if (left < cfg.gutterPx || right < cfg.gutterPx) {
+      if (left < gutter || right < gutter) {
         push(
           'gutter',
           it.el,
-          `${Math.round(Math.min(left, right))}px from the ${left < right ? 'left' : 'right'} side of the main area (want ≥ ${cfg.gutterPx}px; wrap the page in .wrap)`
+          `${Math.round(Math.min(left, right))}px from the ${left < right ? 'left' : 'right'} side of the main area (want ≥ ${gutter}px; wrap the page in .wrap)`
         )
         break
       }
@@ -768,6 +793,146 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
         }
       }
     }
+  }
+
+  // ---- untranslated -------------------------------------------------------
+  if (cfg.locale && cfg.locale !== 'en') {
+    // Three or more English words in a row: a sentence or label left in English.
+    // A hyphenated token (a kebab-case name) counts as one word.
+    const english =
+      /[A-Za-z][a-z']+(?:-[A-Za-z0-9][a-z0-9']*)*(?: [A-Za-z][a-z']+(?:-[A-Za-z0-9][a-z0-9']*)*){2,}/
+    const skip = 'code, pre, kbd, samp, script, style, textarea, svg, [translate="no"]'
+    const mono = (el: Element) => /mono/i.test(getComputedStyle(el).fontFamily.split(',')[0] || '')
+    // English the console's own catalog holds was translated when it was shown
+    // (an error or toast from before the language switch), not left out.
+    const known = String((window as unknown as Record<string, unknown>).__uiLintEnglish ?? '')
+    const flag = (text: string) => {
+      const m = text.replace(/\s+/g, ' ').match(english)
+      if (!m) return null
+      const run = m[0]
+      // Every word capitalised: a product or proper name ("Cloudflare Browser Run").
+      if (run.split(' ').every((w) => /^[A-Z]/.test(w))) return null
+      if (known && known.includes(run.toLowerCase())) return null
+      return run
+    }
+    const reported = new Set<Element>()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement
+      if (!el || reported.has(el) || el.closest(skip)) continue
+      const run = flag(n.textContent || '')
+      if (!run || !visible(el) || mono(el)) continue
+      reported.add(el)
+      push('untranslated', el, `English text "${run.slice(0, 48)}" in the ${cfg.locale} UI`)
+    }
+    for (const el of all('[placeholder], [aria-label]')) {
+      if (el.closest(skip) || !visible(el)) continue
+      for (const attr of ['placeholder', 'aria-label']) {
+        const run = flag(el.getAttribute(attr) || '')
+        if (run)
+          push('untranslated', el, `English ${attr} "${run.slice(0, 48)}" in the ${cfg.locale} UI`)
+      }
+    }
+  }
+
+  // ---- focus-ring ---------------------------------------------------------
+  if (cfg.focus) {
+    // Read the focused style at once, not mid-transition.
+    const still = document.createElement('style')
+    still.textContent =
+      '*, *::before, *::after { transition: none !important; animation: none !important }'
+    document.head.appendChild(still)
+    const prev = document.activeElement as HTMLElement | null
+    const look = (cs: CSSStyleDeclaration) =>
+      [
+        cs.outlineStyle,
+        cs.outlineWidth,
+        cs.outlineColor,
+        cs.boxShadow,
+        cs.borderColor,
+        cs.backgroundColor,
+      ].join('|')
+    /** How far the focus indicator reaches outside the border box (px). */
+    const reach = (cs: CSSStyleDeclaration) => {
+      let r = 0
+      if (cs.outlineStyle !== 'none')
+        r = parseFloat(cs.outlineWidth) + (parseFloat(cs.outlineOffset) || 0)
+      if (cs.boxShadow !== 'none')
+        for (const sh of cs.boxShadow.split(/,(?![^(]*\))/)) {
+          if (/inset/.test(sh)) continue
+          const [x = 0, y = 0, blur = 0, spread = 0] = (
+            sh.replace(/rgba?\([^)]*\)/g, '').match(/-?[\d.]+px/g) || []
+          ).map(parseFloat)
+          r = Math.max(r, spread + blur / 2 + Math.max(Math.abs(x), Math.abs(y)))
+        }
+      return r
+    }
+    const fields = all(
+      'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea'
+    )
+    /** The field and the wrappers that draw its ring with :focus-within (up to two levels). */
+    const ringBoxes = (f: Element) => {
+      const out: Element[] = [f]
+      for (let p = f.parentElement, i = 0; p && i < 2; p = p.parentElement, i++) out.push(p)
+      return out
+    }
+    for (const f of fields as HTMLInputElement[]) {
+      if (!visible(f) || f.disabled || f.readOnly) continue
+      // An autofocused field is already focused: blur it so "before" is the resting look.
+      if (document.activeElement === f) f.blur()
+      const boxes = ringBoxes(f)
+      const before = boxes.map((b) => look(getComputedStyle(b)))
+      f.focus({ preventScroll: true })
+      if (document.activeElement !== f) continue
+      const ringAt = boxes.find((b, i) => look(getComputedStyle(b)) !== before[i])
+      if (!ringAt) {
+        push(
+          'focus-ring',
+          f,
+          'no visible focus indicator: outline, shadow, border and background stay the same'
+        )
+      } else {
+        const ext = reach(getComputedStyle(ringAt))
+        const r = ringAt.getBoundingClientRect()
+        for (
+          let p = ringAt.parentElement;
+          ext > 1 && p && p !== document.body;
+          p = p.parentElement
+        ) {
+          const pcs = getComputedStyle(p)
+          if (!/(hidden|clip|auto|scroll)/.test(pcs.overflowX + pcs.overflowY)) continue
+          const b = p.getBoundingClientRect()
+          const left = b.left + p.clientLeft
+          const top = b.top + p.clientTop
+          const right = left + p.clientWidth
+          const bottom = top + p.clientHeight
+          // Only fields fully inside the clip box: one scrolled out of view is not cut.
+          if (
+            r.left < left - 0.5 ||
+            r.right > right + 0.5 ||
+            r.top < top - 0.5 ||
+            r.bottom > bottom + 0.5
+          )
+            break
+          const cut = Math.max(
+            left - (r.left - ext),
+            r.right + ext - right,
+            top - (r.top - ext),
+            r.bottom + ext - bottom
+          )
+          if (cut > 1)
+            push(
+              'focus-ring',
+              ringAt,
+              `focus ring is cut off ${Math.round(cut)}px by ${sel(p)} (overflow ${pcs.overflow})`
+            )
+          break
+        }
+      }
+      f.blur()
+    }
+    still.remove()
+    prev?.focus?.({ preventScroll: true })
   }
 
   return out

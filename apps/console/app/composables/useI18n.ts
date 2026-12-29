@@ -98,6 +98,13 @@ export function detectLocale(): Locale {
 export const activeLocale = ref<Locale>(detectLocale())
 const locale = activeLocale
 if (typeof document !== 'undefined') document.documentElement.lang = locale.value
+// Follow a language change made in another tab of the console.
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (event) => {
+    if (event.key !== LOCALE_STORAGE_KEY || !isLocale(event.newValue)) return
+    locale.value = event.newValue
+    document.documentElement.lang = event.newValue
+  })
 
 /** Translate a key for an explicit locale. Missing keys fall back to English. */
 export function translate(target: Locale, key: string, params?: InterpolationParams): string {
