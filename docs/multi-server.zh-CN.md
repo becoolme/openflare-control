@@ -65,8 +65,10 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
   已支持 make-before-break 迁移（见 §5.1），用于排空 cell 与迁移负载；有状态
   worker 仍会被报告为 blocker，只能由操作者显式重建（并接受状态语义，见 §5）。
 - **不做自动 rebalancing**（同上，且与状态粘性根本冲突）。
-- **不做控制面 HA**。plane/postgres 仍是单点；它的失不影响已发布 workload 的运行
+- **不做控制面 HA**（第一期）。plane/postgres 仍是单点；它的失不影响已发布 workload 的运行
   （快照存续语义），这是与 Coolify 相同的「控制路径与流量路径分离」性质。
+  后续补充：管理节点的温备（WAL 传送 + 一条命令提升）见
+  [控制面冗余](control-plane-redundancy.zh-CN.md)；同一时间仍只运行一个 plane。
 - **不引入新的编排层**（不接 Docker Swarm / k3s 作为依赖）。docker-compose 形态
   保持纯 Docker；k8s 形态已有 `deploy/k8s` 自己的答案。
 

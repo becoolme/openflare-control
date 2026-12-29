@@ -111,3 +111,13 @@ unless the operator moves them again.
 
 The detailed operator procedure, including container volume restore elsewhere,
 is in [Declare a cell lost and restore containers elsewhere](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere).
+
+## Losing the management node
+
+Cells keep serving their last accepted snapshot while the plane is down, but
+nothing can change until it returns. To recover in minutes instead of from a
+backup, keep a warm standby of the control plane on a second machine; the
+setup, fail over and drill are in
+[Control-plane redundancy](control-plane-redundancy.md). Workloads that must
+survive the management node belong on separate cell nodes: the built-in
+`local` cell is not replicated.
