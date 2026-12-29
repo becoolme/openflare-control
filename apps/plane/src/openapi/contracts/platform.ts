@@ -686,8 +686,9 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/metrics/host': {
     summary: 'Read host machine and plane job metrics',
     description:
-      'Master-only. CPU/memory/disk ratios plus plane table growth and job histograms per ' +
-      'node (and cell). `node`, `from`, `to` and `step` narrow the read; spans are capped at 365 days.',
+      'Master-only. CPU/memory/disk ratios with the machine capacity behind them (`cpu_count`, ' +
+      '`mem_total_bytes`, and `disk_total_bytes` per mount; omitted when a host never reported ' +
+      'it), plus plane table growth and job histograms per node (and cell). `node`, `from`, `to` and `step` narrow the read; spans are capped at 365 days.',
     query: hostQuery,
     response: z.looseObject({
       nodes: z.array(z.string()),

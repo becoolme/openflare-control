@@ -57,6 +57,15 @@ describe('sampleHost', () => {
     ).toBe(true)
   })
 
+  it('counts the per-CPU lines of /proc/stat, and omits a count it cannot read', () => {
+    const cpuCount = (text: string) =>
+      value(sampleHost(fake({ '/proc/stat': text }), null, []).points, 'cpu_count')
+    expect(
+      cpuCount('cpu  4 0 0 4 0\ncpu0 1 0 0 1 0\ncpu1 1 0 0 1 0\ncpu10 1 0 0 1 0\nintr 1\n')
+    ).toBe(3)
+    expect(cpuCount('cpu  4 0 0 4 0\n')).toBeUndefined()
+  })
+
   it('writes nothing on a non-linux platform', () => {
     expect(sampleHost(fake(files, 'darwin'), null, ['/'])).toEqual({ points: [], cpu: null })
   })

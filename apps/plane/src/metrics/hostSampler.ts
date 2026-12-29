@@ -51,6 +51,12 @@ function parseCpu(stat: string | null): CpuSample | null {
   return { idle: (fields[3] ?? 0) + (fields[4] ?? 0), total }
 }
 
+/** Online logical CPUs: the `cpuN` lines of /proc/stat, which stays host-wide
+ * inside a container (a cgroup CPU limit does not change it). */
+function parseCpuCount(stat: string | null): number | null {
+  return stat?.match(/^cpu\d+\s/gm)?.length ?? null
+}
+
 function meminfoKb(text: string, key: string): number | null {
   const m = new RegExp(`^${key}:\\s+(\\d+)\\s*kB`, 'm').exec(text)
   return m ? Number(m[1]) * 1024 : null
@@ -73,7 +79,10 @@ export function sampleHost(
     if (Number.isFinite(value)) points.push({ metric, kind: 'gauge', labels: l, ts: 0, value })
   }
 
-  const cpu = parseCpu(reader.readFile('/proc/stat'))
+  const stat = reader.readFile('/proc/stat')
+  const cpuCount = parseCpuCount(stat)
+  if (cpuCount !== null) gauge('cpu_count', labels, cpuCount)
+  const cpu = parseCpu(stat)
   if (cpu && prev) {
     const total = cpu.total - prev.total
     const idle = cpu.idle - prev.idle

@@ -8,6 +8,7 @@ import {
   exactCount,
   exactDuration,
   formatBytes,
+  formatBytesOf,
   formatCount,
   formatDate,
   formatDuration,
@@ -94,6 +95,15 @@ describe('formatSampleInterval', () => {
     expect(formatSampleInterval(60_000)).toBe('1m')
     expect(formatSampleInterval(120_000)).toBe('2m')
     expect(formatSampleInterval(90_500)).toBe('91s')
+  })
+})
+
+describe('formatBytesOf', () => {
+  it('shares the unit when both sides have it and names both otherwise', () => {
+    const GiB = 1024 ** 3
+    expect(formatBytesOf(5.3 * GiB, 7.6 * GiB)).toBe('5.3 / 7.6 GiB')
+    expect(formatBytesOf(200 * 1024 ** 2, 9.8 * GiB)).toBe('200.0 MiB / 9.8 GiB')
+    expect(formatBytesOf(0, 9.8 * GiB)).toBe('0 B / 9.8 GiB')
   })
 })
 

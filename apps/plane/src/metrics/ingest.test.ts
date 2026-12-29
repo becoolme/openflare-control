@@ -251,6 +251,12 @@ describe('reportToPoints', () => {
         value: 0.25,
       },
     ])
+    // An older runtime sends no CPU count: no point, never a zero.
+    expect(find(hostPoints, 'cpu_count')).toEqual([])
+    const counted = reportToPoints(report({ host: { ...host, cpuCount: 4 } }))
+    expect(find(bucket(counted, 'host'), 'cpu_count')).toMatchObject([
+      { kind: 'gauge', labels: { cell: 'c1', node: 'node-a' }, value: 4 },
+    ])
     expect(find(hostPoints, 'mem_total_bytes')[0]?.value).toBe(8_000)
     expect(find(hostPoints, 'mem_available_bytes')[0]?.value).toBe(3_000)
     expect(find(hostPoints, 'load1')[0]?.value).toBe(1.5)
@@ -629,6 +635,13 @@ describe('cellReportSchema host/containers', () => {
     expect(cellReportSchema.safeParse({ ...base, host, containers: [container] }).success).toBe(
       true
     )
+  })
+
+  it('accepts an optional positive integer CPU count', () => {
+    const ok = (cpuCount: unknown) =>
+      cellReportSchema.safeParse({ ...base, host: { ...host, cpuCount } }).success
+    expect([ok(1), ok(128)]).toEqual([true, true])
+    expect([ok(0), ok(2.5), ok(null)]).toEqual([false, false, false])
   })
 
   it('rejects unknown fields and out-of-range values', () => {

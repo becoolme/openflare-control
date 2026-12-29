@@ -2,6 +2,8 @@
 import OperatorSetup from '~/components/OperatorSetup.vue'
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { formatBytesOf } from '~/utils/format'
+import { capacityAt } from '~/utils/hostCapacity'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
@@ -10,7 +12,7 @@ definePageMeta({
   crumbs: () => [{ label: 'host metrics' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 /** The user's pick; '' follows the first node the plane reports. */
 const node = ref('')
@@ -58,12 +60,42 @@ const of = (metric: string): MetricSeries[] =>
       s.metric === metric &&
       (!activeNode.value || !s.labels.node || s.labels.node === activeNode.value)
   )
-const lines = (metric: string, label: (s: MetricSeries) => string) =>
-  of(metric).map((s) => ({ label: label(s), points: s.points }))
+/** One line per series of `metric`. Each reading also names the machine's
+ *  capacity from `totalMetric`, or stands alone where none was sampled. */
+const lines = (
+  metric: string,
+  totalMetric: string,
+  label: (s: MetricSeries) => string,
+  describe: (ratio: number, total: number) => string
+) => {
+  const totals = of(totalMetric)
+  return of(metric).map((s) => {
+    const totalAt = capacityAt(s, totals)
+    return {
+      label: label(s),
+      points: s.points,
+      detail: (p: { t: number; v: number }) => {
+        const total = totalAt(p.t)
+        return total === null ? '' : describe(p.v, total)
+      },
+    }
+  })
+}
+const cores = (_ratio: number, total: number) => plural('hosts.cores', Math.round(total))
+const usedBytes = (ratio: number, total: number) => formatBytesOf(ratio * total, total)
 
-const cpu = computed(() => lines('cpu_usage_ratio', () => t('hosts.cpu')))
-const memory = computed(() => lines('mem_used_ratio', () => t('hosts.memory')))
-const disk = computed(() => lines('disk_used_ratio', (s) => s.labels.mount ?? t('hosts.disk')))
+const cpu = computed(() => lines('cpu_usage_ratio', 'cpu_count', () => t('hosts.cpu'), cores))
+const memory = computed(() =>
+  lines('mem_used_ratio', 'mem_total_bytes', () => t('hosts.memory'), usedBytes)
+)
+const disk = computed(() =>
+  lines(
+    'disk_used_ratio',
+    'disk_total_bytes',
+    (s) => s.labels.mount ?? t('hosts.disk'),
+    usedBytes
+  )
+)
 const percent = (v: number) => `${(v * 100).toFixed(1)}%`
 </script>
 
