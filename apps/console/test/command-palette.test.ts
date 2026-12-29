@@ -163,7 +163,7 @@ describe('command palette', () => {
     const { w, group } = await openPalette()
     const pages = group('pages')
     expect(pages.length).toBeGreaterThan(12)
-    expect(pages).toContain('Edge rules')
+    expect(pages).toContain('Firewall rules')
     expect(pages).toContain('Notifications')
     expect(pages).toContain('Team')
     expect(pages).not.toContain('Audit log')

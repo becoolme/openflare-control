@@ -184,8 +184,10 @@ describe('responsive layouts stack on narrow viewports', () => {
   })
 
   it('hides the edge-security host filter while editing an IP list', () => {
+    // The toolbar with the host filter is hidden while any form is open.
     const edge = src('app/components/EdgeSecurity.vue')
-    expect(edge).toMatch(/v-if="current\?\.hosts\.length && !edit && !list"/)
+    expect(edge).toContain('<header v-if="!editing" class="pnl-h">')
+    expect(edge).toContain('const editing = computed(() => !!edit.value || !!list.value)')
   })
 
   it('wraps the Cron ad hoc hint and scrolls the schedule table locally', () => {

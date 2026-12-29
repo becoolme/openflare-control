@@ -17,7 +17,11 @@ export interface PalettePage {
 
 // i18n-ignore: search aliases only, never rendered
 const PAGE_KEYWORDS: Record<string, string> = {
-  EdgeRules: 'security waf firewall',
+  SecurityFirewall: 'security waf firewall edge rules block',
+  SecurityRateLimits: 'security rate limit throttle',
+  SecurityIpLists: 'security ip allowlist denylist cidr',
+  SecurityEvents: 'security firewall events blocked',
+  SecurityAnalytics: 'security firewall analytics',
   D1: 'database sql',
   KV: 'key value namespace',
   R2: 'bucket object storage',

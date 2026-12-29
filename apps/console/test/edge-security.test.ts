@@ -7,7 +7,7 @@ import EdgeSecurity from '~/components/EdgeSecurity.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
-import { translate, useI18n } from '~/composables/useI18n'
+import { useI18n } from '~/composables/useI18n'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -46,7 +46,7 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
   const api = vi.fn().mockResolvedValue(view)
   vi.stubGlobal('consoleApi', api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha', resource: 'app-1' },
+    props: { section: 'firewall', team: 'alpha', resource: 'app-1' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -57,6 +57,8 @@ it('keeps team rules read-only and creates a simulated limit on one HTTP port', 
     .findAll('button')
     .find((b) => b.text() === 'Rate limiting')!
     .trigger('click')
+  expect(w.emitted('section')).toEqual([['limits']])
+  await w.setProps({ section: 'limits' })
   await w
     .findAll('button')
     .find((b) => b.text().includes('New rule'))!
@@ -96,7 +98,7 @@ it('labels path templates with the canonical matching warning in the chooser and
   const api = vi.fn().mockResolvedValue(securityView())
   vi.stubGlobal('consoleApi', api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -190,6 +192,7 @@ it('discards stale team responses, filters app ports by host and clears data on 
   vi.stubGlobal('consoleApi', api)
   const w = mount(EdgeSecurity, {
     props: {
+      section: 'firewall',
       team: 'old',
       resource: 'app',
       hostname: 'a.example',
@@ -245,14 +248,11 @@ it('shows the server error and keeps the list form open when a CIDR is rejected'
     )
   vi.stubGlobal('consoleApi', api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
-  await w
-    .findAll('button')
-    .find((b) => b.text().includes('IP lists'))!
-    .trigger('click')
+  await w.setProps({ section: 'lists' })
   await w
     .findAll('button')
     .find((b) => b.text().includes('New list'))!
@@ -333,7 +333,7 @@ it('disables the rule editor while publishing and preserves a newer local draft'
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -382,7 +382,7 @@ it('closes a rule editor after a delayed success only when its draft is unchange
     .mockResolvedValue({ ...view, revision: 2 })
   stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -414,7 +414,7 @@ it('keeps the rule editor open with its draft and re-enables editing after a del
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -443,14 +443,11 @@ it('disables the list editor while publishing and preserves a newer local draft'
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api, { ok: (message) => toasts.push(message) })
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
-  await w
-    .findAll('button')
-    .find((b) => b.text() === 'IP lists')!
-    .trigger('click')
+  await w.setProps({ section: 'lists' })
   await w
     .findAll('button')
     .find((b) => b.text().includes('New list'))!
@@ -487,14 +484,11 @@ it('keeps the list editor open with its draft and re-enables editing after a del
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
-  await w
-    .findAll('button')
-    .find((b) => b.text() === 'IP lists')!
-    .trigger('click')
+  await w.setProps({ section: 'lists' })
   await w
     .findAll('button')
     .find((b) => b.text().includes('New list'))!
@@ -530,7 +524,7 @@ it('does not let cancel or tab switches discard an in-flight draft', async () =>
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha', resource: 'app', hostname: 'a.example' },
+    props: { section: 'firewall', team: 'alpha', resource: 'app', hostname: 'a.example' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -547,6 +541,7 @@ it('does not let cancel or tab switches discard an in-flight draft', async () =>
   const limitsTab = w.findAll('button').find((b) => b.text() === 'Rate limiting')!
   expect(limitsTab.attributes('disabled')).toBeDefined()
   await limitsTab.trigger('click')
+  expect(w.emitted('section')).toBeUndefined()
   expect(w.find('form').exists()).toBe(true)
   expect((w.get('input[maxlength="80"]').element as HTMLInputElement).value).toBe('Draft')
   await w.setProps({ hostname: 'b.example' })
@@ -578,7 +573,7 @@ it('disables list row actions while a removal is pending', async () => {
   const api = vi.fn().mockResolvedValueOnce(view).mockReturnValueOnce(put.promise)
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -616,7 +611,7 @@ it('discards a stale failure message after the team context changes', async () =
     .mockResolvedValue(next)
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -674,7 +669,7 @@ it('orders app rules by phase and priority and restricts Skip to later local rul
   const api = vi.fn().mockResolvedValue(view)
   vi.stubGlobal('consoleApi', api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha', resource: 'app', hostname: 'site.test' },
+    props: { section: 'firewall', team: 'alpha', resource: 'app', hostname: 'site.test' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -701,6 +696,8 @@ it('orders app rules by phase and priority and restricts Skip to later local rul
     skipRules: ['quota'],
   })
   await press('Security Analytics')
+  expect(w.emitted('section')).toEqual([['analytics']])
+  await w.setProps({ section: 'analytics' })
   await flushPromises()
   expect(api).toHaveBeenLastCalledWith(
     '/api/v1/teams/alpha/edge-security?window=24h&resource=app&host=site.test'
@@ -739,7 +736,7 @@ it('protects referenced rules from deletion or moving before a Skip', async () =
   const api = vi.fn().mockResolvedValue(securityView({ rules: [rule, exception] }))
   stubSecurityGlobals(api)
   const w = mount(EdgeSecurity, {
-    props: { team: 'alpha' },
+    props: { section: 'firewall', team: 'alpha' },
     global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
   })
   await flushPromises()
@@ -782,23 +779,17 @@ it('renders list entry counts through the edge.ip label and event times in the a
     const api = vi.fn().mockResolvedValue(view)
     stubSecurityGlobals(api)
     const w = mount(EdgeSecurity, {
-      props: { team: 'alpha' },
+      props: { section: 'firewall', team: 'alpha' },
       global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
     })
     await flushPromises()
-    await w
-      .findAll('button')
-      .find((b) => b.text() === translate('zh-CN', 'edge.events'))!
-      .trigger('click')
+    await w.setProps({ section: 'events' })
     const zhTime = new Intl.DateTimeFormat('zh-CN').format(1_700_000_000_000)
     // zh-CN orders the date year-first; catching a formatter that ignores the
     // active locale and renders the en month-first order instead.
     expect(zhTime).not.toBe(new Intl.DateTimeFormat('en').format(1_700_000_000_000))
     expect(w.text()).toContain(zhTime)
-    await w
-      .findAll('button')
-      .find((b) => b.text() === translate('zh-CN', 'edge.lists'))!
-      .trigger('click')
+    await w.setProps({ section: 'lists' })
     expect(w.text()).toContain('1 IP probe-localized')
     w.unmount()
   } finally {
