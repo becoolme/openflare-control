@@ -139,8 +139,15 @@ step 3.
 
    ```bash
    sudo ofctl start
-   curl -fsS https://api.example.net/readyz
+   curl -fsS http://127.0.0.1:8787/readyz
    ```
+
+   `/readyz` answers on the plane's internal port only: the all-in-one edge
+   routes nothing but `/api/internal/` on the API host, so
+   `https://api.example.net/readyz` returns 404. Probe it on the machine (the
+   plane port is published on `127.0.0.1:8787` by default, `PLANE_BIND`), where
+   it answers `{"ok":true}` once the database is writable, or from a monitor
+   inside the compose network (`http://plane:8787/readyz`).
 
    Point the API, console and edge DNS names (or the floating IP) at B.
    Cells reconnect to the same API address and pick up a fresh snapshot; the
@@ -176,8 +183,8 @@ upgrade of OpenFlare or postgres:
 1. `status` shows `unshipped segments: 0` and no archive failures.
 2. Make a recognizable change on A (create a worker or a secret).
 3. Fence A (`ofctl stop plane`), `promote` B, `ofctl start` on B.
-4. Check `/readyz` on B, the change from step 2 and that a cell node reports
-   `APPLIED` for a new publish.
+4. Check `/readyz` on B (as in step 3), the change from step 2 and that a
+   cell node reports `APPLIED` for a new publish.
 5. Rebuild A as the standby (`standby-init` on A) and confirm `status`.
 
 Cells keep serving only until their last snapshot expires after the plane

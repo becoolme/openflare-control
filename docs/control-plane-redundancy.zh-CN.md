@@ -108,8 +108,13 @@ bundle/asset 存储。这台机器丢失后，cell 会继续用最后一份已�
 
    ```bash
    sudo ofctl start
-   curl -fsS https://api.example.net/readyz
+   curl -fsS http://127.0.0.1:8787/readyz
    ```
+
+   `/readyz` 只在 plane 的内网端口上应答：all-in-one 的入口在 API 域名上只转发
+   `/api/internal/`，所以 `https://api.example.net/readyz` 返回 404。请在本机探测（plane
+   端口默认发布在 `127.0.0.1:8787`，见 `PLANE_BIND`），数据库可写后返回 `{"ok":true}`；
+   或从 compose 网络内的监控访问 `http://plane:8787/readyz`。
 
    把 API、console、edge 域名（或浮动 IP）指向 B。cell 会重新连上同一个 API 地址并
    拿到新快照；plane 重启还会轮换路由 epoch，所有 cell 都会重新渲染路由。Traefik
@@ -138,7 +143,7 @@ sudo scripts/control-plane-standby.sh standby-init --primary admin@b.example.net
 1. `status` 显示 `unshipped segments: 0` 且没有归档失败。
 2. 在 A 上做一个容易辨认的变更（创建一个 worker 或 secret）。
 3. 隔离 A（`ofctl stop plane`），提升 B，在 B 上执行 `ofctl start`。
-4. 检查 B 的 `/readyz`、第 2 步的变更，以及 cell 节点对一次新发布报告 `APPLIED`。
+4. 检查 B 的 `/readyz`（同第 3 步）、第 2 步的变更，以及 cell 节点对一次新发布报告 `APPLIED`。
 5. 把 A 重建为备机（在 A 上执行 `standby-init`）并确认 `status`。
 
 plane 停止之后，cell 只会服务到最后一份快照过期：默认大约 25–40 分钟（见
