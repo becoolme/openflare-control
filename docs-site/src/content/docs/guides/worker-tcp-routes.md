@@ -1,6 +1,6 @@
 ---
 title: Inbound TCP for Workers (labs)
-description: Accept raw TCP connections in a Worker's connect() handler: open a host port range on the cell, turn on the tcpIngress labs feature, create TCP routes from the console or the management API, and know the limits and gaps.
+description: "Accept raw TCP connections in a Worker's connect() handler: open a host port range on the cell, turn on the tcpIngress labs feature, create TCP routes from the console or the management API, and know the limits and gaps."
 ---
 
 A Worker that exports a `connect(socket, env, ctx)` handler can accept raw TCP connections. A **TCP route** opens one public port on the Worker's cell and hands each accepted connection to that handler. Bytes pass through unchanged: there is no edge TLS, no HTTP parsing and no protocol detection.
