@@ -29,6 +29,10 @@ function fixture() {
     '// ghcr.io/becoolme/openflare-plane:v1.2.3\n'
   )
   writeFileSync(
+    join(dir, 'scripts', 'test', 'node-compose.test.mjs'),
+    '// ghcr.io/becoolme/openflare-updater:v1.2.3\n'
+  )
+  writeFileSync(
     join(dir, 'docker-compose.all-in-one.yml'),
     'services:\n  plane:\n    image: ghcr.io/becoolme/openflare-plane:${OPENFLARE_IMAGE_TAG:-v1.2.3}\n'
   )
@@ -83,6 +87,10 @@ test('sync-version keeps strict rc pins in the same compose inventory', () => {
       join(dir, 'scripts', 'test', 'all-in-one-compose.test.mjs'),
       '// ghcr.io/becoolme/openflare-plane:v1.2.3-rc.1\n'
     )
+    writeFileSync(
+      join(dir, 'scripts', 'test', 'node-compose.test.mjs'),
+      '// ghcr.io/becoolme/openflare-updater:v1.2.3-rc.1\n'
+    )
     const compose = join(dir, 'docker-compose.all-in-one.yml')
     writeFileSync(compose, readFileSync(compose, 'utf8').replace('v1.2.3', 'v1.2.3-rc.0'))
     const result = runSync(dir)
@@ -104,6 +112,23 @@ test('check-version discovers compose files instead of relying on a hard-coded i
     const result = runSync(dir, ['--check'])
     assert.notEqual(result.status, 0, 'a drifted newly added compose file was invisible')
     assert.match(result.stderr, /docker-compose\.all-in-one\.new-overlay\.yml/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sync-version rewrites the node compose test pin with the release tag', () => {
+  const dir = fixture()
+  try {
+    const nodeTest = join(dir, 'scripts', 'test', 'node-compose.test.mjs')
+    writeFileSync(nodeTest, readFileSync(nodeTest, 'utf8').replace('v1.2.3', 'v1.2.2'))
+    const check = runSync(dir, ['--check'])
+    assert.notEqual(check.status, 0)
+    assert.match(`${check.stdout}${check.stderr}`, /node-compose\.test\.mjs/)
+    const result = runSync(dir)
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`)
+    assert.match(readFileSync(nodeTest, 'utf8'), /openflare-updater:v1\.2\.3\n/)
+    assert.equal(runSync(dir, ['--check']).status, 0)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
