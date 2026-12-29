@@ -5,6 +5,13 @@ import UiField from '~/components/ui/Field.vue'
 import UiFormActions from '~/components/ui/FormActions.vue'
 import UiTabList, { type TabListItem } from '~/components/ui/TabList.vue'
 import UiToggle from '~/components/ui/Toggle.vue'
+import {
+  RATIO_UNIT,
+  settingFieldLabel,
+  settingFieldUnit,
+  settingGroupTitle,
+  settingOptionLabel,
+} from '~/utils/serverCopy'
 
 type Value = string | boolean | number
 interface Field {
@@ -59,27 +66,20 @@ function tr(key: string, fallback: string): string {
   const message = t(key)
   return message === key ? fallback : message
 }
-function groupTitle(group: Group): string {
-  return tr(`runtimeSettings.group.${group.id}`, group.title)
-}
+const groupTitle = (group: Group) => settingGroupTitle(t, group)
 const groupHelp = computed(() => tr(`runtimeSettings.groupHelp.${active.value}`, ''))
 
-function rawUnit(field: Field): string {
-  const match = field.label.match(/\s*\(([^()]+)\)\s*$/)
-  return match?.[1] ?? ''
-}
 /** Unit shown after a number input; ratios show their range in the hint instead. */
 function fieldUnit(field: Field): string {
-  const unit = rawUnit(field)
-  if (!unit || unit === '0–1') return ''
-  return tr(`runtimeSettings.unit.${unit}`, unit)
+  const unit = settingFieldUnit(t, field)
+  return unit === RATIO_UNIT ? '' : unit
 }
-function fieldLabel(field: Field): string {
-  const label = rawUnit(field) ? field.label.replace(/\s*\([^()]+\)\s*$/, '') : field.label
-  return tr(`runtimeSettings.field.${active.value}.${field.key}`, label)
-}
+const fieldLabel = (field: Field) => settingFieldLabel(t, active.value, field)
 function optionLabel(field: Field, option: string): string {
-  return tr(`runtimeSettings.option.${active.value}.${field.key}.${option}`, option)
+  return tr(
+    `runtimeSettings.option.${active.value}.${field.key}.${option}`,
+    settingOptionLabel(t, option)
+  )
 }
 function fieldHelpKey(field: Field): string {
   if (active.value === 'smtp') return `runtimeSettings.help.smtp.${field.key}`
