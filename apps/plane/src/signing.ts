@@ -7,9 +7,13 @@
 import { createHash, createPrivateKey, createPublicKey, hkdfSync } from 'node:crypto'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { envSecret } from './envSecret.js'
+import { resolveSnapshotTtlMs } from './snapshotTiming.js'
 
+/** `ttlMs` is the lifetime of envelopes signed with this context
+ * (`PLANE_SNAPSHOT_TTL_MS`, default 1h). */
 export function resolvePlaneSigningKey(
-  secret = envSecret('PLANE_SIGNING_SECRET')
+  secret = envSecret('PLANE_SIGNING_SECRET'),
+  ttlMs = resolveSnapshotTtlMs()
 ): SnapshotSigningContext {
   if (!secret || secret.length < 32) {
     throw new Error('PLANE_SIGNING_SECRET must be at least 32 characters')
@@ -33,7 +37,7 @@ export function resolvePlaneSigningKey(
       .export({ format: 'der', type: 'spki' })
       .toString('base64')
     const keyId = createHash('sha256').update(publicKey).digest('hex').slice(0, 24)
-    return { keyId, publicKey, privateKey }
+    return { keyId, publicKey, privateKey, ttlMs }
   } finally {
     seed.fill(0)
   }
