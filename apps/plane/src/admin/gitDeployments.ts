@@ -311,6 +311,25 @@ export const listJobsQuery = z
   })
   .strict()
 
+export const listBindingsQuery = z
+  .object({
+    /** Restrict to bindings of one GitHub App installation before the row limit. */
+    installationId: installationId.optional(),
+    /** Restrict to bindings of one GitLab/Gitea connection before the row limit. */
+    connectionId: connectionId.optional(),
+    /** Page backwards from this binding id in the same cell and provider scope. */
+    before: resourceId.optional(),
+    limit: z
+      .string()
+      .regex(/^([1-9][0-9]?|[1-4][0-9]{2}|500)$/)
+      .optional(),
+  })
+  .strict()
+  .refine((value) => !(value.installationId !== undefined && value.connectionId !== undefined), {
+    message: 'installationId and connectionId are mutually exclusive',
+    path: ['connectionId'],
+  })
+
 /** Comma-separated provider ids from the runner; unknown ids are ignored. */
 function parseAdvertisedProviders(header: string | undefined): string[] {
   if (!header || header.length > 256) return []
@@ -856,16 +875,46 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
 
   app.get('/api/v1/cells/:cellId/git-deploy/bindings', async (c) => {
     const cell = parse(cellId, c.req.param('cellId'))
-    const list = await rows(
-      deps,
-      `${bindingSelect}
-        where b.cell_id=$1
-          and b.target_type='worker'
-        order by b.created_at desc, b.binding_id desc
-        limit 500`,
-      [cell]
-    )
-    return c.json({ data: { bindings: list.map(mapGitRepositoryBinding) } })
+    const query = parse(listBindingsQuery, c.req.query())
+    const values: unknown[] = [cell]
+    const filters = [`b.cell_id=$1`, `b.target_type='worker'`]
+    const cursorFilters = [`p.cell_id=$1`, `p.target_type='worker'`]
+    if (query.installationId !== undefined) {
+      values.push(query.installationId)
+      const param = `$${values.length}`
+      filters.push(`b.installation_id=${param}`)
+      cursorFilters.push(`p.installation_id=${param}`)
+    }
+    if (query.connectionId !== undefined) {
+      values.push(query.connectionId)
+      const param = `$${values.length}`
+      filters.push(`b.connection_id=${param}`)
+      cursorFilters.push(`p.connection_id=${param}`)
+    }
+    if (query.before !== undefined) {
+      values.push(query.before)
+      const param = `$${values.length}`
+      filters.push(
+        `(b.created_at, b.binding_id) < (
+          select p.created_at, p.binding_id from plane_git_repositories p
+           where ${cursorFilters.join(' and ')} and p.binding_id=${param}
+        )`
+      )
+    }
+    const limit = Number(query.limit ?? '500')
+    values.push(limit + 1)
+    const sql = `${bindingSelect}
+      where ${filters.join(' and ')}
+      order by b.created_at desc, b.binding_id desc
+      limit $${values.length}`
+    const list = await rows(deps, sql, values)
+    const page = list.slice(0, limit)
+    return c.json({
+      data: {
+        bindings: page.map(mapGitRepositoryBinding),
+        nextCursor: list.length > limit ? String(page[page.length - 1]!.binding_id) : null,
+      },
+    })
   })
 
   const scoped = gitWorkerScope

@@ -6825,6 +6825,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '仍有 1 個儲存庫綁定在使用它。請先在 Worker 設定中暫停並解除綁定。',
   'gitProviders.removeBlockedMany':
     '仍有 {count} 個儲存庫綁定在使用它。請先在 Worker 設定中暫停並解除綁定。',
+  'gitProviders.removeBindingsFailed': '無法載入已綁定的 Worker。上方的綁定數量仍然有效。',
+  'gitProviders.removeBindingsPartial':
+    '部分已綁定的 Worker 無法載入。清單不完整；上方的綁定數量仍然有效。',
   'gitProviders.removed': '已刪除 {name}',
   'workers.templateUnavailableAdmin': '單元 {cell} 缺少 {missing}。',
   'containerMigration.timestampsWithTerminal': '建立於 {created} · 更新於 {updated} · 結束於 {at}',

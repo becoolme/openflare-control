@@ -293,6 +293,7 @@ add(CURSOR, [
   '/api/v1/cells/:cellId/hostnames/external',
   '/api/v1/cells/:cellId/logs',
   '/api/v1/cells/:cellId/publications',
+  '/api/v1/cells/:cellId/git-deploy/bindings',
   '/api/v1/cells/:cellId/teams/:teamId/containers/:name/logs',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs',
@@ -408,7 +409,7 @@ capped(
   500,
   'unreported',
   'Pre-existing fixed cap of 500 rows; this issue did not add a truncation marker.',
-  ['/api/v1/member-api-keys', '/api/v1/cells/:cellId/git-deploy/bindings']
+  ['/api/v1/member-api-keys']
 )
 capped(
   100,

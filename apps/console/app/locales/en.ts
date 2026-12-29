@@ -7178,6 +7178,10 @@ export const en = {
     '1 repository binding still uses it. Pause and unbind the Worker in Settings first.',
   'gitProviders.removeBlockedMany':
     '{count} repository bindings still use it. Pause and unbind each Worker in Settings first.',
+  'gitProviders.removeBindingsFailed':
+    'Could not load the bound Workers. The binding count above is still authoritative.',
+  'gitProviders.removeBindingsPartial':
+    'Some bound Workers could not be loaded. The list is incomplete; the binding count above is still authoritative.',
   'gitProviders.removed': 'Deleted {name}',
   'workers.templateUnavailableAdmin': 'Cell {cell} lacks {missing}.',
   'containerMigration.timestampsWithTerminal':

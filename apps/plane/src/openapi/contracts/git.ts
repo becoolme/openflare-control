@@ -6,6 +6,7 @@ import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../../admin/
 import { createGitConnectionInput, patchGitConnectionInput } from '../../admin/gitConnections.js'
 import {
   installationBody,
+  listBindingsQuery,
   listJobsQuery,
   workerGitBindingInput,
 } from '../../admin/gitDeployments.js'
@@ -743,8 +744,12 @@ export const gitContracts: Record<string, OperationContract> = {
   'GET /api/v1/cells/:cellId/git-deploy/bindings': {
     summary: 'List Worker git bindings of a cell',
     description:
-      'Worker-target bindings only (standalone-app bindings are served by the container surface), newest first, capped at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
-    response: z.looseObject({ bindings: z.array(WorkerGitBinding) }),
+      'Worker-target bindings only (standalone-app bindings are served by the container surface), newest first. `installationId` or `connectionId` filters to one provider before the row limit, `before` pages backwards by binding id, and `limit` caps each page at 500. The sealed build environment is never included; only `hasBuildEnvironment` flags its presence.',
+    query: listBindingsQuery,
+    response: z.looseObject({
+      bindings: z.array(WorkerGitBinding),
+      nextCursor: z.string().nullable(),
+    }),
   },
   [`GET ${W}/git-deploy/binding`]: {
     summary: 'Get the git source settings of a Worker',

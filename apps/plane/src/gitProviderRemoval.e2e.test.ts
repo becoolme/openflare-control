@@ -267,4 +267,96 @@ maybe('git provider removal', () => {
     expect(restored.status).toBe(200)
     expect(restored.body.data.installation.status).toBe('ACTIVE')
   })
+
+  it('filters and paginates cell bindings by provider beyond the first 500 Workers', async () => {
+    const installationId = await createInstallation()
+    const connectionId = await createConnection()
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
+    const cell = `pc${suffix}`
+    const team = `pt${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Removal'])
+    const workers = ['target-inst', 'target-conn']
+    for (let index = 1; index <= 500; index++) workers.push(`w${index}`)
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name)
+       select $1 || ':' || n.name, $1, $2, n.name
+         from unnest($3::text[]) as n(name)`,
+      [team, cell, workers]
+    )
+    await pool.query(
+      `insert into plane_git_repositories
+         (binding_id, installation_id, connection_id, team_id, cell_id, provider,
+          target_type, worker_id, worker_name, repo_owner, repo_name, branch,
+          root_directory, status, created_at, updated_at)
+       select 'a' || lpad(g::text, 25, '0'), null, $1, $2, $3, 'gitlab',
+              'worker', $2 || ':w' || g, 'w' || g, 'platform', 'repo-' || g,
+              'main', '.', 'ACTIVE', now() + interval '1 hour', now() + interval '1 hour'
+         from generate_series(1, 500) g`,
+      [connectionId, team, cell]
+    )
+    await pool.query(
+      `insert into plane_git_repositories
+         (binding_id, installation_id, connection_id, team_id, cell_id, provider,
+          target_type, worker_id, worker_name, repo_owner, repo_name, branch,
+          root_directory, status, created_at, updated_at)
+       values
+         ('b' || lpad('1', 25, '0'), $1, null, $2, $3, 'github', 'worker',
+          $2 || ':target-inst', 'target-inst', 'OpenFlare-Test', 'target-inst-repo',
+          'main', '.', 'ACTIVE', now() - interval '1 hour', now() - interval '1 hour'),
+         ('c' || lpad('1', 25, '0'), null, $4, $2, $3, 'gitlab', 'worker',
+          $2 || ':target-conn', 'target-conn', 'platform', 'target-conn-repo',
+          'main', '.', 'ACTIVE', now() - interval '2 hours', now() - interval '2 hours')`,
+      [installationId, team, cell, connectionId]
+    )
+    const path = `/api/v1/cells/${cell}/git-deploy/bindings`
+
+    const first = await api('GET', path)
+    expect(first.status).toBe(200)
+    expect(first.body.data.bindings).toHaveLength(500)
+    expect(first.body.data.bindings.map((row: any) => row.workerName)).not.toContain('target-inst')
+    expect(first.body.data.bindings.map((row: any) => row.workerName)).not.toContain('target-conn')
+    expect(typeof first.body.data.nextCursor).toBe('string')
+    const second = await api('GET', `${path}?before=${first.body.data.nextCursor}`)
+    expect(second.status).toBe(200)
+    expect(second.body.data.bindings.map((row: any) => row.workerName)).toEqual([
+      'target-inst',
+      'target-conn',
+    ])
+    expect(second.body.data.nextCursor).toBeNull()
+
+    const byInstallation = await api('GET', `${path}?installationId=${installationId}`)
+    expect(byInstallation.status).toBe(200)
+    expect(byInstallation.body.data.bindings.map((row: any) => row.workerName)).toEqual([
+      'target-inst',
+    ])
+    expect(byInstallation.body.data.nextCursor).toBeNull()
+
+    const connectionWorkers: string[] = []
+    let cursor: string | null = null
+    let pages = 0
+    do {
+      const query = new URLSearchParams({ connectionId, limit: '100' })
+      if (cursor) query.set('before', cursor)
+      const page = await api('GET', `${path}?${query.toString()}`)
+      expect(page.status).toBe(200)
+      expect(page.body.data.bindings.every((row: any) => row.connectionId === connectionId)).toBe(
+        true
+      )
+      connectionWorkers.push(...page.body.data.bindings.map((row: any) => row.workerName))
+      cursor = page.body.data.nextCursor
+      pages++
+    } while (cursor && pages < 10)
+    expect(pages).toBe(6)
+    expect(connectionWorkers).toHaveLength(501)
+    expect(connectionWorkers).toContain('target-conn')
+    expect(connectionWorkers).not.toContain('target-inst')
+
+    const ambiguous = await api(
+      'GET',
+      `${path}?installationId=${installationId}&connectionId=${connectionId}`
+    )
+    expect(ambiguous.status).toBe(400)
+    expect((await api('GET', `${path}?limit=501`)).status).toBe(400)
+  })
 })

@@ -45,6 +45,7 @@ function close() {
 // Counts remain authoritative when the operator cannot list every Worker.
 const workers = ref<string[]>([])
 const loadingWorkers = ref(false)
+const workersError = ref<'failed' | 'partial' | null>(null)
 watch(
   () => props.target,
   async (target, _, onCleanup) => {
@@ -53,24 +54,58 @@ watch(
       active = false
     })
     workers.value = []
+    workersError.value = null
     loadingWorkers.value = Boolean(target?.bindings)
     if (!target || !target.bindings) return
+    let failed = false
     const result = await consoleApi<{ cells: { cellId: string }[] }>('/api/v1/cells').catch(
       () => null
     )
-    for (const cell of result?.cells ?? []) {
-      if (!active || workers.value.length >= target.bindings) break
-      const list = await consoleApi<{ bindings: GitRepositoryBindingInfo[] }>(
-        `/api/v1/cells/${encodeURIComponent(cell.cellId)}/git-deploy/bindings`
-      ).catch(() => null)
+    if (!active) return
+    if (!result) {
+      workersError.value = 'failed'
+      loadingWorkers.value = false
+      return
+    }
+    for (const cell of result.cells ?? []) {
       if (!active) return
-      for (const binding of list?.bindings ?? []) {
-        const id = target.kind === 'installation' ? binding.installationId : binding.connectionId
-        if (id === target.id && binding.workerName)
-          workers.value.push(`${binding.cellId} / ${binding.teamId} / ${binding.workerName}`)
+      if (workers.value.length >= target.bindings) break
+      let before: string | null = null
+      const seenCursors = new Set<string>()
+      for (;;) {
+        const params = new URLSearchParams()
+        if (target.kind === 'installation') params.set('installationId', target.id)
+        else params.set('connectionId', target.id)
+        if (before) params.set('before', before)
+        const list = await consoleApi<{
+          bindings: GitRepositoryBindingInfo[]
+          nextCursor?: string | null
+        }>(
+          `/api/v1/cells/${encodeURIComponent(cell.cellId)}/git-deploy/bindings?${params.toString()}`
+        ).catch(() => null)
+        if (!active) return
+        if (!list) {
+          failed = true
+          break
+        }
+        for (const binding of list.bindings ?? []) {
+          const id = target.kind === 'installation' ? binding.installationId : binding.connectionId
+          if (id === target.id && binding.workerName)
+            workers.value.push(`${binding.cellId} / ${binding.teamId} / ${binding.workerName}`)
+        }
+        const next = list.nextCursor ?? null
+        if (!next) break
+        if (seenCursors.has(next)) {
+          failed = true
+          break
+        }
+        seenCursors.add(next)
+        before = next
       }
     }
-    if (active) loadingWorkers.value = false
+    if (!active) return
+    loadingWorkers.value = false
+    if (failed) workersError.value = workers.value.length ? 'partial' : 'failed'
   },
   { immediate: true }
 )
@@ -123,6 +158,20 @@ async function confirmRemove() {
         ><li v-for="worker in workers" :key="worker">{{ worker }}</li></ul
       >
       <UiSkeleton v-if="loadingWorkers" :lines="1" />
+      <p
+        v-if="workersError"
+        role="alert"
+        data-test="git-provider-bindings-error"
+        style="color: var(--err); font-size: 12.5px; margin: 0"
+      >
+        {{
+          t(
+            workersError === 'partial'
+              ? 'gitProviders.removeBindingsPartial'
+              : 'gitProviders.removeBindingsFailed'
+          )
+        }}
+      </p>
       <span
         v-if="error"
         role="alert"
