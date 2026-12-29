@@ -795,6 +795,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/objectStore.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "s3-compatible-server",
+      "reason": "requires a real S3-compatible server and an existing bucket (PLANE_OBJECT_STORE_TEST_S3_*), plus DATABASE_URL for the two-replica acceptance; the unit suite covers the same contract over an in-process fake, so run this against a disposable MinIO/SeaweedFS container when changing the S3 object store"
+    },
+    {
       "file": "apps/plane/src/observabilityOperations.e2e.test.ts",
       "owner": "observability",
       "environment": "scratch-postgres",

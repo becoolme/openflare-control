@@ -1346,6 +1346,66 @@ Upgrading the plane does not restart cells. Upgrading cells is a normal Deployme
 re-pulls the latest desired snapshot and ACKs it. A revision fence ensures a
 restored plane database can never re-sign a revision a cell already applied.
 
+## Bundle and asset object store
+
+By default the plane keeps worker bundles in `PLANE_BUNDLE_DIR` and static
+assets in `PLANE_ASSET_DIR` on local disk. Set `PLANE_OBJECT_STORE=s3` to keep
+both in one S3-compatible bucket instead (AWS S3, MinIO, SeaweedFS, Ceph RGW
+or any service that speaks path-style S3). A shared bucket is what lets more
+than one plane process serve the same database: a cell that asks any plane
+for a bundle gets the bytes another plane stored, instead of a 404 the cell
+treats as final.
+
+| Variable                                  | Default           | Description                                                                                                               |
+| ----------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_OBJECT_STORE`                      | `dir`             | `dir` (local directories) or `s3`.                                                                                        |
+| `PLANE_OBJECT_STORE_S3_ENDPOINT`          | required for `s3` | Origin of the S3 API, such as `https://s3.us-east-1.amazonaws.com` or `http://minio:9000`. No path, query or credentials. |
+| `PLANE_OBJECT_STORE_S3_BUCKET`            | required for `s3` | An existing bucket. Requests use path-style addressing (`<endpoint>/<bucket>/<key>`).                                     |
+| `PLANE_OBJECT_STORE_S3_REGION`            | `us-east-1`       | Signing region.                                                                                                           |
+| `PLANE_OBJECT_STORE_S3_ACCESS_KEY_ID`     | required for `s3` | Access key. `PLANE_OBJECT_STORE_S3_ACCESS_KEY_ID_FILE` takes precedence.                                                  |
+| `PLANE_OBJECT_STORE_S3_SECRET_ACCESS_KEY` | required for `s3` | Secret key. `PLANE_OBJECT_STORE_S3_SECRET_ACCESS_KEY_FILE` takes precedence.                                              |
+| `PLANE_OBJECT_STORE_S3_PREFIX`            | empty             | Key prefix inside the bucket, so several installations can share one bucket.                                              |
+
+The settings are read at start; changing them needs a plane restart. A bad
+value stops the plane at boot instead of falling back to local disk. The
+endpoint may be a loopback or private address (an in-cluster MinIO, for
+example); cloud metadata addresses are refused.
+
+The credentials need `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and
+`s3:ListBucket` on the bucket. Without `s3:ListBucket`, AWS answers a read of
+a missing object with 403 instead of 404, and the plane reports it as a
+store failure. Any failure other than "not found" is returned to the cell as
+a server error, which the cell retries; it never becomes a 404.
+
+Objects keep the directory layout under the prefix:
+
+| Local path                                       | Object key                                       |
+| ------------------------------------------------ | ------------------------------------------------ |
+| `PLANE_BUNDLE_DIR/<digest>`                      | `<prefix>/bundles/<digest>`                      |
+| `PLANE_ASSET_DIR/<team>/manifests/<digest>.json` | `<prefix>/assets/<team>/manifests/<digest>.json` |
+| `PLANE_ASSET_DIR/<team>/objects/<digest>`        | `<prefix>/assets/<team>/objects/<digest>`        |
+
+To move an existing installation, stop the plane, copy both directories into
+the bucket with any S3 sync tool (for example
+`aws s3 sync "$PLANE_BUNDLE_DIR" s3://<bucket>/<prefix>/bundles/` and
+`aws s3 sync "$PLANE_ASSET_DIR" s3://<bucket>/<prefix>/assets/`), set the
+variables and start the plane again. Skip in-progress `.part` and temporary
+files; the plane ignores them anyway.
+
+Retention does not change. Bundle and asset retention decide from the
+database and delete through the store, so with a shared bucket a sweep run by
+any plane removes the bytes for all of them. The asset orphan sweep lists the
+bucket and only deletes files older than 24 hours (by the object's
+`LastModified`) that the database does not reference.
+
+The system backup archives local volumes only. With `PLANE_OBJECT_STORE=s3`
+the `plane-bundles` and `plane-assets` volumes stay empty, so back up the
+bucket with the object store's own tooling (versioning, replication or a
+scheduled sync).
+
+Browser-run artifacts, D1 transfer artifacts and container image uploads are
+still kept on the local disk of the plane that received them.
+
 ## Backups
 
 - Postgres: a normal `pg_dump` is enough. The plane state is small
@@ -1355,7 +1415,8 @@ restored plane database can never re-sign a revision a cell already applied.
 - `PLANE_SECRETS_KEY`: back it up separately. It is independent of the signing
   secret. Losing it means every worker secret must be re-entered; rotating it
   requires re-encrypting the values first.
-- Bundles: back up `PLANE_BUNDLE_DIR` (content-addressed; additive).
+- Bundles and assets: back up `PLANE_BUNDLE_DIR` and `PLANE_ASSET_DIR`
+  (content-addressed; additive), or the bucket when `PLANE_OBJECT_STORE=s3`.
 - Signing secret: back it up separately; losing it means re-trusting a new key
   on every cell.
 

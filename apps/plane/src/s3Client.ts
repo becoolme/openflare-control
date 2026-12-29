@@ -43,7 +43,7 @@ const NULL_BODY_STATUS = new Set([204, 205, 304])
 interface PinnedRequestInit {
   method: string
   headers: Record<string, string>
-  body?: string
+  body?: string | Uint8Array
   signal?: AbortSignal
 }
 
@@ -140,7 +140,7 @@ export interface S3Part {
   etag: string
 }
 
-const sha256Hex = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+const sha256Hex = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest()
 
 /** RFC 3986 unreserved-only encoding, as SigV4 canonicalization requires. */
@@ -236,7 +236,7 @@ export function signRequest(input: {
   region: string
   accessKey: string
   secretKey: string
-  body?: string
+  body?: string | Uint8Array
   now?: Date
   service?: string
 }): { url: string; headers: Record<string, string> } {
@@ -321,7 +321,8 @@ async function send(
   method: string,
   url: string,
   body?: string,
-  options?: S3TransportOptions
+  options?: S3TransportOptions,
+  signal?: AbortSignal
 ): Promise<{ status: number; text: string }> {
   const signed = signRequest({
     method,
@@ -342,7 +343,9 @@ async function send(
           ...(body !== undefined ? { 'content-type': 'application/xml' } : {}),
         },
         body,
-        signal: AbortSignal.timeout(30_000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+          : AbortSignal.timeout(30_000),
       },
       options
     )
@@ -620,9 +623,10 @@ async function readBoundedResponseText(res: Response, maxBytes: number): Promise
 export async function putObject(
   dest: S3Destination,
   key: string,
-  body: string,
+  body: string | Uint8Array,
   contentType: string,
-  options?: S3TransportOptions
+  options?: S3TransportOptions,
+  timeoutMs = 30_000
 ): Promise<{ etag: string | null }> {
   const url = objectUrl(dest, key)
   const signed = signRequest({
@@ -641,7 +645,7 @@ export async function putObject(
         method: 'PUT',
         headers: { ...signed.headers, 'content-type': contentType },
         body,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(timeoutMs),
       },
       options
     )
@@ -664,10 +668,197 @@ export async function putObject(
 export async function deleteObject(
   dest: S3Destination,
   key: string,
-  options?: S3TransportOptions
+  options?: S3TransportOptions,
+  signal?: AbortSignal
 ): Promise<void> {
-  const res = await send(dest, 'DELETE', objectUrl(dest, key), undefined, options)
+  const res = await send(dest, 'DELETE', objectUrl(dest, key), undefined, options, signal)
   if (res.status !== 404 && (res.status < 200 || res.status >= 300)) {
     throw s3Error('DeleteObject', res.status, res.text)
   }
+}
+
+/**
+ * Stream one object. `null` = the object does not exist (404). The body is
+ * handed to the caller unbuffered; a pending read that sees no chunk for
+ * OBJECT_READ_IDLE_TIMEOUT_MS errors the stream, so a stalled store cannot
+ * pin a cell fetch forever while a steady large transfer is never cut off.
+ */
+export async function getObjectStream(
+  dest: S3Destination,
+  key: string,
+  options?: S3TransportOptions,
+  idleTimeoutMs = OBJECT_READ_IDLE_TIMEOUT_MS
+): Promise<{ body: ReadableStream<Uint8Array>; contentLength: number | null } | null> {
+  const signed = signRequest({
+    method: 'GET',
+    url: objectUrl(dest, key),
+    region: dest.region,
+    accessKey: dest.accessKey,
+    secretKey: dest.secretKey,
+  })
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const armIdleTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(new Error('S3 GetObject stalled')), idleTimeoutMs)
+    timer.unref?.()
+  }
+  const stopIdleTimer = () => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+  }
+  armIdleTimer()
+  let res: Response
+  try {
+    res = await pinnedRequest(
+      signed.url,
+      { method: 'GET', headers: signed.headers, signal: controller.signal },
+      options
+    )
+  } catch (error) {
+    stopIdleTimer()
+    throw new S3RequestError(
+      `S3 GET failed: ${error instanceof Error ? error.message : String(error)}`,
+      0
+    )
+  }
+  if (res.status === 404) {
+    stopIdleTimer()
+    await res.body?.cancel().catch(() => undefined)
+    return null
+  }
+  if (res.status < 200 || res.status >= 300 || !res.body) {
+    stopIdleTimer()
+    const text = await readBoundedResponseText(res, 16 * 1024)
+    throw s3Error('GetObject', res.status, text)
+  }
+  // Headers arrived. From here the timer runs only while a read is pending,
+  // so a slow downstream consumer is never mistaken for a stalled store.
+  stopIdleTimer()
+  const header = res.headers.get('content-length')
+  const contentLength = header !== null && /^\d+$/.test(header) ? Number(header) : null
+  const reader = res.body.getReader()
+  const body = new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      try {
+        armIdleTimer()
+        const chunk = await reader.read()
+        stopIdleTimer()
+        if (chunk.done) {
+          stream.close()
+          return
+        }
+        stream.enqueue(chunk.value)
+      } catch (error) {
+        stopIdleTimer()
+        // A throw from pull() errors the stream for the consumer.
+        throw new S3RequestError(
+          `S3 GetObject failed: ${error instanceof Error ? error.message : String(error)}`,
+          0
+        )
+      }
+    },
+    async cancel(reason) {
+      stopIdleTimer()
+      await reader.cancel(reason).catch(() => undefined)
+    },
+  })
+  return { body, contentLength }
+}
+
+/** Read one object fully into memory, refusing bodies past `maxBytes`.
+ * `null` = absent. */
+export async function getObjectBytes(
+  dest: S3Destination,
+  key: string,
+  maxBytes: number,
+  options?: S3TransportOptions
+): Promise<Uint8Array | null> {
+  const object = await getObjectStream(dest, key, options)
+  if (!object) return null
+  if (object.contentLength !== null && object.contentLength > maxBytes) {
+    await object.body.cancel().catch(() => undefined)
+    throw new S3RequestError(`S3 object exceeds ${maxBytes} bytes`, 0)
+  }
+  const reader = object.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw new S3RequestError(`S3 object exceeds ${maxBytes} bytes`, 0)
+    }
+    chunks.push(value)
+  }
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
+/** Existence + size probe. `null` = absent (404); other failures throw. */
+export async function statObject(
+  dest: S3Destination,
+  key: string,
+  options?: S3TransportOptions
+): Promise<{ contentLength: number } | null> {
+  try {
+    const head = await headObject(dest, key, options)
+    return { contentLength: head.contentLength }
+  } catch (error) {
+    if (error instanceof S3RequestError && error.status === 404) return null
+    throw error
+  }
+}
+
+export interface S3ListedObject {
+  key: string
+  lastModified: Date
+  size: number
+}
+
+/** Bucket-level URL (no object key) for bucket operations such as list. */
+function bucketUrl(dest: S3Destination, query: Array<[string, string]>): string {
+  const base = dest.endpoint.replace(/\/+$/, '')
+  const qs = query.map(([k, v]) => `${rfc3986(k)}=${rfc3986(v)}`).join('&')
+  return `${base}/${rfc3986(dest.bucket)}${qs ? `?${qs}` : ''}`
+}
+
+/**
+ * One ListObjectsV2 page under `prefix` (an absolute key prefix, already
+ * including the destination prefix). Returns the continuation token for the
+ * next page, or `null` once the listing is complete.
+ */
+export async function listObjectsV2(
+  dest: S3Destination,
+  prefix: string,
+  continuationToken: string | null,
+  options?: S3TransportOptions,
+  maxKeys = 1000
+): Promise<{ objects: S3ListedObject[]; nextContinuationToken: string | null }> {
+  const query: Array<[string, string]> = [
+    ['list-type', '2'],
+    ['max-keys', String(maxKeys)],
+    ['prefix', prefix],
+  ]
+  if (continuationToken) query.push(['continuation-token', continuationToken])
+  const res = await send(dest, 'GET', bucketUrl(dest, query), undefined, options)
+  if (res.status < 200 || res.status >= 300) throw s3Error('ListObjectsV2', res.status, res.text)
+  const objects: S3ListedObject[] = []
+  for (const match of res.text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const block = match[1]!
+    const key = xmlTag(block, 'Key')
+    const lastModified = xmlTag(block, 'LastModified')
+    const size = xmlTag(block, 'Size')
+    if (key === null || lastModified === null) continue
+    const modified = new Date(lastModified)
+    if (Number.isNaN(modified.getTime())) continue
+    objects.push({ key, lastModified: modified, size: size === null ? 0 : Number(size) })
+  }
+  const truncated = xmlTag(res.text, 'IsTruncated') === 'true'
+  const next = truncated ? xmlTag(res.text, 'NextContinuationToken') : null
+  if (truncated && !next) {
+    throw new S3RequestError('S3 ListObjectsV2 truncated without a continuation token', res.status)
+  }
+  return { objects, nextContinuationToken: next }
 }

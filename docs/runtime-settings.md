@@ -174,6 +174,11 @@ capture or deletion policies during upgrade.
   them requires recreating the runner container; they are not live console policy.
   Per-service container resource limits (`OPENFLARE_<SERVICE>_{CPUS,MEMORY,PIDS_LIMIT}`)
   are deployment safety ceilings; changing them requires recreating the affected service.
+- The bundle and asset object store (`PLANE_OBJECT_STORE` and
+  `PLANE_OBJECT_STORE_S3_*`) is read when the plane starts. Changing it
+  moves where every replica reads and writes bytes, so it needs a restart of
+  every plane together with a copy of the existing objects; it is not live
+  console policy.
 - Code constants such as `PLANE_TEAM_ASSET_QUOTA` and `PLANE_ASSET_FILES_MAX`
   are not environment variables. Review separately if product limits change.
 

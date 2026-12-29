@@ -16,14 +16,13 @@ import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
 import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
-import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { resolveSnapshotTiming } from './snapshotTiming.js'
 import { attachDbFailoverHandling } from './dbFailover.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
-import { DirAssetStore } from './assetStore.js'
+import { createObjectStores, objectStoreConfigFromEnv } from './objectStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
@@ -413,8 +412,19 @@ if (
     'PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS must be an integer between 1000 and 1800000'
   )
 }
-const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
-const bundleStore = new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles'))
+// Bundles and assets: local directories by default, or one S3-compatible
+// bucket shared by every plane replica (PLANE_OBJECT_STORE=s3, #2540).
+const objectStoreConfig = objectStoreConfigFromEnv()
+const { assetStore, bundleStore } = createObjectStores(objectStoreConfig)
+if (objectStoreConfig.kind === 's3') {
+  logPlaneEvent('info', 'bundles and assets use the S3 object store', {
+    details: {
+      endpoint: objectStoreConfig.destination.endpoint,
+      bucket: objectStoreConfig.destination.bucket,
+      prefix: objectStoreConfig.destination.prefix,
+    },
+  })
+}
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
   env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
 )
