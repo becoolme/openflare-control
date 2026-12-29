@@ -43,6 +43,59 @@ every component, and follows reads through helpers and composables in `.ts` file
 Both find new files by themselves. An exemption needs a reason.
 Content behind a click is covered only by the source check, so test it yourself.
 
+## Console UI
+
+These rules come from layout bugs that kept coming back. The UI lint crawl
+(`apps/console/test/e2e.ui-lint.browser.test.ts`, rules in
+`test/ui-lint/checks.ts`) enforces most of them; run it after UI changes.
+Lint passing is not enough. Run it with `UI_LINT_OUT=<dir> UI_LINT_SHOTS=all`,
+which saves a full-page screenshot of every page and dialog, and look at the
+pages you touched before calling a UI change done. When a layout bug gets
+past the lint, add a rule that fails on it first, then fix it.
+
+Page skeleton:
+
+- A top-level page puts its content in `.wrap`. The layout adds no gutter, so a
+  page without it touches the sidebar (lint rule `gutter`).
+- Do not reuse a global class name for a different job. `.sub` is the tab strip
+  (border-bottom), `.kind` is a bordered chip. Write `class="sub"` on a
+  subtitle and it gets an underline. Use `.muted`, `.pnl-sub` or a scoped name.
+- Panels are `.card.pnl` with `header.pnl-h > .pnl-hd > h2.pnl-t + p.pnl-sub`,
+  actions in `.pnl-acts`. A `.card` with `padding: 0` gives every child its own
+  side padding, including the empty state (lint rule `inset`). Use
+  `.pnl-empty` for empty states.
+
+Forms:
+
+- Create and edit forms (dialogs, inline panels) stack each field as
+  `label.control-field` (label text, then the control, then a `.csf-hint` or
+  error) and lay several fields out with `.pnl-grid`. Actions go last, in
+  `.dlg-acts` or `.pnl-form-acts`, right-aligned.
+- Settings forms (one value per row, saved together) use rows of label and help
+  text on the left and the control in a fixed column on the right
+  (about 200–320px), with a divider between rows. Do not place a control at a
+  percentage width next to its label.
+- Controls in one row share one height (32px; `UiButton size="sm"` with small
+  fields). A checkbox label is centred on the field beside it.
+- Text next to a control or box keeps a gap. A hint, note or row title is at
+  least 4px (measured on the glyphs) from the control or box above or below it (lint rules `label-gap`,
+  `text-gap`, `no-gap`). A `.pnl` already spaces its direct children, so put
+  notes and boxes at that level instead of in a wrapper with no gap.
+- Booleans in settings are `UiSwitch`; checkboxes are for consent and for
+  multi-select lists.
+- A field's hint and error belong inside its `label.control-field`. An error
+  uses `role="alert"`.
+
+Text:
+
+- Every visible string comes from the console locales (`en`, `zh-CN`, `zh-TW`).
+  Labels the plane returns for display (setting fields, step-up categories) are
+  mapped to locale keys by id in the console, with the server label as the
+  fallback.
+- No accent borders on one side of a box (`border-left: 3px solid …`) and no
+  gradient or glow decoration. Separate things with spacing, `--b1` borders
+  and `--s2` fills.
+
 ## CLI direction (decided 2026-11-28)
 
 The `of` CLI stays in **Rust** — extend `of-local/src/bin/of.rs` in becool/openflare,

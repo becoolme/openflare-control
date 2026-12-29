@@ -548,9 +548,9 @@ async function copySecret(secret: string) {
           <div v-if="catalogError" role="alert" class="events-err">{{ t('notifications.catalogLoadFailed', { message: catalogError.message }) }}<UiButton size="sm" class="events-retry" @click="refreshCatalog()">{{ t('common.retry') }}</UiButton></div>
           <p v-else-if="catalogPending && !catalog" class="muted sm">{{ t('notifications.catalogLoading') }}</p>
           <p v-else-if="eventTypes.length === 0" class="muted sm">{{ t('notifications.catalogEmpty') }}</p>
-          <label v-for="e in eventTypes" :key="e.type" class="chk-inline">
+          <label v-for="e in eventTypes" :key="e.type" class="chk-inline ntf-ev">
             <input v-model="picked[e.type]" type="checkbox">
-            <span><span class="mono">{{ e.type }}</span> <span class="muted sm">— {{ notificationEventDescription(t, e) }}</span></span>
+            <span class="ntf-ev-text"><span class="mono">{{ e.type }}</span> <span class="ntf-ev-desc">— {{ notificationEventDescription(t, e) }}</span></span>
           </label>
         </fieldset>
 
@@ -693,5 +693,25 @@ async function copySecret(secret: string) {
 }
 .events-retry {
   margin-left: 10px;
+}
+/* Event rows wrap inside the form box: the checkbox stays on the first
+   line and the description is prose, not mono. */
+.ntf-ev {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+.ntf-ev > input {
+  flex: none;
+  margin-top: 3px;
+}
+.ntf-ev-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.ntf-ev-desc {
+  color: var(--t3);
+  font-size: 12.5px;
 }
 </style>
