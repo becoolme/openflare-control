@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool, type PoolConfig } from 'pg'
+import { sqlFragment } from '../sqlFragment.js'
 
 const LABEL_PATTERN = /^[a-z][a-z0-9_]{0,40}$/
 
@@ -35,12 +36,12 @@ export async function createIsolatedTestSchema(
   }
   let pool: Pool | undefined
   try {
-    await admin.query(`create schema ${schema}`)
+    await admin.query(`create schema ${sqlFragment(schema)}`)
     pool = new Pool(poolConfig)
     await pool.query(await readFile(new URL('../schema.sql', import.meta.url), 'utf8'))
   } catch (error) {
     await pool?.end().catch(() => undefined)
-    await admin.query(`drop schema if exists ${schema} cascade`).catch(() => undefined)
+    await admin.query(`drop schema if exists ${sqlFragment(schema)} cascade`).catch(() => undefined)
     await admin.end().catch(() => undefined)
     throw error
   }
@@ -50,7 +51,7 @@ export async function createIsolatedTestSchema(
     if (cleaned) return
     cleaned = true
     await suitePool.end().catch(() => undefined)
-    await admin.query(`drop schema if exists ${schema} cascade`).catch(() => undefined)
+    await admin.query(`drop schema if exists ${sqlFragment(schema)} cascade`).catch(() => undefined)
     await admin.end().catch(() => undefined)
   }
   return { schema, pool: suitePool, poolConfig, cleanup }
