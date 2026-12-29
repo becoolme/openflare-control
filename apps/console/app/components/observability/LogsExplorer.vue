@@ -131,7 +131,10 @@ const readForm = () => {
 watch(() => route.query, readForm, { immediate: true, deep: true })
 
 const view = computed(() => (route.query.view === 'invocations' ? 'invocations' : 'events'))
-const params = computed(() => {
+/** What the URL and team select, before the default time window. A string, so
+ *  a URL change that is not a filter (opening the drawer) leaves it equal and
+ *  `params`, which reads the clock, is not evaluated again. */
+const filterParams = computed(() => {
   const p = new URLSearchParams()
   if (!props.lockedWorkerId && activeTeam.value) p.set('team', activeTeam.value)
   if (props.lockedWorkerId) p.set('workers', props.lockedWorkerId)
@@ -145,6 +148,12 @@ const params = computed(() => {
     const value = route.query[key]
     if (typeof value === 'string' && value) p.set(key, value)
   }
+  return p.toString()
+})
+const params = computed(() => {
+  const p = new URLSearchParams(filterParams.value)
+  // Switching the view loads afresh, so it moves the default window too.
+  void view.value
   if (!p.has('since')) p.set('since', String(Date.now() - 3_600_000))
   return p.toString()
 })
@@ -162,7 +171,8 @@ const pending = ref(false)
 const loadingMore = ref(false)
 const loadMoreError = ref('')
 const error = ref('')
-const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
+/** `complete` is false while `logs` holds only the rows the list had. */
+const drawer = ref<{ invocationId: string; logs: LogRow[]; complete: boolean } | null>(null)
 const drawerPending = ref(false)
 const drawerError = ref('')
 const bodyCopied = ref(false)
@@ -330,7 +340,12 @@ async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
   const seq = ++drawerSeq
   drawerError.value = ''
-  drawer.value = { invocationId, logs: [] }
+  // Show what the list already holds; it is newest first, the drawer oldest first.
+  drawer.value = {
+    invocationId,
+    logs: logs.value.filter((row) => row.invocationId === invocationId).reverse(),
+    complete: false,
+  }
   drawerPending.value = true
   try {
     const p = new URLSearchParams()
@@ -340,7 +355,7 @@ async function loadInvocation(invocationId: string) {
       `/api/v1/observability/invocations/${encodeURIComponent(invocationId)}?${p}`
     )
     if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
-      drawer.value = { invocationId, logs: data.logs }
+      drawer.value = { invocationId, logs: data.logs, complete: true }
   } catch (e) {
     if (seq === drawerSeq && drawer.value?.invocationId === invocationId)
       drawerError.value = e instanceof Error ? e.message : String(e)
@@ -579,6 +594,8 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
       : undefined
   const instanceOff = instanceSettings.value?.requestBody === 'off'
   if (!row) {
+    // The row carrying the body may not have loaded yet.
+    if (!drawer.value?.complete) return null
     return {
       state: 'absent',
       segments: [],
@@ -1138,14 +1155,19 @@ const timelineMetaOf = (row: LogRow) => {
       >
         <div class="inv-head">
           <div style="min-width: 0">
-            <div v-if="summary" class="inv-title">
+            <div
+              v-if="summary && (drawer.complete || summary.method || summary.path)"
+              class="inv-title"
+            >
               <span class="mono">{{ summary.method || 'REQ' }}</span>
               <span class="mono inv-path" :title="summary.path || ''">{{
                 requestTarget(summary.path)
               }}</span>
-              <UiBadge :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'">{{
-                summary.status ?? t('logsExplorer.running')
-              }}</UiBadge>
+              <UiBadge
+                v-if="drawer.complete || summary.status != null"
+                :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'"
+                >{{ summary.status ?? t('logsExplorer.running') }}</UiBadge
+              >
               <span v-if="summary.duration != null" class="mono dim">{{
                 formatDuration(summary.duration)
               }}</span>
@@ -1278,7 +1300,7 @@ const timelineMetaOf = (row: LogRow) => {
           }}</UiButton>
         </div>
         <section
-          v-else-if="drawer.logs.length"
+          v-if="drawer.logs.length"
           class="inv-sec"
           :aria-label="t('logsExplorer.logTimeline')"
         >
@@ -1307,10 +1329,13 @@ const timelineMetaOf = (row: LogRow) => {
             </div>
           </div>
         </section>
-        <UiSkeleton v-else-if="drawerPending" :lines="6" />
-        <p v-else class="muted" style="margin: 0; font-size: 12.5px">{{
-          t('logsExplorer.noInvocationLogs')
-        }}</p>
+        <UiSkeleton v-if="drawerPending" :lines="drawer.logs.length ? 2 : 6" />
+        <p
+          v-if="drawer.complete && !drawer.logs.length"
+          class="muted"
+          style="margin: 0; font-size: 12.5px"
+          >{{ t('logsExplorer.noInvocationLogs') }}</p
+        >
         <p class="muted inv-hint">{{ t('logsExplorer.privacyHint') }}</p>
       </aside>
     </div>
