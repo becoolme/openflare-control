@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- dynamic database rows */
 /**
  * Regression for issue #2552: a fixture interrupted after inserting a backup
  * destination must not contaminate a restore or migration suite that runs
@@ -8,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { checkMigrationVolumeReadiness } from './containerMigrationVolumeReadiness.js'
-import { createSecretsCipher } from './secretsCipher.js'
+import { createSecretsCipher, SecretDecryptionError } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 import { resolveTargetDestination } from './volumeBackups.js'
@@ -25,17 +24,25 @@ maybe('backup destination fixture isolation', () => {
   const suiteDestinationId = `backup-destination-${suffix}`
   let sharedPool: Pool | undefined
   let isolated: IsolatedTestSchema | undefined
+  let createdSharedTable = false
 
   afterEach(async () => {
     await isolated?.cleanup()
     isolated = undefined
     if (sharedPool) {
-      await sharedPool
-        .query('delete from public.plane_backup_destinations where id=$1', [leftoverId])
-        .catch(() => undefined)
+      if (createdSharedTable) {
+        await sharedPool
+          .query('drop table if exists public.plane_backup_destinations cascade')
+          .catch(() => undefined)
+      } else {
+        await sharedPool
+          .query('delete from public.plane_backup_destinations where id=$1', [leftoverId])
+          .catch(() => undefined)
+      }
       await sharedPool.end().catch(() => undefined)
       sharedPool = undefined
     }
+    createdSharedTable = false
   })
 
   it('ignores a destination from an interrupted fixture when the migration suite uses another cipher', async () => {
@@ -46,10 +53,16 @@ maybe('backup destination fixture isolation', () => {
     // Clone only the destination table instead of reapplying the full schema
     // so the regression stays inside the default test timeout.
     sharedPool = new Pool({ connectionString: url })
-    await sharedPool.query(
-      `create table if not exists public.plane_backup_destinations
-         (like ${isolated.schema}.plane_backup_destinations including all)`
+    const existingTable = await sharedPool.query<{ present: string | null }>(
+      "select to_regclass('public.plane_backup_destinations') as present"
     )
+    if (!existingTable.rows[0]?.present) {
+      await sharedPool.query(
+        `create table public.plane_backup_destinations
+           (like ${isolated.schema}.plane_backup_destinations including all)`
+      )
+      createdSharedTable = true
+    }
 
     // Simulate volumeBackups.beforeEach timing out right after inserting its
     // destination, so its cleanup and afterAll never run.
@@ -112,16 +125,16 @@ maybe('backup destination fixture isolation', () => {
     // The leftover row is still present in the shared schema, and its cipher
     // cannot be opened by the suite, which is the contamination this fix
     // prevents the suite from observing.
-    const leftover = await sharedPool.query(
+    const leftover = await sharedPool.query<{ secret_key: string }>(
       'select secret_key from public.plane_backup_destinations where id=$1',
       [leftoverId]
     )
     expect(leftover.rows).toHaveLength(1)
     expect(() =>
       SUITE_SECRETS.decrypt(
-        String((leftover.rows[0] as any).secret_key),
+        leftover.rows[0]!.secret_key,
         secretContexts.backupDestinationSecretKey(leftoverId)
       )
-    ).toThrow()
+    ).toThrow(SecretDecryptionError)
   })
 })
