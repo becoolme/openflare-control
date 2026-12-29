@@ -122,6 +122,19 @@ baseline if the file's count changes. In a utility module, the comment may
 instead sit on a constant declaration when every nested literal is technical
 data rather than user-facing prose.
 
+## Copy supplied by the plane
+
+The plane sends system-setting labels (`apps/plane/src/settingGroups.ts`) and
+notification event descriptions (`apps/plane/src/notifications/events.ts`) in
+English. The source guard above cannot see them, because the console only
+renders a variable. `apps/console/app/utils/serverCopy.ts` maps their ids to
+catalog keys and falls back to the server text for ids it does not know.
+
+`apps/console/test/server-copy.test.ts` walks the plane's definitions and fails
+when a group, field, unit, option or event has no entry in every catalog, or
+when the English entry no longer matches the plane wording. When adding a
+setting or an event, add its keys to all three catalogs in the same change.
+
 ## Translating more pages
 
 Navigation, sign-in, the worker list and detail pages, deployments, logs,

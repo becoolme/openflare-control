@@ -3,6 +3,7 @@ import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { statusLabel } from '~/utils/statusLabel'
+import { notificationEventDescription } from '~/utils/serverCopy'
 import { useCopy } from '~/composables/useCopy'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
@@ -541,7 +542,7 @@ async function copySecret(secret: string) {
           <p v-else-if="eventTypes.length === 0" class="muted sm" style="margin: 0">{{ t('notifications.catalogEmpty') }}</p>
           <label v-for="e in eventTypes" :key="e.type" class="chk-inline ntf-ev">
             <input v-model="picked[e.type]" type="checkbox">
-            <span class="ntf-ev-text"><span class="mono">{{ e.type }}</span> <span class="ntf-ev-desc">— {{ e.description }}</span></span>
+            <span class="ntf-ev-text"><span class="mono">{{ e.type }}</span> <span class="ntf-ev-desc">— {{ notificationEventDescription(t, e) }}</span></span>
           </label>
         </fieldset>
 
