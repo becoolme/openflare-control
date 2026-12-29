@@ -5,6 +5,18 @@
   "owner": "git-deploy",
   "inputCoverage": [
     {
+      "operation": "GET /api/v1/cells/{cellId}/git-deploy/bindings",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/git-deploy/bindings",
+      "io": "query",
+      "fields": ["before", "connectionId", "installationId", "limit"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "listBindingsQuery in apps/plane/src/admin/gitDeployments.ts parses these query parameters and the contract schema in apps/plane/src/openapi/contracts/git.ts models them; apps/plane/src/gitProviderRemoval.e2e.test.ts covers provider filters, ambiguous-filter rejection and cursor pagination through the real route."
+    },
+    {
       "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
@@ -91,7 +103,8 @@
         "bindings[].updatedAt",
         "bindings[].watchPaths[]",
         "bindings[].workerId",
-        "bindings[].workerName"
+        "bindings[].workerName",
+        "nextCursor"
       ],
       "owner": "git-deploy",
       "basis": {
