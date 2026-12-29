@@ -18,6 +18,7 @@ import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
+import { resolveSnapshotTiming } from './snapshotTiming.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
@@ -245,7 +246,8 @@ if ((process.env.PLANE_MIGRATE_ON_BOOT ?? '1') !== '0') {
 // to keep the route-index ETag from repeating a value that routers saw before
 // the restore. Existing routers refetch once after each plane start.
 await rotateRouteIndexEpoch(pool)
-const signing = resolvePlaneSigningKey()
+const snapshotTiming = resolveSnapshotTiming()
+const signing = resolvePlaneSigningKey(undefined, snapshotTiming.ttlMs)
 // Bound once the feature resolver exists (below); a capability report that
 // lands before then is picked up by the resolver's initial refresh.
 let onCellCapabilitiesChanged = (): void => {}
@@ -1218,7 +1220,9 @@ if (tlsProbeSettings.intervalMs > 0) {
 // publication history can filter it out. The sweep orders cells by latest
 // expiry and renews with bounded concurrency (publicationRenewal.ts), and
 // the job runner elects one replica to run it (issue #679).
-const heartbeatMs = Number(process.env.PLANE_PUBLISH_HEARTBEAT_MS ?? 15 * 60_000)
+// PLANE_SNAPSHOT_TTL_MS / PLANE_PUBLISH_HEARTBEAT_MS: snapshotTiming.ts.
+const heartbeatMs = snapshotTiming.heartbeatMs
+console.log(`snapshots: ttl=${snapshotTiming.ttlMs}ms renewalSweep=${heartbeatMs}ms`)
 const publicationRenewalConcurrency = intEnv(
   'PLANE_PUBLISH_RENEWAL_CONCURRENCY',
   DEFAULT_PUBLICATION_RENEWAL_CONCURRENCY,

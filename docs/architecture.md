@@ -22,7 +22,8 @@ tenant request ─▶ Traefik ─▶ of-host (per cell pod)
 
 The plane is **not** on the tenant request path. It publishes signed desired
 state, serves bundle bytes, and stores ACKs. A cell keeps serving its last
-accepted snapshot until it expires (24 h protocol maximum).
+accepted snapshot until it expires (`PLANE_SNAPSHOT_TTL_MS`, 1 h by default,
+24 h protocol maximum).
 
 ## Package boundary
 

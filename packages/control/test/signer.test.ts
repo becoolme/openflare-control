@@ -73,6 +73,26 @@ describe('snapshot signer', () => {
     ).toThrow(/Invalid snapshot lifetime/)
   })
 
+  it('uses the signing context lifetime unless the caller passes one', () => {
+    const now = new Date('2026-01-01T00:00:00.000Z')
+    const ctx = { ...signing(), ttlMs: 6 * 60 * 60_000 }
+    expect(signSnapshotProtocolEnvelope({ ...input, signing: ctx, now }).envelope.expiresAt).toBe(
+      '2026-01-01T06:00:00.000Z'
+    )
+    expect(
+      signSnapshotProtocolEnvelope({ ...input, signing: ctx, now, ttlMs: 120_000 }).envelope
+        .expiresAt
+    ).toBe('2026-01-01T00:02:00.000Z')
+    expect(
+      new Date(
+        signSnapshotProtocolEnvelope({ ...input, signing: signing(), now }).envelope.expiresAt
+      ).getTime() - now.getTime()
+    ).toBe(SNAPSHOT_DEFAULT_TTL_MS)
+    expect(() => signSnapshotProtocolEnvelope({ ...input, signing: { ...ctx, ttlMs: 1 } })).toThrow(
+      /lifetime/
+    )
+  })
+
   it('keeps the envelope under the protocol size bound for an empty cell', () => {
     const ctx = signing()
     const signed = signSnapshotProtocolEnvelope({ ...input, signing: ctx })

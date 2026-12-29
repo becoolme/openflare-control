@@ -31,8 +31,9 @@ with the same retryable `OF_RESOURCE_BUSY` 503. Everything under
 Answers carry `Cache-Control: no-store`.
 
 The plane is not on the tenant request path. If it is down, cells keep serving
-their last accepted snapshot until its 24 h expiry, then fail closed (they
-refuse new work rather than serving an unverified document).
+their last accepted snapshot until it expires (1 h by default, see
+[Snapshot lifetime](#snapshot-lifetime)), then fail closed (they refuse new
+work rather than serving an unverified document).
 
 ## Correlation and error export
 
@@ -530,6 +531,35 @@ Rotation (no downtime):
 
 Never remove a key that signed a snapshot a cell may still hold: a cell only
 accepts the keys in its config, and an unknown key fails closed.
+
+## Snapshot lifetime
+
+Every signed desired-state snapshot carries an expiry. A cell that cannot
+reach the plane keeps serving its last accepted snapshot until then, and
+refuses an expired one. The plane renews each publication once a third of its
+lifetime has elapsed; the renewal sweep is leader-elected across replicas.
+
+| Variable                     | Default                                   | Meaning                                                           |
+| ---------------------------- | ----------------------------------------- | ----------------------------------------------------------------- |
+| `PLANE_SNAPSHOT_TTL_MS`      | `3600000` (1 h)                           | lifetime of each signed snapshot, 60000–86400000 (protocol bound) |
+| `PLANE_PUBLISH_HEARTBEAT_MS` | `900000`, or a quarter of a TTL under 1 h | renewal sweep interval; `0` disables renewal                      |
+
+After the last successful renewal, cells keep serving for between
+`2/3 × TTL − heartbeat` and `2/3 × TTL`. With the defaults that is roughly
+25–40 minutes of plane outage. The plane refuses to start when the heartbeat
+is at or above two thirds of the TTL, because renewals would then miss their
+window while the plane is healthy.
+
+Choosing a value:
+
+- A longer TTL rides out a longer plane outage (for example 6–24 h for a
+  single management node with no standby).
+- A shorter TTL bounds how long a cell that is cut off from the plane keeps
+  serving routes that were removed or moved in the meantime (for example
+  15–30 min where workloads may be failed over to another cell automatically).
+
+A changed value applies to each cell at its next publication or renewal;
+snapshots already on cells keep the lifetime they were signed with.
 
 ## Admin second-factor break-glass
 
@@ -1652,12 +1682,12 @@ delete target volumes as a substitute for rollback.
 
 ## Failure modes
 
-| Symptom                          | Cause                                            | Action                                                |
-| -------------------------------- | ------------------------------------------------ | ----------------------------------------------------- |
-| cells report 401                 | token rotated out of sync                        | update `of-secrets` `cell-token`, roll the cell       |
-| render-inputs 500                | `PLANE_SECRETS_KEY` changed or lost              | restore the key; otherwise re-enter every secret      |
-| desired 404                      | no publication yet                               | run the seed/publish command                          |
-| ACK 409 `OF_ACK_DIGEST_MISMATCH` | plane re-signed while the cell held an older doc | normal during a publish race; the cell retries        |
-| ACK 409 `OF_ACK_TERMINAL`        | conflicting verdict for a terminal revision      | investigate; the first verdict stands                 |
-| bundle 404                       | digest not referenced by a retained publication  | check retention/keep-N and the publication history    |
-| snapshots expire on cells        | plane down or renewals stopped                   | restore the plane; publish a new revision within 24 h |
+| Symptom                          | Cause                                            | Action                                                                          |
+| -------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| cells report 401                 | token rotated out of sync                        | update `of-secrets` `cell-token`, roll the cell                                 |
+| render-inputs 500                | `PLANE_SECRETS_KEY` changed or lost              | restore the key; otherwise re-enter every secret                                |
+| desired 404                      | no publication yet                               | run the seed/publish command                                                    |
+| ACK 409 `OF_ACK_DIGEST_MISMATCH` | plane re-signed while the cell held an older doc | normal during a publish race; the cell retries                                  |
+| ACK 409 `OF_ACK_TERMINAL`        | conflicting verdict for a terminal revision      | investigate; the first verdict stands                                           |
+| bundle 404                       | digest not referenced by a retained publication  | check retention/keep-N and the publication history                              |
+| snapshots expire on cells        | plane down or renewals stopped                   | restore the plane; check `PLANE_SNAPSHOT_TTL_MS` / `PLANE_PUBLISH_HEARTBEAT_MS` |

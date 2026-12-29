@@ -67,6 +67,9 @@ export interface SnapshotSigningContext {
   readonly keyId: string
   readonly publicKey: string
   readonly privateKey: KeyObject
+  /** Lifetime given to envelopes signed with this context when the caller
+   * passes no explicit `ttlMs`. Defaults to {@link SNAPSHOT_DEFAULT_TTL_MS}. */
+  readonly ttlMs?: number
 }
 
 /** Sign a `kind`/`scope` snapshot-protocol envelope (version/canonical 1). */
@@ -82,7 +85,7 @@ export function signSnapshotProtocolEnvelope(input: {
   if (!Number.isSafeInteger(input.revision) || input.revision < 1) {
     throw new Error('Invalid snapshot revision')
   }
-  const ttlMs = input.ttlMs ?? SNAPSHOT_DEFAULT_TTL_MS
+  const ttlMs = input.ttlMs ?? input.signing.ttlMs ?? SNAPSHOT_DEFAULT_TTL_MS
   if (!Number.isSafeInteger(ttlMs) || ttlMs < SNAPSHOT_MIN_TTL_MS || ttlMs > SNAPSHOT_MAX_TTL_MS) {
     throw new Error('Invalid snapshot lifetime')
   }
