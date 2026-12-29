@@ -129,6 +129,43 @@ This keeps signature verification on: the value is the same URL the updater
 uses by default. Re-running `install-node.sh` with a newer
 `OPENFLARE_IMAGE_TAG` also replaces the updater.
 
+### Private plane CA
+
+A remote node reaches the plane's internal API over HTTPS and verifies its
+certificate. By default it trusts only the public roots bundled in the cell
+images. When the plane's certificate chains to a private CA, install the node
+with `--plane-ca`:
+
+```sh
+sudo -E bash ./scripts/install-node.sh \
+  --plane-url 'https://<plane internal API host>' \
+  --trusted-cidr '<management/edge egress cidr>' \
+  --plane-ca ./plane-ca.pem
+```
+
+- Pass the CA that issued the plane's certificate (a PEM bundle may hold
+  intermediates and the root). A leaf certificate is not a trust anchor, and
+  the installer refuses a file that holds a private key.
+- The installer copies the file to `<config-root>/config/plane-ca.pem` and
+  writes `OF_TLS_EXTRA_CA_FILE=/etc/of/plane-ca.pem` to `.env`. The node
+  compose passes that variable to `of-host` and `cell-controller`, which read
+  the file through their existing read-only `/etc/of` mount.
+- The CA is trusted in addition to the bundled public roots, never instead of
+  them. Certificate verification stays on: there is no option to skip it.
+- A bad file stops the cell services at startup instead of falling back to
+  the public roots only, so a typo cannot silently drop the anchor.
+- The cell images honor `OF_TLS_EXTRA_CA_FILE` from the first runtime release
+  that carries it. Older images ignore the variable and keep the public roots
+  only.
+- The node updater keeps the anchor across upgrades: it only re-pins image
+  digests in the node's `docker-compose.yml`, so the variable, `.env` and the
+  CA file are untouched when it recreates `of-host`. A node installed by an
+  older `install-node.sh` has no such entry in its compose file; re-run a
+  newer `install-node.sh` with `--plane-ca` to add it.
+- To rotate the CA, re-run `install-node.sh` with the new file. It replaces
+  `plane-ca.pem`; recreate `of-host` and `cell-controller` to load it. To
+  trust both CAs during a rotation, pass one PEM file that holds both.
+
 ### Version skew gate
 
 The control plane allows cells at its own release or up to one minor release

@@ -377,3 +377,90 @@ test('the compose project name is pinned in .env and every installer compose cal
     assert.equal(result.stdout, expected)
   }
 })
+
+// --plane-ca: a private plane CA only ever adds a trust anchor. The gate
+// runs before root/docker preflight and the probe, like the bind gate, so
+// these runs never touch the host.
+const hasOpenssl = spawnSync('openssl', ['version'], { encoding: 'utf8' }).status === 0
+
+test('--plane-ca is wired as an added trust anchor, never a verification bypass', () => {
+  assert.match(script, /--plane-ca\) PLANE_CA="\$\{2:-\}"; shift 2 ;;/)
+  assert.match(script, /probe_plane --cacert "\$PLANE_CA"/)
+  assert.match(script, /persist_env OF_TLS_EXTRA_CA_FILE \/etc\/of\/plane-ca\.pem/)
+  assert.match(script, /PLANE_CA_DEST="\$\{CONFIG_ROOT\}\/config\/plane-ca\.pem"/)
+  // No path in the installer may switch TLS verification off.
+  assert.doesNotMatch(script, /curl[^\n]*(?:\s-k\b|--insecure)/)
+  const compose = readFileSync(join(root, 'deploy/docker/node/docker-compose.yml'), 'utf8')
+  assert.doesNotMatch(compose, /NODE_TLS_REJECT_UNAUTHORIZED/)
+})
+
+test('--plane-ca refuses a missing file, a private key, or a non-certificate before any host change', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-node-plane-ca-'))
+  try {
+    const key = join(dir, 'key.pem')
+    writeFileSync(
+      key,
+      '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n'
+    )
+    const junk = join(dir, 'junk.pem')
+    writeFileSync(junk, 'not a certificate\n')
+    for (const [file, message] of [
+      [join(dir, 'missing.pem'), /not a readable file/],
+      [key, /contains a private key/],
+      [junk, /no PEM CERTIFICATE block/],
+    ]) {
+      const r = runInstaller([...BASE_ARGS, '--bind', '192.0.2.10', '--plane-ca', file])
+      assert.equal(r.status, 1, r.stderr)
+      assert.match(r.stderr, message)
+      assert.doesNotMatch(
+        r.stderr,
+        /must run as root|probing/,
+        'gate must run before preflight/probe'
+      )
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test(
+  '--plane-ca accepts a CA certificate and moves on to the later checks',
+  { skip: !hasOpenssl && 'openssl unavailable' },
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openflare-node-plane-ca-'))
+    try {
+      const ca = join(dir, 'plane-ca.pem')
+      const made = spawnSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'ec',
+          '-pkeyopt',
+          'ec_paramgen_curve:prime256v1',
+          '-nodes',
+          '-keyout',
+          join(dir, 'ca.key'),
+          '-out',
+          ca,
+          '-days',
+          '1',
+          '-subj',
+          '/CN=openflare test plane CA',
+          '-addext',
+          'basicConstraints=critical,CA:TRUE',
+        ],
+        { encoding: 'utf8' }
+      )
+      assert.equal(made.status, 0, made.stderr)
+      const r = runInstaller([...BASE_ARGS, '--bind', '192.0.2.10', '--plane-ca', ca])
+      // The dummy plane is unreachable, so the run still dies — at a later
+      // check, never at the CA gate.
+      assert.equal(r.status, 1, r.stderr)
+      assert.doesNotMatch(r.stderr, /--plane-ca/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+)

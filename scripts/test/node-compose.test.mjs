@@ -379,3 +379,37 @@ test(
     assert.equal(base.services.updater, undefined)
   }
 )
+
+test(
+  'a private plane CA reaches of-host and cell-controller only as an optional added anchor',
+  { skip: skipCompose },
+  () => {
+    const { model } = renderCompose(writeFixtureEnv())
+    for (const service of ['of-host', 'cell-controller']) {
+      assert.equal(
+        model.services[service].environment?.OF_TLS_EXTRA_CA_FILE,
+        '',
+        `${service}: an install without --plane-ca keeps the bundled roots only`
+      )
+    }
+    const envFile = writeFixtureEnv()
+    writeFileSync(
+      envFile,
+      readFileSync(envFile, 'utf8') + 'OF_TLS_EXTRA_CA_FILE=/etc/of/plane-ca.pem\n'
+    )
+    const withCa = renderCompose(envFile).model
+    for (const service of ['of-host', 'cell-controller']) {
+      assert.equal(
+        withCa.services[service].environment?.OF_TLS_EXTRA_CA_FILE,
+        '/etc/of/plane-ca.pem'
+      )
+      const mount = (withCa.services[service].volumes ?? []).find((v) => v.target === '/etc/of')
+      assert.equal(
+        mount?.source,
+        `${NODE_ROOT}/config`,
+        `${service}: the CA rides the config mount`
+      )
+      assert.equal(mount?.read_only, true)
+    }
+  }
+)

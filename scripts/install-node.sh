@@ -18,6 +18,7 @@
 #     --plane-url https://api.example.com \
 #     --trusted-cidr 203.0.113.10/32 \
 #     --bind 10.8.0.12 \       # optional; see below
+#     --plane-ca ./plane-ca.pem \  # optional; private plane CA, see below
 #     --with-updater           # opt-in node updater (update profile)
 #
 # --trusted-cidr is the management node's egress address as this node will
@@ -35,6 +36,16 @@
 # edge (TLS termination, path sanitization, host exclusions) entirely,
 # so it requires the explicit --allow-wildcard-bind opt-in plus a
 # firewall restricting the port to --trusted-cidr.
+#
+# --plane-ca is for a plane whose TLS certificate chains to a private CA.
+# Pass the PEM file holding the issuing CA certificate(s), not the plane's
+# own certificate and never a key. The installer copies it to
+# <config-root>/config/plane-ca.pem (re-run with a new file to rotate) and
+# points of-host and cell-controller at it (OF_TLS_EXTRA_CA_FILE in .env).
+# The CA is trusted in addition to the bundled public roots; TLS
+# verification is never turned off. The cell images honor it from the
+# runtime release that added OF_TLS_EXTRA_CA_FILE (see docs/upgrades.md);
+# older images ignore it.
 #
 # Release images: the cell runs the release named by OPENFLARE_IMAGE_TAG
 # (environment, then the persisted .env, then the checkout's compose
@@ -66,6 +77,7 @@ OF_BIND=''
 ALLOW_WILDCARD_BIND=0
 OF_PORT='8080'
 WITH_UPDATER=0
+PLANE_CA=''
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -79,8 +91,9 @@ while [ $# -gt 0 ]; do
     --allow-wildcard-bind) ALLOW_WILDCARD_BIND=1; shift ;;
     --port) OF_PORT="${2:-}"; shift 2 ;;
     --with-updater) WITH_UPDATER=1; shift ;;
+    --plane-ca) PLANE_CA="${2:-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,36p' "$0"; exit 0 ;;
+      sed -n '2,48p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -99,6 +112,24 @@ case "$EDGE_MODE" in
 esac
 if [ "$EDGE_MODE" != 'dns-only' ] && [ -z "$CF_CIDRS" ]; then
   die "--cf-cidrs is required when --edge-mode is $EDGE_MODE (copy OPENFLARE_TRAEFIK_TRUSTED_IPS from the management install)"
+fi
+# A private plane CA only ever adds a trust anchor. Refuse anything that is
+# not a plain certificate bundle here, before any probe or host change: the
+# runtime would refuse it at startup anyway (fail closed), and a private key
+# must never be copied onto a node.
+if [ -n "$PLANE_CA" ]; then
+  { [ -f "$PLANE_CA" ] && [ -r "$PLANE_CA" ]; } || die "--plane-ca ${PLANE_CA}: not a readable file"
+  [ "$(wc -c <"$PLANE_CA")" -le 1048576 ] || die "--plane-ca ${PLANE_CA}: larger than 1 MiB — expected a PEM CA bundle"
+  if grep -q 'PRIVATE KEY-----' "$PLANE_CA"; then
+    die "--plane-ca ${PLANE_CA}: contains a private key — pass only the CA certificate(s)"
+  fi
+  grep -q -e '-----BEGIN CERTIFICATE-----' "$PLANE_CA" ||
+    die "--plane-ca ${PLANE_CA}: no PEM CERTIFICATE block — expected the CA certificate that issued the plane's TLS certificate"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl x509 -noout -in "$PLANE_CA" 2>/dev/null || die "--plane-ca ${PLANE_CA}: the first certificate does not parse"
+    openssl x509 -noout -text -in "$PLANE_CA" 2>/dev/null | grep -q 'CA:TRUE' ||
+      info "WARNING: --plane-ca ${PLANE_CA}: the first certificate is not marked CA:TRUE — pass the issuing CA, not the plane's own certificate"
+  fi
 fi
 
 # ---------- ingress bind (fail closed, never wildcard by default) ----------
@@ -230,9 +261,20 @@ info "probing ${PLANE_URL} with the cell token"
 # The token reaches curl on stdin (`-H @-`, curl 7.55+), never through argv:
 # process arguments are visible to every local user via `ps` and
 # /proc/<pid>/cmdline while the probe runs.
-PROBE="$(printf 'authorization: Bearer %s\n' "$OF_CELL_TOKEN" |
-  curl -sS -o /dev/null -w '%{http_code}' --max-time 15 -H @- \
-    "${PLANE_URL}/api/internal/clusters/${OF_CELL_ID}/of/desired" 2>/dev/null || true)"
+# With --plane-ca the probe trusts that CA (curl --cacert replaces curl's
+# default store, so a transport failure retries once on the default store:
+# the CA is additive, exactly as in the cell services).
+probe_plane() { # extra curl args
+  printf 'authorization: Bearer %s\n' "$OF_CELL_TOKEN" |
+    curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$@" -H @- \
+      "${PLANE_URL}/api/internal/clusters/${OF_CELL_ID}/of/desired" 2>/dev/null || true
+}
+if [ -n "$PLANE_CA" ]; then
+  PROBE="$(probe_plane --cacert "$PLANE_CA")"
+  [ "${PROBE:-000}" != 000 ] || PROBE="$(probe_plane)"
+else
+  PROBE="$(probe_plane)"
+fi
 PROBE="${PROBE:-000}"
 case "$PROBE" in
   000) die "plane is unreachable at ${PLANE_URL} — check the URL, DNS, and the management node's firewall" ;;
@@ -323,6 +365,21 @@ persist_env() { # key value — write once; later operator edits win
 persist_env OPENFLARE_NODE_ROOT "$CONFIG_ROOT"
 persist_env OF_BIND "$OF_BIND"
 persist_env OF_PORT "$OF_PORT"
+
+# Private plane CA: the file lives in the read-only config mount the cell
+# services already have (/etc/of) and its in-container path rides in .env,
+# so an operator re-up and the node updater's service recreate (which only
+# re-pins images) keep the anchor. The file is replaced on every run that
+# passes --plane-ca (CA rotation); the .env keys are write-once like the
+# rest (an operator who blanks them turns the anchor off).
+if [ -n "$PLANE_CA" ]; then
+  PLANE_CA_DEST="${CONFIG_ROOT}/config/plane-ca.pem"
+  cp "$PLANE_CA" "${PLANE_CA_DEST}.tmp.$$"
+  chmod 644 "${PLANE_CA_DEST}.tmp.$$"
+  mv "${PLANE_CA_DEST}.tmp.$$" "$PLANE_CA_DEST"
+  persist_env OF_TLS_EXTRA_CA_FILE /etc/of/plane-ca.pem
+  info "plane CA installed at ${PLANE_CA_DEST} (trusted in addition to the public roots)"
+fi
 
 # Compose project name, pinned in .env so every later compose call (this
 # installer, an operator re-up, and the node updater, which runs compose
