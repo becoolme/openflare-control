@@ -27,6 +27,13 @@
  *                 row overlap each other.
  *  - field-clip   a select/input leaves less room between its paddings than
  *                 its font needs, so the text is cut off at the bottom.
+ *  - text-gap     a line of text (a note, hint, empty state, row title) sits
+ *                 flush against a box above or below it: no-gap only
+ *                 compares boxes and label-gap only labels.
+ *  - inset        text inside a bordered or filled block touches its left or
+ *                 right edge (the block has no padding on that side).
+ *  - gutter       page content touches the side of the main area (the page
+ *                 forgot the shared `.wrap` gutter).
  *  - theme        a control paints a color that is not one of the page's
  *                 theme tokens (custom properties on :root), or a field's
  *                 background is far from the surface it sits on (a dark
@@ -49,6 +56,9 @@ export type UiLintRule =
   | 'row-align'
   | 'overlap'
   | 'field-clip'
+  | 'text-gap'
+  | 'inset'
+  | 'gutter'
   | 'theme'
   | 'contrast'
 
@@ -67,6 +77,13 @@ export interface UiLintConfig {
   gapPx: number
   /** A label/heading closer than this (px) under a field counts as cramped. */
   labelGapPx: number
+  /** Text closer than this (px) to a box above or below counts as flush. */
+  textGapPx: number
+  /** Text closer than this (px) to the side of the block it sits in. */
+  insetPx: number
+  /** The page's main area, and how far content must stay from its sides. */
+  main: string
+  gutterPx: number
   /** Controls side by side may differ in height or top by at most this (px). */
   rowTolerancePx: number
   /** Text that introduces the next control (labels, headings, legends). */
@@ -99,6 +116,10 @@ export const DEFAULT_CONFIG: UiLintConfig = {
   gapPx: 2,
   labelGapPx: 6,
   rowTolerancePx: 2,
+  textGapPx: 4,
+  insetPx: 6,
+  main: '#main-content',
+  gutterPx: 24,
   labels: 'label, legend, h1, h2, h3, h4, h5, h6, .csf-l, .ch-h, [role="heading"]',
   touchGroups:
     'table, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="group"], [role="toolbar"], .seg, .btn-group, .input-group',
@@ -268,8 +289,10 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
   const transparent = (c: string) => c === 'transparent' || /rgba\([^)]*,\s*0\)$/.test(c)
   // Fields always read as boxes; buttons/cards only when they draw one
   // (a borderless, unfilled button is a list row or link, meant to stack).
-  const boxy = (el: Element) => {
-    if (el.matches(FIELD)) return true
+  const boxy = (el: Element) => el.matches(FIELD) || drawn(el)
+  // Has a visible border or filled, rounded background of its own. A
+  // borderless input inside an input group is not its own box.
+  const drawn = (el: Element) => {
     const cs = getComputedStyle(el)
     const sides = (['Top', 'Right', 'Bottom', 'Left'] as const).filter(
       (s) =>
@@ -472,6 +495,163 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
         a.el,
         `${sel(best.el)} "${label(best.el)}" starts ${Math.round(best.gap)}px below it (want ≥ ${cfg.labelGapPx}px)`
       )
+  }
+
+  // ---- text-gap / inset / gutter ------------------------------------------
+  // Measure the glyph boxes of each element's own text (not its line box or
+  // padding), so a paragraph with margin 0 under a control is caught even
+  // though its line-height leaves a pixel or two of air.
+  const CONTROL = `${cfg.controls}, ${FIELD}`
+  const texts: { el: Element; r: DOMRect }[] = []
+  {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const byEl = new Map<Element, DOMRect>()
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement
+      if (!el || !n.textContent?.trim() || el.closest('script, style, svg, [aria-hidden="true"]'))
+        continue
+      if (el.closest(CONTROL) || !visible(el)) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const r = range.getBoundingClientRect()
+      if (r.width < 1 || r.height < 1) continue
+      const prev = byEl.get(el)
+      byEl.set(
+        el,
+        prev
+          ? new DOMRect(
+              Math.min(prev.left, r.left),
+              Math.min(prev.top, r.top),
+              Math.max(prev.right, r.right) - Math.min(prev.left, r.left),
+              Math.max(prev.bottom, r.bottom) - Math.min(prev.top, r.top)
+            )
+          : r
+      )
+    }
+    for (const [el, r] of byEl) texts.push({ el, r })
+  }
+  const inlineish = (el: Element) => getComputedStyle(el).display.startsWith('inline')
+  // A box inside a scroller only shows the part the scroller lets through, so
+  // measure the gap to what is on screen, not to the overflowing rect.
+  const shown = (el: Element, r: DOMRect) => {
+    let top = r.top
+    let bottom = r.bottom
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === 'visible') continue
+      const c = p.getBoundingClientRect()
+      top = Math.max(top, c.top)
+      bottom = Math.min(bottom, c.bottom)
+    }
+    return { top, bottom }
+  }
+  for (const tx of texts) {
+    // Stacked nav/menu rows are meant to sit close; tables have their own rules.
+    if (tx.el.closest(`table, nav, [role="menu"], ${cfg.labels}, ${cfg.textBoxes}`)) continue
+    const own = tx.el.closest('label, .csf-f, fieldset, .control-field')
+    const tLayer = layer(tx.el)
+    let best: { el: Element; gap: number; dir: string } | null = null
+    for (const b of boxes) {
+      if (b.layer !== tLayer || b.el.contains(tx.el) || (own && own.contains(b.el))) continue
+      const overlapX = Math.min(tx.r.right, b.r.right) - Math.max(tx.r.left, b.r.left)
+      if (overlapX < 8) continue
+      const vis = shown(b.el, b.r)
+      if (vis.bottom <= vis.top) continue
+      const below = tx.r.top - vis.bottom
+      const above = vis.top - tx.r.bottom
+      for (const [gap, dir] of [
+        [below, 'below'],
+        [above, 'above'],
+      ] as const)
+        if (gap > -2 && (!best || gap < best.gap)) best = { el: b.el, gap, dir }
+    }
+    if (best && best.gap < cfg.textGapPx && !ignored(best.el, 'text-gap'))
+      push(
+        'text-gap',
+        tx.el,
+        `text sits ${Math.round(best.gap)}px ${best.dir === 'below' ? 'below' : 'above'} ${sel(best.el)} (want ≥ ${cfg.textGapPx}px)`
+      )
+  }
+  for (const tx of texts) {
+    if (tx.el.closest(cfg.textBoxes + ', td, th')) continue
+    let box: Element | null = null
+    for (let p: Element | null = tx.el; p && p !== document.body; p = p.parentElement) {
+      if (p.matches(CONTROL)) break
+      if (boxy(p) && !inlineish(p)) {
+        box = p
+        break
+      }
+    }
+    if (!box) continue
+    const b = box.getBoundingClientRect()
+    const cs = getComputedStyle(box)
+    const left = tx.r.left - b.left - parseFloat(cs.borderLeftWidth)
+    const right = b.right - parseFloat(cs.borderRightWidth) - tx.r.right
+    const side = left < right ? left : right
+    // Past the edge: fine when the box scrolls or clips it (a code block),
+    // a bug when the text just spills out of the box.
+    if (side < -1 && !scrollsX(box) && !clippedBetween(tx.el, box))
+      push(
+        'inset',
+        tx.el,
+        `text runs ${Math.round(-side)}px past the ${left < right ? 'left' : 'right'} edge of ${sel(box)}`
+      )
+    else if (side < cfg.insetPx && side >= -1)
+      push(
+        'inset',
+        tx.el,
+        `text is ${Math.round(side)}px from the ${left < right ? 'left' : 'right'} edge of ${sel(box)} (want ≥ ${cfg.insetPx}px padding)`
+      )
+  }
+  // A field that draws a box (its border, or the focus ring while focused) must
+  // not touch the box around it either: e.g. a dialog's search input whose
+  // focus ring runs into the dialog edge.
+  for (const f of all('input, textarea, select')) {
+    if (!visible(f) || f.closest('td, th') || ignored(f, 'inset')) continue
+    const fcs = getComputedStyle(f)
+    if (!drawn(f) && !(f === document.activeElement && fcs.boxShadow !== 'none')) continue
+    let box: Element | null = null
+    for (let p = f.parentElement; p && p !== document.body; p = p.parentElement)
+      if (boxy(p) && !inlineish(p)) {
+        box = p
+        break
+      }
+    if (!box) continue
+    const r = f.getBoundingClientRect()
+    const b = box.getBoundingClientRect()
+    const cs = getComputedStyle(box)
+    const gaps = {
+      left: r.left - b.left - parseFloat(cs.borderLeftWidth),
+      right: b.right - parseFloat(cs.borderRightWidth) - r.right,
+      top: r.top - b.top - parseFloat(cs.borderTopWidth),
+    }
+    const [side, gap] = Object.entries(gaps).sort((a, z) => a[1] - z[1])[0]!
+    if (gap < cfg.insetPx && gap >= -1)
+      push(
+        'inset',
+        f,
+        `field is ${Math.round(gap)}px from the ${side} edge of ${sel(box)} (want ≥ ${cfg.insetPx}px)`
+      )
+  }
+  const mainEl = cfg.root ? null : document.querySelector(cfg.main)
+  if (mainEl && visible(mainEl)) {
+    const m = mainEl.getBoundingClientRect()
+    const items = [
+      ...texts.filter((t) => mainEl.contains(t.el)),
+      ...boxes.filter((b) => mainEl.contains(b.el) && b.layer === document.body),
+    ]
+    for (const it of items) {
+      if (ignored(it.el, 'gutter') || clippedBetween(it.el, mainEl)) continue
+      const left = it.r.left - m.left
+      const right = m.right - it.r.right
+      if (left < cfg.gutterPx || right < cfg.gutterPx) {
+        push(
+          'gutter',
+          it.el,
+          `${Math.round(Math.min(left, right))}px from the ${left < right ? 'left' : 'right'} side of the main area (want ≥ ${cfg.gutterPx}px; wrap the page in .wrap)`
+        )
+        break
+      }
+    }
   }
 
   // ---- theme -----------------------------------------------------------------
