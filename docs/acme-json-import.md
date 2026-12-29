@@ -103,3 +103,7 @@ deployment can tolerate an earlier handover.
 - The materializer only removes files with its own `openflare-imported-cert-`
   prefix and a YAML document carrying its ownership marker. An operator-authored
   file at that path is preserved and disables the certificate pass.
+
+The multi-edge design that builds on this store, including central HTTP-01
+issuance and automatic per-edge import, is in
+[edge-custom-domain-certificates.md](edge-custom-domain-certificates.md).
