@@ -16,6 +16,11 @@ export function validString(field) {
     return `gen-${'a'.repeat(16)}-${'a'.repeat(16)}.sqlite`
   if (pattern === '^[0-9a-z]{26}$' || pattern === '^[a-z0-9]{26}$') return 'a'.repeat(26)
   if (pattern === '^age1[02-9ac-hj-np-z]{58}$') return `age1${'q'.repeat(58)}`
+  if (
+    pattern ===
+    '^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$'
+  )
+    return 'v1.0.0'
   if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
   if (pattern === '^[0-9a-f]{32}$') return 'a'.repeat(32)
   if (pattern === '^[A-Za-z0-9_-]{43}$') return 'a'.repeat(43)

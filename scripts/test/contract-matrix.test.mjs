@@ -296,6 +296,11 @@ test('derived Zod parser cases are generated from the approved snapshot with neg
     'derived.operation.POST_api_v1_cli_auth_exchange.body.verifier.omit'
   )
   assert.equal(cliAuthVerifier.base.verifier, 'a'.repeat(43))
+  const upgradeGeneration = byId.get(
+    'derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.min'
+  )
+  assert.equal(upgradeGeneration.base.version, 'v1.0.0')
+  assert.equal(upgradeGeneration.expect.outcome, 'accept')
   assert.ok(
     matrix.derivedParser.deferred.length < derived.length,
     'deferred parser obligations must stay a small explicit minority'

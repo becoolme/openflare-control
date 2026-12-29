@@ -630,10 +630,6 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         [cell]
       )
       if (!state) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
-      const caps = (state.capabilities as OfCellCapabilities | null) ?? null
-      if (caps?.nodeUpdater !== true) {
-        throw cellCapabilityMissingError(cell, ['nodeUpdater'], caps)
-      }
       if (requestId) {
         const [previous] = await rows(
           db,
@@ -658,6 +654,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
           `Cell ${cell} is lost: node upgrades are refused until it is activated again`,
           'OF_CELL_LOST'
         )
+      }
+      const caps = (state.capabilities as OfCellCapabilities | null) ?? null
+      if (caps?.nodeUpdater !== true) {
+        throw cellCapabilityMissingError(cell, ['nodeUpdater'], caps)
       }
       if (
         body.ifStatus &&

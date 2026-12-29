@@ -80,8 +80,8 @@ The status and generation are compared with the cell row under the same lock
 as insertion; a stale observation — including an old `DRAINING` generation
 after the cell returned to `ACTIVE` and drained again — is refused with
 `409 OF_CELL_STATUS_CHANGED`. A retained `Idempotency-Key` replay returns the
-original operation before the status checks, so retrying a lost response is
-safe and never enqueues a second op. It enqueues one `NODE_UPGRADE` cell op
+original operation before the status and capability checks, so retrying a
+lost response is safe and never enqueues a second op. It enqueues one `NODE_UPGRADE` cell op
 carrying only the target version; progress is read through the normal cell
 op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`). The console Cells
 list shows each node's `trainVersion`, its latest upgrade result and an

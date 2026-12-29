@@ -476399,6 +476399,432 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.generation",
+      "derivedField": {
+        "path": "ifStatus.generation",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.generation",
+      "derivedField": {
+        "path": "ifStatus.generation",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.generation",
+      "derivedField": {
+        "path": "ifStatus.generation",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.generation",
+      "derivedField": {
+        "path": "ifStatus.generation",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.generation.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.generation",
+      "derivedField": {
+        "path": "ifStatus.generation",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.status.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.status",
+      "derivedField": {
+        "path": "ifStatus.status",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ACTIVE",
+            "DRAINING"
+          ]
+        },
+        "values": [
+          "ACTIVE",
+          "DRAINING"
+        ]
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.status.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.status",
+      "derivedField": {
+        "path": "ifStatus.status",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ACTIVE",
+            "DRAINING"
+          ]
+        },
+        "values": [
+          "ACTIVE",
+          "DRAINING"
+        ]
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.status.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.status",
+      "derivedField": {
+        "path": "ifStatus.status",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ACTIVE",
+            "DRAINING"
+          ]
+        },
+        "values": [
+          "ACTIVE",
+          "DRAINING"
+        ]
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.ifStatus.status.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "ifStatus.status",
+      "derivedField": {
+        "path": "ifStatus.status",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "ACTIVE",
+            "DRAINING"
+          ]
+        },
+        "values": [
+          "ACTIVE",
+          "DRAINING"
+        ]
+      },
+      "base": {
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -476419,7 +476845,11 @@
         }
       },
       "base": {
-        "version": "valid"
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
       },
       "input": {
         "kind": "null",
@@ -476457,7 +476887,11 @@
         }
       },
       "base": {
-        "version": "valid"
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
       },
       "input": {
         "kind": "omit",
@@ -476495,7 +476929,11 @@
         }
       },
       "base": {
-        "version": "valid"
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
       },
       "input": {
         "kind": "invalid",
@@ -476536,7 +476974,11 @@
         }
       },
       "base": {
-        "version": "valid"
+        "ifStatus": {
+          "generation": 1,
+          "status": "ACTIVE"
+        },
+        "version": "v1.0.0"
       },
       "input": {
         "kind": "invalid",

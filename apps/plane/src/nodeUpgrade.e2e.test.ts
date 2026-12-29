@@ -306,6 +306,7 @@ maybe('remote node upgrade e2e', () => {
       reason: 'replay guard test',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+    await setCapabilities({ nodeUpdater: false, trainVersion: 'v2.1.0' })
     const replayAfterLoss = await call('POST', `${base}/upgrade`, body, key)
     expect(replayAfterLoss.status).toBe(202)
     expect(replayAfterLoss.body.data.opId).toBe(opId)
