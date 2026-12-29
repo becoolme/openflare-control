@@ -5,7 +5,6 @@
  * evidence: prepare/apply acknowledgements from a capable target cell.
  */
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
@@ -35,6 +34,7 @@ import {
   migrationRestorePrepareOpId,
 } from './containerMigrationDataMove.js'
 import { secretContexts } from './secretContexts.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -54,6 +54,7 @@ class NoBundles implements BundleStore {
 }
 
 maybe('container migration data move e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let store: ReturnType<typeof createPlaneStore>
@@ -329,8 +330,8 @@ maybe('container migration data move e2e', () => {
   }
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'migration_data_move')
+    pool = isolated.pool
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('migration-data-move-signing-secret-0001')
     app = createApp({
@@ -406,10 +407,7 @@ maybe('container migration data move e2e', () => {
   }, 60_000)
 
   afterAll(async () => {
-    await pool
-      .query('delete from plane_backup_destinations where id=$1', [destinationId])
-      .catch(() => undefined)
-    await pool.end()
+    await isolated?.cleanup()
   })
 
   it('probes and stages every volume before applying, then resumes without a second write', async () => {
