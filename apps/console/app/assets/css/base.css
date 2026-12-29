@@ -153,6 +153,12 @@
      width; max-width still caps it at the row and the ellipsis still applies. */
   flex-shrink: 0;
 }
+/* Beside a page title, a centred badge looks high: names are mostly lowercase,
+   so their visual middle sits below the line box middle. */
+h1 ~ .badge {
+  position: relative;
+  top: 2px;
+}
 .badge i {
   width: 6px;
   height: 6px;

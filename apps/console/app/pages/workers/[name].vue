@@ -274,7 +274,7 @@ async function submitDelete() {
           <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px">
             <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em; min-width: 0; overflow-wrap: anywhere">{{ worker.name }}</h1>
             <UiBadge :tone="statusInfo.tone" dot>{{ statusInfo.label }}</UiBadge>
-            <span class="kind" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px"><span class="mono">{{ worker.workerId }}</span><UiCopyButton :text="worker.workerId" :label="t('workers.copyWorkerId')" /></span>
+            <span class="dim" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px"><span class="mono">{{ worker.workerId }}</span><UiCopyButton :text="worker.workerId" :label="t('workers.copyWorkerId')" /></span>
           </div>
           <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
             <template v-if="primaryHostname">
