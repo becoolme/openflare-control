@@ -318,7 +318,7 @@ describe('app upload panel', () => {
     expect(api).toHaveBeenCalledWith(
       '/api/v1/cells/cell-1/teams/team-1/containers/api/deployments/dep_1/logs'
     )
-    await w.get('select[aria-label="Attempt and stage"]').setValue('1/build')
+    await w.get('.gsl select').setValue('1/build')
     await flushPromises()
     expect(w.text()).toContain('built ok')
 
@@ -867,7 +867,7 @@ describe('new app validation timing', () => {
     expect(w.get('#app-custom-name-error').text()).toContain('lowercase DNS label')
     expect(w.get('[data-validate="custom-name"]').attributes('aria-invalid')).toBe('true')
     expect(w.get('[data-validate="custom-name"]').attributes('aria-describedby')).toBe(
-      'app-custom-name-error'
+      'app-custom-name-error app-custom-name-hint'
     )
 
     await w.get('[data-validate="custom-name"]').setValue('good-name')

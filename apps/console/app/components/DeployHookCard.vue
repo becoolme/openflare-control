@@ -177,26 +177,21 @@ async function revokeSecretHook(hookId: string) {
       }}</p>
     </div>
     <div style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
-      <label class="dlg-field">
-        {{ t('deployHook.environment') }}
+      <UiField
+        :label="t('deployHook.environment')"
+        :hint="envInvalid ? '' : t('deployHook.environmentHint')"
+        :error="envInvalid ? t('deployHook.environmentInvalid') : ''"
+      >
         <input
           v-model="envInput"
           class="inp mono"
           data-test="deploy-hook-env"
-          :aria-label="t('deployHook.environment')"
-          :aria-invalid="envInvalid ? 'true' : undefined"
           placeholder="production"
           autocomplete="off"
           spellcheck="false"
           @input="envTouched = true"
         />
-      </label>
-      <p v-if="envInvalid" role="alert" style="color: var(--err); font-size: 13px; margin: 0">
-        {{ t('deployHook.environmentInvalid') }}
-      </p>
-      <p v-else class="muted" style="font-size: 12.5px; margin: 0">
-        {{ t('deployHook.environmentHint') }}
-      </p>
+      </UiField>
 
       <div>
         <UiSegmented
@@ -223,23 +218,15 @@ async function revokeSecretHook(hookId: string) {
         <input v-model="useCache" type="checkbox" data-test="deploy-hook-cache" />
         <span>
           <b>{{ t('deployHook.useCache') }}</b>
-          <span class="muted" style="display: block; font-size: 12.5px">
+          <span class="muted dh-check-hint">
             {{ t('deployHook.cacheHint') }}
           </span>
         </span>
       </label>
 
-      <label class="dlg-field">
-        {{ t('deployHook.hookUrl') }}
-        <span style="display: flex; gap: 8px; align-items: center">
-          <input
-            :value="hookPath"
-            class="inp mono"
-            readonly
-            data-test="deploy-hook-url"
-            :aria-label="t('deployHook.hookUrl')"
-            style="flex: 1"
-          />
+      <UiField :label="t('deployHook.hookUrl')">
+        <span class="dh-copy-row">
+          <input :value="hookPath" class="inp mono" readonly data-test="deploy-hook-url" />
           <UiButton variant="secondary" data-test="deploy-hook-copy-url" @click="copy(hookPath)">
             {{ t('deployHook.copyUrl') }}
           </UiButton>
@@ -247,7 +234,7 @@ async function revokeSecretHook(hookId: string) {
             {{ t('deployHook.copyCurl') }}
           </UiButton>
         </span>
-      </label>
+      </UiField>
 
       <p class="muted" style="font-size: 12.5px; margin: 0">
         {{ t('deployHook.authHint', { scope: scopeHint }) }}
@@ -271,16 +258,17 @@ async function revokeSecretHook(hookId: string) {
         </p>
         <UiSkeleton v-else-if="secretState === 'loading'" :lines="2" />
         <template v-else-if="secretState === 'ready'">
-          <div v-if="createdSecret" style="display: flex; flex-direction: column; gap: 6px">
-            <span style="font-size: 12.5px">{{ t('deployHook.secretOnce') }}</span>
-            <span style="display: flex; gap: 8px; align-items: center">
+          <UiField
+            v-if="createdSecret"
+            :label="t('deployHook.secretOnce')"
+            :hint="t('deployHook.secretParamsHint')"
+          >
+            <span class="dh-copy-row">
               <input
                 :value="createdSecretUrl"
                 class="inp mono"
                 readonly
                 data-test="deploy-hook-secret-url"
-                :aria-label="t('deployHook.secretOnce')"
-                style="flex: 1"
               />
               <UiButton
                 variant="secondary"
@@ -297,10 +285,7 @@ async function revokeSecretHook(hookId: string) {
                 {{ t('deployHook.copyCurl') }}
               </UiButton>
             </span>
-            <span class="muted" style="font-size: 12.5px">{{
-              t('deployHook.secretParamsHint')
-            }}</span>
-          </div>
+          </UiField>
           <div style="display: flex; gap: 8px; align-items: center">
             <input
               v-model="secretLabel"
@@ -385,15 +370,10 @@ async function revokeSecretHook(hookId: string) {
         </template>
       </div>
 
-      <p
-        v-if="action.error.value"
-        role="alert"
-        style="color: var(--err); font-size: 13px; margin: 0"
-      >
-        {{ action.error.value }}
-      </p>
-
-      <div style="display: flex; gap: 8px; align-items: center">
+      <UiFormActions>
+        <template v-if="action.error.value" #start>
+          <p role="alert" class="ui-form-error">{{ action.error.value }}</p>
+        </template>
         <UiButton
           variant="primary"
           data-test="deploy-hook-trigger"
@@ -405,7 +385,22 @@ async function revokeSecretHook(hookId: string) {
         <NuxtLink v-if="lastResult && deploymentsTo" :to="deploymentsTo">
           {{ t('deployHook.viewDeployments') }}
         </NuxtLink>
-      </div>
+      </UiFormActions>
     </div>
   </section>
 </template>
+
+<style scoped>
+.dh-copy-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dh-copy-row > .inp {
+  flex: 1;
+}
+.dh-check-hint {
+  display: block;
+  font-size: 12.5px;
+}
+</style>

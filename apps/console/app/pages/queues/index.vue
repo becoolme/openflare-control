@@ -202,9 +202,12 @@ async function submitDelete() {
     <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
       <template #title>{{ t('queues.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>{{ t('queues.queueName') }} <input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></label>
-            <label
-              >{{ t('queues.retention') }}
+            <UiField :label="t('queues.queueName')"><input v-model="createName" class="inp mono" placeholder="my-queue" autofocus /></UiField>
+            <UiField
+              :label="t('queues.retention')"
+              :hint="t('queues.retentionHint')"
+              :error="createRetentionValid ? '' : t('queues.retentionRange')"
+            >
               <input
                 v-model.number="createRetention"
                 class="inp mono"
@@ -213,10 +216,8 @@ async function submitDelete() {
                 max="1209600"
                 step="1"
                 :placeholder="t('queues.retentionDefault')"
-                :aria-invalid="!createRetentionValid"
-            /></label>
-            <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
-            <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
+              />
+            </UiField>
             <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>

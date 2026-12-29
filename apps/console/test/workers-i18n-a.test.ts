@@ -123,15 +123,19 @@ describe('workers batch A localization', () => {
     ])
 
     await wrapper.get(`button`).trigger('click')
-    await wrapper
-      .get(`input[aria-label="${tw('workerObservability.maxBytesAria')}"]`)
-      .setValue('99999')
+    const inputByCaption = (text: string) => {
+      const caption = wrapper.findAll('label').find((l) => l.text() === text)!
+      return wrapper.get(`input[id="${caption.attributes('for')}"]`)
+    }
+    await inputByCaption(
+      tw('workerObservability.maxBytesLabel', { fallback: 8192, max: 16_384 })
+    ).setValue('99999')
     expect(wrapper.text()).toContain(
       tw('workerObservability.maxBytesError', { max: 16384, fallback: 8192 })
     )
-    await wrapper
-      .get(`input[aria-label="${tw('workerObservability.headSamplingAria')}"]`)
-      .setValue('-1')
+    await inputByCaption(tw('workerObservability.headSamplingLabel', { max: 1_000_000 })).setValue(
+      '-1'
+    )
     expect(wrapper.text()).toContain(tw('workerObservability.headSamplingError', { max: 1000000 }))
     wrapper.unmount()
   })

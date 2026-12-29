@@ -127,7 +127,7 @@ async function submitDelete() {
     <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
       <template #title>{{ t('kv.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>{{ t('kv.titleLabel') }} <input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></label>
+            <UiField :label="t('kv.titleLabel')"><input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></UiField>
             <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>

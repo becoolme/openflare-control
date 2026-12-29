@@ -349,6 +349,12 @@ function pasteErrorText(error: EnvFileError) {
     return t('envVars.error.invalidQuotedValue', { line: error.line, key: error.key ?? '' })
   return t('envVars.error.duplicateKey', { line: error.line, key: error.key ?? '' })
 }
+/** Parse errors and the last save failure, shown under the paste textarea. */
+const pasteFieldError = computed(() =>
+  [parsedFile.value.errors.map(pasteErrorText).join('; '), pasteError.value]
+    .filter(Boolean)
+    .join(' ')
+)
 async function applyPaste() {
   if (pasteBusy.value) return
   pasteError.value = null
@@ -496,46 +502,22 @@ async function copyEnv() {
     </table>
     <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noVars') }}</p>
     <form ref="varAddForm" class="kv-add" @submit.prevent="addVar">
-      <span class="kv-control">
+      <UiField :label="t('envVars.variableName')" :error="fieldErrors.newVarKey" hide-label>
         <input
-          :id="`${idPrefix}-new-var-key`"
           v-model="newVarKey"
           class="mono"
           placeholder="KEY"
-          :aria-label="t('envVars.variableName')"
-          :aria-invalid="fieldErrors.newVarKey ? 'true' : undefined"
-          :aria-describedby="fieldErrors.newVarKey ? `${idPrefix}-new-var-key-error` : undefined"
           @input="clearFieldError('newVarKey')"
         />
-        <span
-          v-if="fieldErrors.newVarKey"
-          :id="`${idPrefix}-new-var-key-error`"
-          role="alert"
-          class="kv-error"
-          >{{ fieldErrors.newVarKey }}</span
-        >
-      </span>
-      <span class="kv-control">
+      </UiField>
+      <UiField :label="t('envVars.variableValue')" :error="fieldErrors.newVarValue" hide-label>
         <input
-          :id="`${idPrefix}-new-var-value`"
           v-model="newVarValue"
           class="mono"
           :placeholder="t('envVars.valuePlaceholder')"
-          :aria-label="t('envVars.variableValue')"
-          :aria-invalid="fieldErrors.newVarValue ? 'true' : undefined"
-          :aria-describedby="
-            fieldErrors.newVarValue ? `${idPrefix}-new-var-value-error` : undefined
-          "
           @input="clearFieldError('newVarValue')"
         />
-        <span
-          v-if="fieldErrors.newVarValue"
-          :id="`${idPrefix}-new-var-value-error`"
-          role="alert"
-          class="kv-error"
-          >{{ fieldErrors.newVarValue }}</span
-        >
-      </span>
+      </UiField>
       <UiButton type="submit" variant="primary" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addVar') }}</UiButton
       >
@@ -644,50 +626,24 @@ async function copyEnv() {
     </table>
     <p v-else class="pnl-empty" style="padding: 14px 16px">{{ t('envVars.noSecrets') }}</p>
     <form ref="secretAddForm" class="kv-add" @submit.prevent="addSecret">
-      <span class="kv-control">
+      <UiField :label="t('envVars.secretName')" :error="fieldErrors.newSecretKey" hide-label>
         <input
-          :id="`${idPrefix}-new-secret-key`"
           v-model="newSecretKey"
           class="mono"
           placeholder="KEY"
-          :aria-label="t('envVars.secretName')"
-          :aria-invalid="fieldErrors.newSecretKey ? 'true' : undefined"
-          :aria-describedby="
-            fieldErrors.newSecretKey ? `${idPrefix}-new-secret-key-error` : undefined
-          "
           @input="clearFieldError('newSecretKey')"
         />
-        <span
-          v-if="fieldErrors.newSecretKey"
-          :id="`${idPrefix}-new-secret-key-error`"
-          role="alert"
-          class="kv-error"
-          >{{ fieldErrors.newSecretKey }}</span
-        >
-      </span>
-      <span class="kv-control">
+      </UiField>
+      <UiField :label="t('envVars.secretValue')" :error="fieldErrors.newSecretValue" hide-label>
         <input
-          :id="`${idPrefix}-new-secret-value`"
           v-model="newSecretValue"
           type="password"
           class="mono"
           :placeholder="t('envVars.secretValuePlaceholder')"
-          :aria-label="t('envVars.secretValue')"
           autocomplete="new-password"
-          :aria-invalid="fieldErrors.newSecretValue ? 'true' : undefined"
-          :aria-describedby="
-            fieldErrors.newSecretValue ? `${idPrefix}-new-secret-value-error` : undefined
-          "
           @input="clearFieldError('newSecretValue')"
         />
-        <span
-          v-if="fieldErrors.newSecretValue"
-          :id="`${idPrefix}-new-secret-value-error`"
-          role="alert"
-          class="kv-error"
-          >{{ fieldErrors.newSecretValue }}</span
-        >
-      </span>
+      </UiField>
       <UiButton type="submit" variant="primary" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addSecret') }}</UiButton
       >
@@ -708,27 +664,24 @@ async function copyEnv() {
   >
     <template #title>{{ t('envVars.pasteInto', { target: pasteTargetLabel }) }}</template>
     <div class="dlg-body">
-      <textarea
-        v-model="pasteText"
-        rows="10"
-        spellcheck="false"
-        class="mono"
-        :aria-label="t('envVars.pasteContentsFor', { target: pasteTargetLabel })"
-        :placeholder="t('envVars.pastePlaceholder')"
-      />
-      <p class="dlg-hint">{{
-        t('envVars.validEntriesDetected', { count: parsedFile.entries.length })
-      }}</p>
-      <p class="dlg-hint">{{ t('envVars.pasteSinglePublication') }}</p>
-      <p
-        v-if="parsedFile.errors.length"
-        role="alert"
-        style="color: var(--err); font-size: 12.5px"
-        >{{ parsedFile.errors.map(pasteErrorText).join('; ') }}</p
+      <UiField
+        :label="t('envVars.pasteContentsFor', { target: pasteTargetLabel })"
+        :error="pasteFieldError"
+        hide-label
       >
-      <p v-if="pasteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
-        pasteError
-      }}</p>
+        <textarea
+          v-model="pasteText"
+          rows="10"
+          spellcheck="false"
+          class="mono"
+          :placeholder="t('envVars.pastePlaceholder')"
+        />
+        <template #hint
+          >{{ t('envVars.validEntriesDetected', { count: parsedFile.entries.length }) }}<br />{{
+            t('envVars.pasteSinglePublication')
+          }}</template
+        >
+      </UiField>
       <div class="dlg-acts">
         <UiButton variant="secondary" :disabled="pasteBusy" @click="closePaste">{{
           t('common.cancel')
@@ -802,12 +755,6 @@ async function copyEnv() {
 }
 .kv-edit {
   width: 100%;
-}
-.kv-control {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
 }
 .kv-error {
   color: var(--err);

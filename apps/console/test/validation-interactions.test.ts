@@ -80,13 +80,16 @@ describe('validation interaction regressions', () => {
 
     await namespace!.setValue('abc')
     await namespace!.trigger('blur')
-    expect(wrapper.get('#rb-namespace-error').text()).toContain('numeric namespace ID')
+    const namespaceError = `${namespace!.attributes('id')}-error`
+    expect(wrapper.get(`[id="${namespaceError}"]`).text()).toContain('numeric namespace ID')
     expect(namespace!.attributes('aria-invalid')).toBe('true')
-    expect(namespace!.attributes('aria-describedby')).toBe('rb-namespace-error')
+    expect(namespace!.attributes('aria-describedby')).toBe(namespaceError)
 
     await limit!.setValue('0')
     await limit!.trigger('blur')
-    expect(wrapper.get('#rb-limit-error').text()).toContain('1 to 1,000,000')
+    expect(wrapper.get(`[id="${limit!.attributes('id')}-error"]`).text()).toContain(
+      '1 to 1,000,000'
+    )
     expect(() => (wrapper.vm as unknown as BindingExposed).binding('RATE')).toThrow(
       'numeric namespace ID'
     )
@@ -99,7 +102,9 @@ describe('validation interaction regressions', () => {
     await recipient.setValue('not-an-address')
     await recipient.trigger('blur')
 
-    expect(wrapper.get('#rb-recipient-error').text()).toContain('valid destination email')
+    expect(wrapper.get(`[id="${recipient.attributes('id')}-error"]`).text()).toContain(
+      'valid destination email'
+    )
     expect(recipient.attributes('aria-invalid')).toBe('true')
     expect(() => (wrapper.vm as unknown as BindingExposed).binding('EMAIL')).toThrow(
       'valid destination email'
@@ -112,8 +117,9 @@ describe('validation interaction regressions', () => {
     await textarea.setValue('[1]')
     await textarea.trigger('blur')
 
-    expect(wrapper.get('#rb-service-props-error').text()).toContain('JSON object')
-    expect(textarea.attributes('aria-describedby')).toBe('rb-service-props-error')
+    const propsError = `${textarea.attributes('id')}-error`
+    expect(wrapper.get(`[id="${propsError}"]`).text()).toContain('JSON object')
+    expect(textarea.attributes('aria-describedby')).toBe(propsError)
     expect(() => (wrapper.vm as unknown as BindingExposed).binding('SERVICE')).toThrow(
       'JSON object'
     )

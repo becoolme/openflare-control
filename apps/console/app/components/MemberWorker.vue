@@ -244,16 +244,14 @@ async function deploy() {
       }}</UiButton>
     </div>
     <fieldset v-if="modules.length" class="pnl-form mw-editor" :disabled="busy || uploading"
-      ><label class="control-field"
-        >{{ t('memberWorker.module') }}
+      ><UiField :label="t('memberWorker.module')">
         <UiSelect v-model="file"
           ><option v-for="m in modules" :key="m.name">{{ m.name }}</option></UiSelect
-        ></label
-      >
-      <label v-if="active && 'text' in active" class="control-field"
-        >{{ t('memberWorker.source') }}
+        >
+      </UiField>
+      <UiField v-if="active && 'text' in active" :label="t('memberWorker.source')">
         <textarea v-model="active.text" rows="12" spellcheck="false" />
-      </label>
+      </UiField>
       <WorkerModules
         v-model="modules"
         v-model:main="main"
@@ -280,10 +278,10 @@ async function deploy() {
           t('common.cancel')
         }}</UiButton>
       </div>
-      <div class="pnl-form-acts"
+      <UiFormActions
         ><UiButton variant="primary" :disabled="busy || uploading" @click="armPublish">{{
           busy ? t('memberWorker.publishing') : t('memberWorker.publish')
-        }}</UiButton></div
+        }}</UiButton></UiFormActions
       ></fieldset
     >
     <UiSkeleton v-else-if="busy" :lines="6" />
@@ -304,10 +302,6 @@ async function deploy() {
   gap: 12px;
   margin: 0;
   min-width: 0;
-}
-.mw-editor select,
-.mw-editor textarea {
-  width: 100%;
 }
 textarea {
   display: block;

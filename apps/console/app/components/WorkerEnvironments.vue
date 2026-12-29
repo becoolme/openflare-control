@@ -244,13 +244,8 @@ const diff = computed(() => {
       :error="action.errorDetail?.value ?? action.error.value"
     />
     <form v-if="editing" class="pnl-form control-row" @submit.prevent="save()">
-      <label class="control-field"
-        >{{ t('workerEnvironments.project') }}
-        <UiSelect
-          v-model="projectChoice"
-          :aria-label="t('workerEnvironments.project')"
-          @change="projectChanged"
-        >
+      <UiField :label="t('workerEnvironments.project')">
+        <UiSelect v-model="projectChoice" @change="projectChanged">
           <option v-for="entry in projects" :key="entry.name" :value="entry.name">{{
             entry.name
           }}</option>
@@ -263,14 +258,10 @@ const diff = computed(() => {
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="my-app"
           :aria-label="t('workerEnvironments.newProjectName')"
-      /></label>
-      <label class="control-field"
-        >{{ t('workerEnvironments.environment') }}
-        <UiSelect
-          v-if="!creatingProject"
-          v-model="environmentChoice"
-          :aria-label="t('workerEnvironments.environment')"
-        >
+        />
+      </UiField>
+      <UiField :label="t('workerEnvironments.environment')">
+        <UiSelect v-if="!creatingProject" v-model="environmentChoice">
           <option
             v-for="entry in selectedProject?.environments ?? []"
             :key="entry.name"
@@ -286,8 +277,9 @@ const diff = computed(() => {
           pattern="[a-z0-9][a-z0-9\-]{0,62}"
           placeholder="staging"
           :aria-label="t('workerEnvironments.newEnvironmentName')"
-      /></label>
-      <p class="pnl-note" style="flex-basis: 100%; margin: 0">
+        />
+      </UiField>
+      <p class="pnl-note env-note">
         {{
           creatingTarget
             ? t('workerEnvironments.createTargetHint')
@@ -389,16 +381,15 @@ const diff = computed(() => {
         ><summary>{{ t('workerEnvironments.compare') }}</summary>
         <div class="env-compare-body">
           <div class="control-row"
-            ><label class="control-field"
-              >{{ t('workerEnvironments.compareWith') }}
+            ><UiField :label="t('workerEnvironments.compareWith')">
               <UiSelect
                 :value="comparison.environment"
                 @change="other = ($event.target as HTMLSelectElement).value"
                 ><option v-for="m in peers" :key="m.environment">{{
                   m.environment
                 }}</option></UiSelect
-              ></label
-            ></div
+              >
+            </UiField></div
           >
           <p v-if="!diff.length" class="pnl-note">{{ t('workerEnvironments.match') }}</p>
           <table v-else class="tbl"
@@ -430,6 +421,10 @@ const diff = computed(() => {
 }
 .env-unlink {
   margin-left: auto;
+}
+.env-note {
+  flex-basis: 100%;
+  margin: 0;
 }
 .env-compare > summary {
   margin-bottom: 12px;

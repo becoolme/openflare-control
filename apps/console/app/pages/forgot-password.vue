@@ -57,9 +57,8 @@ async function submit() {
     </template>
     <form v-else class="account-form" data-test="forgot-form" @submit.prevent="submit">
       <p class="muted account-hint">{{ t('forgot.hint') }}</p>
-      <label class="control-field"
-        >{{ t('account.email')
-        }}<input
+      <UiField :label="t('account.email')">
+        <input
           v-model="email"
           name="email"
           type="email"
@@ -67,7 +66,8 @@ async function submit() {
           autocomplete="email"
           required
           maxlength="254"
-      /></label>
+        />
+      </UiField>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
       <UiButton variant="primary" type="submit" :disabled="pending">{{
         pending ? t('forgot.sending') : t('forgot.send')

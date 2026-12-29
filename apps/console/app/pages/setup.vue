@@ -172,9 +172,8 @@ async function complete() {
       @submit.prevent="complete"
     >
       <p class="muted account-hint">{{ t('setup.ownerHint') }}</p>
-      <label class="control-field"
-        >{{ t('account.email')
-        }}<input
+      <UiField :label="t('account.email')" :error="fieldErrors.email">
+        <input
           id="setup-email"
           v-model="email"
           name="email"
@@ -183,25 +182,24 @@ async function complete() {
           autocomplete="email"
           required
           maxlength="254"
-          :aria-invalid="fieldErrors.email ? 'true' : undefined"
-          :aria-describedby="fieldErrors.email ? 'setup-email-error' : undefined"
           @input="fieldErrors.email = ''"
-      /></label>
-      <p v-if="fieldErrors.email" id="setup-email-error" role="alert" class="account-error">
-        {{ fieldErrors.email }}
-      </p>
-      <label class="control-field"
-        >{{ t('account.displayNameOptional')
-        }}<input
+        />
+      </UiField>
+      <UiField :label="t('account.displayNameOptional')">
+        <input
           v-model="displayName"
           name="displayName"
           class="inp"
           autocomplete="name"
           maxlength="100"
-      /></label>
-      <label class="control-field"
-        >{{ t('account.newPassword')
-        }}<input
+        />
+      </UiField>
+      <UiField
+        :label="t('account.newPassword')"
+        :hint="t('account.passwordHint', { min: PASSWORD_MIN_LENGTH })"
+        :error="fieldErrors.password"
+      >
+        <input
           id="setup-password"
           v-model="password"
           name="password"
@@ -210,17 +208,11 @@ async function complete() {
           autocomplete="new-password"
           required
           maxlength="1024"
-          :aria-invalid="fieldErrors.password ? 'true' : undefined"
-          :aria-describedby="fieldErrors.password ? 'setup-password-error' : undefined"
           @input="fieldErrors.password = ''"
-      /></label>
-      <p v-if="fieldErrors.password" id="setup-password-error" role="alert" class="account-error">
-        {{ fieldErrors.password }}
-      </p>
-      <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
-      <label class="control-field"
-        >{{ t('account.confirmPassword')
-        }}<input
+        />
+      </UiField>
+      <UiField :label="t('account.confirmPassword')" :error="fieldErrors.confirm">
+        <input
           id="setup-confirm"
           v-model="confirm"
           name="confirm"
@@ -229,26 +221,20 @@ async function complete() {
           autocomplete="new-password"
           required
           maxlength="1024"
-          :aria-invalid="fieldErrors.confirm ? 'true' : undefined"
-          :aria-describedby="fieldErrors.confirm ? 'setup-confirm-error' : undefined"
           @input="fieldErrors.confirm = ''"
-      /></label>
-      <p v-if="fieldErrors.confirm" id="setup-confirm-error" role="alert" class="account-error">
-        {{ fieldErrors.confirm }}
-      </p>
+        />
+      </UiField>
       <label class="setup-check"
         ><input v-model="withTeam" name="withTeam" type="checkbox" />{{
           t('setup.createTeam')
         }}</label
       >
       <template v-if="withTeam">
-        <label class="control-field"
-          >{{ t('setup.teamName')
-          }}<input v-model="teamName" name="teamName" class="inp" required maxlength="191"
-        /></label>
-        <label class="control-field"
-          >{{ t('setup.teamId')
-          }}<input
+        <UiField :label="t('setup.teamName')">
+          <input v-model="teamName" name="teamName" class="inp" required maxlength="191" />
+        </UiField>
+        <UiField :label="t('setup.teamId')" :hint="t('setup.teamIdHint')" :error="fieldErrors.teamId">
+          <input
             id="setup-team-id"
             v-model="teamId"
             name="teamId"
@@ -258,14 +244,9 @@ async function complete() {
             required
             pattern="[a-z0-9][a-z0-9\-]{0,62}"
             maxlength="63"
-            :aria-invalid="fieldErrors.teamId ? 'true' : undefined"
-            :aria-describedby="fieldErrors.teamId ? 'setup-team-id-error' : undefined"
             @input="fieldErrors.teamId = ''"
-        /></label>
-        <p v-if="fieldErrors.teamId" id="setup-team-id-error" role="alert" class="account-error">
-          {{ fieldErrors.teamId }}
-        </p>
-        <p class="muted account-hint">{{ t('setup.teamIdHint') }}</p>
+          />
+        </UiField>
       </template>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
       <UiButton variant="primary" type="submit" :disabled="pending">{{
@@ -274,9 +255,8 @@ async function complete() {
     </form>
     <form v-else class="account-form" data-test="setup-token" @submit.prevent="verify">
       <p class="muted account-hint">{{ t('setup.tokenHint') }}</p>
-      <label class="control-field"
-        >{{ t('setup.token')
-        }}<input
+      <UiField :label="t('setup.token')" :error="fieldErrors.token">
+        <input
           id="setup-token-input"
           v-model="token"
           name="token"
@@ -287,13 +267,9 @@ async function complete() {
           spellcheck="false"
           required
           maxlength="1024"
-          :aria-invalid="fieldErrors.token ? 'true' : undefined"
-          :aria-describedby="fieldErrors.token ? 'setup-token-error' : undefined"
           @input="fieldErrors.token = ''"
-      /></label>
-      <p v-if="fieldErrors.token" id="setup-token-error" role="alert" class="account-error">
-        {{ fieldErrors.token }}
-      </p>
+        />
+      </UiField>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
       <UiButton variant="primary" type="submit" :disabled="pending">{{
         pending ? t('signIn.verifying') : t('setup.continue')

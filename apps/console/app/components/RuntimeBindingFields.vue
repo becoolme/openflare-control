@@ -129,143 +129,74 @@ defineExpose({ binding })
 </script>
 <template>
   <template v-if="kind === 'RATELIMIT'">
-    <label class="control-field"
-      >{{ t('bindingFields.namespaceId') }}
+    <UiField :label="t('bindingFields.namespaceId')" :error="fieldError('namespace')">
       <input
         v-model.trim="namespace"
         maxlength="32"
         inputmode="numeric"
-        :aria-invalid="!!fieldError('namespace')"
-        :aria-describedby="fieldError('namespace') ? 'rb-namespace-error' : undefined"
         @blur="touched.namespace = true"
       />
-      <span v-if="fieldError('namespace')" id="rb-namespace-error" class="rb-error" role="alert">{{
-        fieldError('namespace')
-      }}</span>
-    </label>
-    <label class="control-field"
-      >{{ t('bindingFields.limit') }}
-      <input
-        v-model="limit"
-        type="number"
-        min="1"
-        max="1000000"
-        :aria-invalid="!!fieldError('limit')"
-        :aria-describedby="fieldError('limit') ? 'rb-limit-error' : undefined"
-        @blur="touched.limit = true"
-      />
-      <span v-if="fieldError('limit')" id="rb-limit-error" class="rb-error" role="alert">{{
-        fieldError('limit')
-      }}</span>
-    </label>
-    <label class="control-field"
-      >{{ t('bindingFields.period') }}
-      <UiSelect v-model="period" :aria-label="t('bindingFields.period')"
+    </UiField>
+    <UiField :label="t('bindingFields.limit')" :error="fieldError('limit')">
+      <input v-model="limit" type="number" min="1" max="1000000" @blur="touched.limit = true" />
+    </UiField>
+    <UiField :label="t('bindingFields.period')">
+      <UiSelect v-model="period"
         ><option value="10">{{ t('bindingFields.periodSeconds', { seconds: 10 }) }}</option
         ><option value="60">{{
           t('bindingFields.periodSeconds', { seconds: 60 })
         }}</option></UiSelect
-      ></label
-    >
+      >
+    </UiField>
   </template>
-  <label v-else-if="kind === 'ANALYTICS_ENGINE'" class="control-field"
-    >{{ t('bindingFields.dataset') }}
-    <input
-      v-model.trim="dataset"
-      maxlength="256"
-      :aria-invalid="!!fieldError('dataset')"
-      :aria-describedby="fieldError('dataset') ? 'rb-dataset-error' : undefined"
-      @blur="touched.dataset = true"
-    />
-    <span v-if="fieldError('dataset')" id="rb-dataset-error" class="rb-error" role="alert">{{
-      fieldError('dataset')
-    }}</span>
-  </label>
+  <UiField
+    v-else-if="kind === 'ANALYTICS_ENGINE'"
+    :label="t('bindingFields.dataset')"
+    :error="fieldError('dataset')"
+  >
+    <input v-model.trim="dataset" maxlength="256" @blur="touched.dataset = true" />
+  </UiField>
   <template v-else-if="kind === 'SERVICE'">
-    <label class="control-field"
-      >{{ t('bindingFields.entrypoint') }}
+    <UiField :label="t('bindingFields.entrypoint')">
       <input
         v-model.trim="entrypoint"
         maxlength="64"
         :placeholder="t('bindingFields.entrypointPlaceholder')"
-    /></label>
-    <label class="control-field"
-      >{{ t('bindingFields.serviceProps') }}
+      />
+    </UiField>
+    <UiField :label="t('bindingFields.serviceProps')" :error="fieldError('serviceProps')">
       <textarea
         v-model="serviceProps"
         rows="2"
         placeholder="{}"
-        :aria-invalid="!!fieldError('serviceProps')"
-        :aria-describedby="fieldError('serviceProps') ? 'rb-service-props-error' : undefined"
         @blur="touched.serviceProps = true"
       />
-      <span
-        v-if="fieldError('serviceProps')"
-        id="rb-service-props-error"
-        class="rb-error"
-        role="alert"
-        >{{ fieldError('serviceProps') }}</span
-      >
-    </label>
+    </UiField>
   </template>
   <template v-else-if="kind === 'SEND_EMAIL'">
-    <label class="control-field"
-      >{{ t('bindingFields.destinations') }}
-      <UiSelect v-model="delivery" :aria-label="t('bindingFields.destinations')"
+    <UiField :label="t('bindingFields.destinations')">
+      <UiSelect v-model="delivery"
         ><option value="any">{{ t('bindingFields.destinationAny') }}</option
         ><option value="fixed">{{ t('bindingFields.destinationFixed') }}</option
         ><option value="list">{{ t('bindingFields.destinationList') }}</option></UiSelect
-      ></label
-    >
-    <label v-if="delivery === 'fixed'" class="control-field"
-      >{{ t('bindingFields.destinationAddress') }}
-      <input
-        v-model="recipient"
-        type="email"
-        :aria-invalid="!!fieldError('recipient')"
-        :aria-describedby="fieldError('recipient') ? 'rb-recipient-error' : undefined"
-        @blur="touched.recipient = true"
-      />
-      <span v-if="fieldError('recipient')" id="rb-recipient-error" class="rb-error" role="alert">{{
-        fieldError('recipient')
-      }}</span>
-    </label>
-    <label v-if="delivery === 'list'" class="control-field"
-      >{{ t('bindingFields.allowedDestinations') }}
-      <textarea
-        v-model="recipients"
-        rows="2"
-        :aria-invalid="!!fieldError('recipients')"
-        :aria-describedby="fieldError('recipients') ? 'rb-recipients-error' : undefined"
-        @blur="touched.recipients = true"
-      />
-      <span
-        v-if="fieldError('recipients')"
-        id="rb-recipients-error"
-        class="rb-error"
-        role="alert"
-        >{{ fieldError('recipients') }}</span
       >
-    </label>
-    <label class="control-field"
-      >{{ t('bindingFields.allowedSenders') }}
-      <textarea
-        v-model="senders"
-        rows="2"
-        :aria-invalid="!!fieldError('senders')"
-        :aria-describedby="fieldError('senders') ? 'rb-senders-error' : undefined"
-        @blur="touched.senders = true"
-      />
-      <span v-if="fieldError('senders')" id="rb-senders-error" class="rb-error" role="alert">{{
-        fieldError('senders')
-      }}</span>
-    </label>
+    </UiField>
+    <UiField
+      v-if="delivery === 'fixed'"
+      :label="t('bindingFields.destinationAddress')"
+      :error="fieldError('recipient')"
+    >
+      <input v-model="recipient" type="email" @blur="touched.recipient = true" />
+    </UiField>
+    <UiField
+      v-if="delivery === 'list'"
+      :label="t('bindingFields.allowedDestinations')"
+      :error="fieldError('recipients')"
+    >
+      <textarea v-model="recipients" rows="2" @blur="touched.recipients = true" />
+    </UiField>
+    <UiField :label="t('bindingFields.allowedSenders')" :error="fieldError('senders')">
+      <textarea v-model="senders" rows="2" @blur="touched.senders = true" />
+    </UiField>
   </template>
 </template>
-
-<style scoped>
-.rb-error {
-  color: var(--err);
-  font-size: 12px;
-}
-</style>

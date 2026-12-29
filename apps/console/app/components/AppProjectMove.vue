@@ -148,11 +148,7 @@ async function confirmMove() {
       }}</span>
     </div>
     <p class="muted" style="font-size: 13px; margin: 0 0 12px">{{ t('appMove.description') }}</p>
-    <p
-      v-if="projectsError"
-      role="alert"
-      style="color: var(--err); font-size: 13px; margin: 0 0 12px"
-    >
+    <p v-if="projectsError" role="alert" class="ui-form-error apm-load-err">
       {{ projectsError }}
       <UiButton
         size="sm"
@@ -163,28 +159,27 @@ async function confirmMove() {
         >{{ t('common.retry') }}</UiButton
       >
     </p>
-    <form class="pnl-form control-row" style="align-items: end" @submit.prevent="requestMove">
-      <label class="control-field">
-        {{ t('appMove.project') }}
-        <UiSelect v-model="project" :aria-label="t('appMove.project')" :disabled="projectsPending">
-          <option v-for="entry in projectOptions" :key="entry.name" :value="entry.name">{{
-            entry.name
-          }}</option>
-        </UiSelect>
-      </label>
-      <label class="control-field">
-        {{ t('appMove.environment') }}
-        <UiSelect
-          v-model="environment"
-          :aria-label="t('appMove.environment')"
-          :disabled="projectsPending || environmentOptions.length === 0"
-        >
-          <option v-for="entry in environmentOptions" :key="entry.name" :value="entry.name">{{
-            entry.name
-          }}</option>
-        </UiSelect>
-      </label>
-      <div style="display: flex; gap: 8px">
+    <form class="pnl-form apm-form" @submit.prevent="requestMove">
+      <UiFormGrid :cols="2">
+        <UiField :label="t('appMove.project')">
+          <UiSelect v-model="project" :disabled="projectsPending">
+            <option v-for="entry in projectOptions" :key="entry.name" :value="entry.name">{{
+              entry.name
+            }}</option>
+          </UiSelect>
+        </UiField>
+        <UiField :label="t('appMove.environment')">
+          <UiSelect
+            v-model="environment"
+            :disabled="projectsPending || environmentOptions.length === 0"
+          >
+            <option v-for="entry in environmentOptions" :key="entry.name" :value="entry.name">{{
+              entry.name
+            }}</option>
+          </UiSelect>
+        </UiField>
+      </UiFormGrid>
+      <UiFormActions>
         <UiButton
           type="button"
           variant="secondary"
@@ -195,7 +190,7 @@ async function confirmMove() {
         <UiButton type="submit" variant="primary" :disabled="!canMove || action.pending.value">{{
           t('appMove.move')
         }}</UiButton>
-      </div>
+      </UiFormActions>
     </form>
 
     <UiDialog
@@ -210,12 +205,7 @@ async function confirmMove() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('appMove.confirmBody', { project, environment }) }}
         </p>
-        <p
-          v-if="action.error.value"
-          role="alert"
-          style="color: var(--err); font-size: 13px; margin: 0"
-          >{{ action.error.value }}</p
-        >
+        <p v-if="action.error.value" role="alert" class="ui-form-error">{{ action.error.value }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeConfirm">{{
             t('common.cancel')
@@ -228,3 +218,14 @@ async function confirmMove() {
     </UiDialog>
   </section>
 </template>
+
+<style scoped>
+.apm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.apm-load-err {
+  margin-bottom: 12px;
+}
+</style>

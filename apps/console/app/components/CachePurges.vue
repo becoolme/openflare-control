@@ -99,14 +99,13 @@ onMounted(refresh)
     >
     <div class="pnl-form control-row">
       <template v-if="!worker">
-        <label class="control-field"
-          >{{ t('cachePurges.team', { team }) }}
+        <UiField :label="t('cachePurges.team', { team })">
           <UiSelect v-model="mode" :aria-label="t('cachePurges.mode')" :disabled="confirming"
             ><option value="tags">{{ t('cachePurges.modeTags') }}</option
             ><option value="pathPrefix">{{ t('cachePurges.modePathPrefix') }}</option
             ><option value="all">{{ t('cachePurges.modeAll') }}</option></UiSelect
-          ></label
-        >
+          >
+        </UiField>
         <input
           v-if="mode !== 'all'"
           v-model="input"

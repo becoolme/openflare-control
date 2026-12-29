@@ -1156,12 +1156,9 @@ onBeforeUnmount(() => {
               </section>
             </div>
           </div>
-          <label>
-            <span class="muted">{{
-              t('settings.typeToConfirm', { version: latestVersion ?? '' })
-            }}</span>
+          <UiField :label="t('settings.typeToConfirm', { version: latestVersion ?? '' })">
             <input v-model="confirmText" :placeholder="latestVersion ?? ''" autofocus />
-          </label>
+          </UiField>
           <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
           <div class="dlg-acts">
             <UiButton
@@ -1205,8 +1202,8 @@ onBeforeUnmount(() => {
               <template #version><span class="mono">vX.Y.Z</span></template>
             </I18nText>
           </p>
-          <label>
-            <span class="muted"
+          <UiField>
+            <template #label
               ><I18nText
                 keypath="settings.typeToConfirm"
                 :params="{ version: updateChannelTarget }"
@@ -1214,10 +1211,10 @@ onBeforeUnmount(() => {
                 <template #version
                   ><span class="mono">{{ updateChannelTarget }}</span></template
                 ></I18nText
-              ></span
+              ></template
             >
             <input v-model="channelSwitchText" :placeholder="updateChannelTarget" autofocus />
-          </label>
+          </UiField>
           <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{
             channelSwitchError
           }}</p>
@@ -1273,8 +1270,8 @@ onBeforeUnmount(() => {
           <p v-else class="muted" style="font-size: 13px; margin: 0">
             {{ t('settings.scaleDisabledAfter') }}
           </p>
-          <label>
-            <span class="muted"
+          <UiField>
+            <template #label
               ><I18nText
                 keypath="settings.typeToConfirm"
                 :params="{ version: scaleZeroTargetLabel }"
@@ -1282,10 +1279,10 @@ onBeforeUnmount(() => {
                 <template #version
                   ><span class="mono">{{ scaleZeroTargetLabel }}</span></template
                 ></I18nText
-              ></span
+              ></template
             >
             <input v-model="scaleSwitchText" :placeholder="scaleZeroTargetLabel" autofocus />
-          </label>
+          </UiField>
           <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{
             scaleSwitchError
           }}</p>
@@ -1359,16 +1356,16 @@ onBeforeUnmount(() => {
               >
             </I18nText>
           </p>
-          <label>
-            <span class="muted"
+          <UiField>
+            <template #label
               ><I18nText keypath="settings.typeToConfirm" :params="{ version: edgeTargetMode }">
                 <template #version
                   ><span class="mono">{{ edgeTargetMode }}</span></template
                 >
-              </I18nText></span
+              </I18nText></template
             >
             <input v-model="edgeSwitchText" :placeholder="edgeTargetMode" autofocus />
-          </label>
+          </UiField>
           <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{
             edgeSwitchError
           }}</p>

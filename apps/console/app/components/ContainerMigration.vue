@@ -913,53 +913,39 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
       <p class="muted" style="font-size: 12.5px; margin: 6px 0 12px; max-width: 760px">
         {{ t('containerMigration.plan.body') }}
       </p>
-      <form
-        style="
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-          gap: 12px;
-          align-items: end;
-        "
-        data-plan-form
-        @submit.prevent="submitPlan"
-      >
-        <label class="dlg-field"
-          >{{ t('containerMigration.plan.targetCell') }}
-          <UiSelect
-            v-model="targetCellId"
-            :aria-label="t('containerMigration.plan.targetCell')"
-            data-target-cell
-          >
-            <option value="" disabled>{{ t('containerMigration.plan.chooseCell') }}</option>
-            <option v-for="cell in targetCells" :key="cell.cellId" :value="cell.cellId">{{
-              cell.cellId
-            }}</option>
-          </UiSelect>
-        </label>
-        <label class="dlg-field"
-          >{{ t('containerMigration.plan.cutover') }}
-          <UiSelect
-            v-model="cutoverMode"
-            :aria-label="t('containerMigration.plan.cutoverModeAria')"
-            data-cutover-mode
-          >
-            <option value="manual">{{ t('containerMigration.plan.mode.manual') }}</option>
-            <option value="automatic">{{ t('containerMigration.plan.mode.automatic') }}</option>
-          </UiSelect>
-        </label>
-        <label class="dlg-field"
-          >{{ t('containerMigration.plan.retention') }}
-          <input
-            v-model.number="sourceRetentionHours"
-            class="inp mono"
-            type="number"
-            min="1"
-            max="168"
-            :aria-label="t('containerMigration.plan.retentionAria')"
-            data-retention
-          />
-        </label>
-        <div v-if="planningEndpoints.length" style="grid-column: 1 / -1" data-plan-endpoint-preview>
+      <form class="plan-form" data-plan-form @submit.prevent="submitPlan">
+        <UiFormGrid>
+          <UiField :label="t('containerMigration.plan.targetCell')">
+            <UiSelect v-model="targetCellId" data-target-cell>
+              <option value="" disabled>{{ t('containerMigration.plan.chooseCell') }}</option>
+              <option v-for="cell in targetCells" :key="cell.cellId" :value="cell.cellId">{{
+                cell.cellId
+              }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('containerMigration.plan.cutover')">
+            <UiSelect
+              v-model="cutoverMode"
+              :aria-label="t('containerMigration.plan.cutoverModeAria')"
+              data-cutover-mode
+            >
+              <option value="manual">{{ t('containerMigration.plan.mode.manual') }}</option>
+              <option value="automatic">{{ t('containerMigration.plan.mode.automatic') }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('containerMigration.plan.retention')">
+            <input
+              v-model.number="sourceRetentionHours"
+              class="inp mono"
+              type="number"
+              min="1"
+              max="168"
+              :aria-label="t('containerMigration.plan.retentionAria')"
+              data-retention
+            />
+          </UiField>
+        </UiFormGrid>
+        <div v-if="planningEndpoints.length" data-plan-endpoint-preview>
           <div class="sec-t" style="font-size: 12.5px; margin-bottom: 5px">
             {{ t('containerMigration.plan.endpointPreview') }}
           </div>
@@ -1000,7 +986,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
             {{ t('containerMigration.plan.endpointChange') }}
           </p>
         </div>
-        <label v-if="cutoverMode === 'automatic'" class="chk-inline" style="align-self: center">
+        <label v-if="cutoverMode === 'automatic'" class="chk-inline">
           <input
             v-model="acknowledgeAutomaticEndpointChange"
             type="checkbox"
@@ -1009,7 +995,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
           />
           <span>{{ t('containerMigration.plan.automaticAckLabel') }}</span>
         </label>
-        <div style="display: flex; justify-content: flex-end; gap: 8px; grid-column: 1 / -1">
+        <UiFormActions>
           <UiButton variant="primary" type="submit" :disabled="!canSubmitPlan" data-plan-submit>
             {{
               action.pending.value
@@ -1017,7 +1003,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
                 : t('containerMigration.plan.submit')
             }}
           </UiButton>
-        </div>
+        </UiFormActions>
       </form>
       <p
         v-if="targetCells.length === 0"
@@ -1049,8 +1035,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('containerMigration.rollback.body') }}
         </p>
-        <label class="dlg-field"
-          >{{ t('containerMigration.rollback.reason') }}
+        <UiField :label="t('containerMigration.rollback.reason')">
           <input
             v-model="rollbackReason"
             class="inp"
@@ -1058,7 +1043,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
             maxlength="1024"
             autocomplete="off"
           />
-        </label>
+        </UiField>
         <p
           v-if="rollbackError"
           role="alert"
@@ -1177,3 +1162,10 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
     </UiDialog>
   </div>
 </template>
+
+<style scoped>
+.plan-form {
+  display: grid;
+  gap: 12px;
+}
+</style>

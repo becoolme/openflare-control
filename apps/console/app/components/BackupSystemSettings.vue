@@ -149,90 +149,62 @@ const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
       </div>
     </header>
     <UiSkeleton v-if="pending && !data" :lines="4" :label="t('backupSettings.loading')" />
-    <p v-else-if="error" class="pnl-note" role="alert" style="color: var(--err)">
+    <p v-else-if="error" class="pnl-note err" role="alert">
       {{ t('backupSettings.loadFailed', { error: error.message }) }}
       <UiButton size="sm" @click="refresh()">{{ t('common.retry') }}</UiButton>
     </p>
     <form
       v-if="data"
       ref="settingsForm"
-      class="pnl-form pnl-grid"
+      class="pnl-form backup-form"
       novalidate
       @submit.prevent="save"
     >
-      <label class="control-field"
-        >{{ t('backupSettings.scheduleHours') }}
-        <input
-          v-model.number="form.scheduleHours"
-          class="inp mono"
-          type="number"
-          min="0"
-          max="720"
-          :placeholder="t('backupSettings.placeholderDefault')"
-          :aria-label="t('backupSettings.scheduleHoursAria')"
-          :aria-invalid="!!fieldErrors.scheduleHours"
-          :aria-describedby="fieldErrors.scheduleHours ? 'backup-schedule-hours-error' : undefined"
-          @input="fieldErrors.scheduleHours = ''"
-        />
-        <span
-          v-if="fieldErrors.scheduleHours"
-          id="backup-schedule-hours-error"
-          class="backup-field-error"
-          role="alert"
-          >{{ fieldErrors.scheduleHours }}</span
-        >
-      </label>
-      <label class="control-field"
-        >{{ t('backupSettings.retentionCount') }}
-        <input
-          v-model.number="form.retentionCount"
-          class="inp mono"
-          type="number"
-          min="1"
-          max="1000"
-          :placeholder="t('backupSettings.placeholderDefault')"
-          :aria-label="t('backupSettings.retentionCountAria')"
-          :aria-invalid="!!fieldErrors.retentionCount"
-          :aria-describedby="
-            fieldErrors.retentionCount ? 'backup-retention-count-error' : undefined
-          "
-          @input="fieldErrors.retentionCount = ''"
-        />
-        <span
-          v-if="fieldErrors.retentionCount"
-          id="backup-retention-count-error"
-          class="backup-field-error"
-          role="alert"
-          >{{ fieldErrors.retentionCount }}</span
-        >
-      </label>
-      <label class="control-field"
-        >{{ t('backupSettings.retentionDays') }}
-        <input
-          v-model.number="form.retentionDays"
-          class="inp mono"
-          type="number"
-          min="0"
-          max="3650"
-          :placeholder="t('backupSettings.placeholderDefault')"
-          :aria-label="t('backupSettings.retentionDaysAria')"
-          :aria-invalid="!!fieldErrors.retentionDays"
-          :aria-describedby="fieldErrors.retentionDays ? 'backup-retention-days-error' : undefined"
-          @input="fieldErrors.retentionDays = ''"
-        />
-        <span
-          v-if="fieldErrors.retentionDays"
-          id="backup-retention-days-error"
-          class="backup-field-error"
-          role="alert"
-          >{{ fieldErrors.retentionDays }}</span
-        >
-      </label>
-      <div class="pnl-form-acts span-all">
-        <span v-if="errors.length" role="alert">{{ errors.join(' ') }}</span>
-        <span v-else-if="data?.settings.updatedAt" class="muted sm">{{
-          t('backupSettings.savedAt', { date: fmtDate(data.settings.updatedAt) })
-        }}</span>
+      <UiFormGrid>
+        <UiField :label="t('backupSettings.scheduleHours')" :error="fieldErrors.scheduleHours">
+          <input
+            v-model.number="form.scheduleHours"
+            class="inp mono"
+            type="number"
+            min="0"
+            max="720"
+            :placeholder="t('backupSettings.placeholderDefault')"
+            :aria-label="t('backupSettings.scheduleHoursAria')"
+            @input="fieldErrors.scheduleHours = ''"
+          />
+        </UiField>
+        <UiField :label="t('backupSettings.retentionCount')" :error="fieldErrors.retentionCount">
+          <input
+            v-model.number="form.retentionCount"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="1000"
+            :placeholder="t('backupSettings.placeholderDefault')"
+            :aria-label="t('backupSettings.retentionCountAria')"
+            @input="fieldErrors.retentionCount = ''"
+          />
+        </UiField>
+        <UiField :label="t('backupSettings.retentionDays')" :error="fieldErrors.retentionDays">
+          <input
+            v-model.number="form.retentionDays"
+            class="inp mono"
+            type="number"
+            min="0"
+            max="3650"
+            :placeholder="t('backupSettings.placeholderDefault')"
+            :aria-label="t('backupSettings.retentionDaysAria')"
+            @input="fieldErrors.retentionDays = ''"
+          />
+        </UiField>
+      </UiFormGrid>
+      <UiFormActions>
+        <template v-if="errors.length || data?.settings.updatedAt" #start>
+          <span v-if="errors.length" role="alert">{{ errors.join(' ') }}</span>
+          <span v-else-if="data?.settings.updatedAt" class="muted sm">{{
+            t('backupSettings.savedAt', { date: fmtDate(data.settings.updatedAt) })
+          }}</span>
+        </template>
         <UiButton
           variant="primary"
           size="sm"
@@ -240,7 +212,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
           :disabled="action.pending.value || pending || !settingsLoaded"
           >{{ t('backupSettings.save') }}</UiButton
         >
-      </div>
+      </UiFormActions>
     </form>
   </section>
 </template>
@@ -263,8 +235,8 @@ const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
   font-weight: 600;
   font-size: 12.5px;
 }
-.backup-field-error {
-  color: var(--err);
-  font-size: 12px;
+.backup-form {
+  display: grid;
+  gap: 14px;
 }
 </style>

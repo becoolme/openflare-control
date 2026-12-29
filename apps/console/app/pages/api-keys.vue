@@ -218,13 +218,17 @@ async function copyToken() {
     <!-- create form -->
     <section v-if="showCreate" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">{{ t('adminApiKeys.new') }}</h2></header>
-      <form ref="createForm" class="pnl-form pnl-grid" novalidate @submit.prevent="createKey">
-        <label class="control-field">{{ t('apiKeys.label') }}<input id="api-key-label" v-model="label" required maxlength="80" class="inp" placeholder="ci-deploy" :aria-invalid="fieldErrors.label ? 'true' : undefined" :aria-describedby="fieldErrors.label ? 'api-key-label-error' : undefined" @input="fieldErrors.label = ''"></label>
-        <p v-if="fieldErrors.label" id="api-key-label-error" role="alert" class="key-field-error">{{ fieldErrors.label }}</p>
-        <label class="control-field">{{ t('adminApiKeys.expiresAtOptional') }}<input id="api-key-expires-at" v-model="expiresAt" type="datetime-local" class="inp" :aria-invalid="fieldErrors.expiresAt ? 'true' : undefined" :aria-describedby="fieldErrors.expiresAt ? 'api-key-expires-at-error' : undefined" @input="fieldErrors.expiresAt = ''"></label>
-        <p v-if="fieldErrors.expiresAt" id="api-key-expires-at-error" role="alert" class="key-field-error">{{ fieldErrors.expiresAt }}</p>
+      <form ref="createForm" class="pnl-form api-key-form" novalidate @submit.prevent="createKey">
+        <UiFormGrid>
+          <UiField :label="t('apiKeys.label')" :error="fieldErrors.label">
+            <input v-model="label" required maxlength="80" class="inp" placeholder="ci-deploy" @input="fieldErrors.label = ''">
+          </UiField>
+          <UiField :label="t('adminApiKeys.expiresAtOptional')" :error="fieldErrors.expiresAt">
+            <input v-model="expiresAt" type="datetime-local" class="inp" @input="fieldErrors.expiresAt = ''">
+          </UiField>
+        </UiFormGrid>
 
-        <div class="span-all" style="display: grid; gap: 10px">
+        <div class="api-key-scopes">
           <label class="chk-inline">
             <input v-model="fullAccess" type="checkbox" @change="fieldErrors.scopes = ''">
             <span>
@@ -264,11 +268,11 @@ async function copyToken() {
           </p>
         </div>
 
-        <div class="pnl-form-acts span-all">
-          <span v-if="createError" role="alert">{{ createError }}</span>
+        <UiFormActions>
+          <template v-if="createError" #start><span role="alert">{{ createError }}</span></template>
           <UiButton size="sm" @click="showCreate = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{ t('adminApiKeys.createKey') }}</UiButton>
-        </div>
+        </UiFormActions>
       </form>
     </section>
 
@@ -328,3 +332,14 @@ async function copyToken() {
     </UiDialog>
   </div>
 </template>
+
+<style scoped>
+.api-key-form {
+  display: grid;
+  gap: 14px;
+}
+.api-key-scopes {
+  display: grid;
+  gap: 10px;
+}
+</style>

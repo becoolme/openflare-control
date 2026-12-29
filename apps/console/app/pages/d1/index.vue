@@ -387,13 +387,12 @@ async function submitDelete() {
     >
       <template #title>{{ t('d1.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-        <label>
-          <span class="muted">{{ t('d1.databaseName') }}</span>
+        <UiField
+          :label="t('d1.databaseName')"
+          :hint="t('d1.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' })"
+        >
           <input v-model="createName" placeholder="my-database" autofocus />
-        </label>
-        <p class="dlg-hint">{{
-          t('d1.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' })
-        }}</p>
+        </UiField>
         <UiErrorInline v-if="createError" :error="createError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{
@@ -409,11 +408,9 @@ async function submitDelete() {
     <UiDialog :open="renameOpen" :label="t('d1.renameTitle')" width="420px" @close="renameOpen = false">
       <template #title>{{ t('d1.renameTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitRename">
-        <label>
-          <span class="muted">{{ t('d1.databaseName') }}</span>
+        <UiField :label="t('d1.databaseName')" :hint="t('d1.renameHint')">
           <input v-model="renameName" placeholder="my-database" autofocus />
-        </label>
-        <p class="dlg-hint">{{ t('d1.renameHint') }}</p>
+        </UiField>
         <UiErrorInline v-if="renameError" :error="renameError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="renameOpen = false">{{ t('common.cancel') }}</UiButton>

@@ -178,7 +178,11 @@ describe('D1 components in zh-CN', () => {
     expect(text).toContain(zh('d1TimeTravel.restoreTitle'))
     expect(text).toContain(zh('d1TimeTravel.history'))
     expect(text).not.toContain('Restore history')
-    expect(w.find(`[aria-label="${zh('d1TimeTravel.targetTimeAria')}"]`).exists()).toBe(true)
+    const targetLabel = w
+      .findAll('label')
+      .find((l) => l.text() === zh('d1TimeTravel.targetTimeAria'))
+    expect(targetLabel).toBeDefined()
+    expect(w.find(`#${targetLabel!.attributes('for')}`).attributes('type')).toBe('datetime-local')
   })
 
   it('labels the D1 list team and query columns in Chinese', () => {

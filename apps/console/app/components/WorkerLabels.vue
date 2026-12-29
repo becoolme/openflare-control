@@ -76,24 +76,18 @@ async function save() {
     </header>
     <p v-if="action.error.value" role="alert">{{ action.error.value }}</p>
     <template v-if="editing">
-      <form @submit.prevent="save" style="display: flex; flex-direction: column; gap: 8px">
-        <div
-          v-for="(row, index) in rows"
-          :key="index"
-          style="display: flex; gap: 8px; align-items: center"
-        >
-          <input
-            v-model="row.key"
-            class="mono"
-            :aria-label="t('workerLabels.key')"
-            :placeholder="t('workerLabels.keyPlaceholder')"
-          />
-          <input
-            v-model="row.value"
-            class="mono"
-            :aria-label="t('workerLabels.value')"
-            :placeholder="t('workerLabels.valuePlaceholder')"
-          />
+      <form class="wl-form" @submit.prevent="save">
+        <div v-for="(row, index) in rows" :key="index" class="wl-row">
+          <UiField :label="t('workerLabels.key')" hide-label>
+            <input v-model="row.key" class="mono" :placeholder="t('workerLabels.keyPlaceholder')" />
+          </UiField>
+          <UiField :label="t('workerLabels.value')" hide-label>
+            <input
+              v-model="row.value"
+              class="mono"
+              :placeholder="t('workerLabels.valuePlaceholder')"
+            />
+          </UiField>
           <UiButton
             :disabled="action.pending.value"
             :aria-label="t('workerLabels.removeRow')"
@@ -101,20 +95,22 @@ async function save() {
             >{{ t('common.delete') }}</UiButton
           >
         </div>
-        <div v-if="rows.length === 0" class="muted" style="font-size: 13px">
+        <p v-if="rows.length === 0" class="pnl-empty">
           {{ t('workerLabels.empty') }}
-        </div>
-        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <UiButton :disabled="rows.length >= 32" @click="addRow">{{
-            t('workerLabels.add')
+        </p>
+        <UiFormActions>
+          <template #start>
+            <UiButton :disabled="rows.length >= 32" @click="addRow">{{
+              t('workerLabels.add')
+            }}</UiButton>
+          </template>
+          <UiButton :disabled="action.pending.value" @click="cancelEdit">{{
+            t('common.cancel')
           }}</UiButton>
           <UiButton type="submit" variant="primary" :loading="action.pending.value">{{
             t('common.save')
           }}</UiButton>
-          <UiButton :disabled="action.pending.value" @click="cancelEdit">{{
-            t('common.cancel')
-          }}</UiButton>
-        </div>
+        </UiFormActions>
       </form>
     </template>
     <template v-else>
@@ -127,3 +123,18 @@ async function save() {
     </template>
   </section>
 </template>
+<style scoped>
+.wl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wl-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wl-row > .ui-field {
+  flex: 1 1 0;
+}
+</style>

@@ -46,14 +46,6 @@ function fieldId(field: GitConnectionValidationField): string {
   return `git-connection-${field.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
 }
 
-function fieldProps(field: GitConnectionValidationField) {
-  return {
-    id: fieldId(field),
-    'aria-invalid': props.fieldErrors[field] ? ('true' as const) : undefined,
-    'aria-describedby': props.fieldErrors[field] ? `${fieldId(field)}-error` : undefined,
-  }
-}
-
 function tone(connectionStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' {
   if (connectionStatus === 'ACTIVE') return 'ok'
   if (connectionStatus === 'SUSPENDED') return 'warn'
@@ -160,18 +152,9 @@ function formatTimestamp(value: string | null | undefined): string {
       </tbody>
     </table>
 
-    <div
-      v-if="props.error"
-      role="alert"
-      style="
-        padding: 10px 16px;
-        border-top: 1px solid var(--b1);
-        color: var(--err);
-        font-size: 12.5px;
-      "
-    >
+    <div v-if="props.error" role="alert" class="git-list-error">
       {{ props.error }}
-      <span v-if="props.errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+      <span v-if="props.errorCode" class="mono dim git-error-code">
         {{ props.errorCode }}
       </span>
     </div>
@@ -186,105 +169,68 @@ function formatTimestamp(value: string | null | undefined): string {
       >
         <div class="dlg-h">{{ editing ? t('gitConnections.edit') : t('gitConnections.add') }}</div>
         <form class="dlg-body" @submit.prevent="emit('save')">
-          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-            <label class="control-field">
-              <span class="muted">{{ t('gitConnections.provider') }}</span>
+          <UiFormGrid :cols="2">
+            <UiField :label="t('gitConnections.provider')" :error="fieldErrors.provider">
               <UiSelect
+                :id="fieldId('provider')"
                 v-model="provider"
                 :disabled="editing"
-                v-bind="fieldProps('provider')"
                 @change="emit('clearField', 'provider')"
               >
                 <option value="gitlab">GitLab</option>
                 <option value="gitea">Gitea</option>
               </UiSelect>
-              <span
-                v-if="fieldErrors.provider"
-                id="git-connection-provider-error"
-                role="alert"
-                class="git-field-error"
-                >{{ fieldErrors.provider }}</span
-              >
-            </label>
-            <label class="control-field">
-              <span class="muted">{{ t('gitConnections.displayName') }}</span>
+            </UiField>
+            <UiField :label="t('gitConnections.displayName')" :error="fieldErrors.displayName">
               <input
+                :id="fieldId('displayName')"
                 v-model="displayName"
                 autocomplete="off"
-                v-bind="fieldProps('displayName')"
                 @input="emit('clearField', 'displayName')"
               />
-              <span
-                v-if="fieldErrors.displayName"
-                id="git-connection-display-name-error"
-                role="alert"
-                class="git-field-error"
-                >{{ fieldErrors.displayName }}</span
-              >
-            </label>
-            <label class="control-field" style="grid-column: 1 / -1">
-              <span class="muted">{{ t('gitConnections.baseUrl') }}</span>
+            </UiField>
+            <UiField span :label="t('gitConnections.baseUrl')" :error="fieldErrors.baseUrl">
               <input
+                :id="fieldId('baseUrl')"
                 v-model="baseUrl"
                 :disabled="editing"
                 placeholder="https://gitlab.example.com"
                 autocomplete="off"
                 spellcheck="false"
                 class="mono"
-                v-bind="fieldProps('baseUrl')"
                 @input="emit('clearField', 'baseUrl')"
               />
-              <span
-                v-if="fieldErrors.baseUrl"
-                id="git-connection-base-url-error"
-                role="alert"
-                class="git-field-error"
-                >{{ fieldErrors.baseUrl }}</span
-              >
-            </label>
-            <label class="control-field">
-              <span class="muted">{{ t('gitConnections.tokenUsername') }}</span>
+            </UiField>
+            <UiField :label="t('gitConnections.tokenUsername')" :error="fieldErrors.tokenUsername">
               <input
+                :id="fieldId('tokenUsername')"
                 v-model="tokenUsername"
                 :placeholder="t('gitConnections.providerDefault')"
                 autocomplete="off"
                 spellcheck="false"
                 class="mono"
-                v-bind="fieldProps('tokenUsername')"
                 @input="emit('clearField', 'tokenUsername')"
               />
-              <span
-                v-if="fieldErrors.tokenUsername"
-                id="git-connection-token-username-error"
-                role="alert"
-                class="git-field-error"
-                >{{ fieldErrors.tokenUsername }}</span
-              >
-            </label>
-            <label v-if="editing" class="control-field">
-              <span class="muted">{{ t('common.status') }}</span>
+            </UiField>
+            <UiField v-if="editing" :label="t('common.status')" :error="fieldErrors.status">
               <UiSelect
+                :id="fieldId('status')"
                 v-model="status"
-                v-bind="fieldProps('status')"
                 @change="emit('clearField', 'status')"
               >
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="SUSPENDED">SUSPENDED</option>
               </UiSelect>
-              <span
-                v-if="fieldErrors.status"
-                id="git-connection-status-error"
-                role="alert"
-                class="git-field-error"
-                >{{ fieldErrors.status }}</span
-              >
-            </label>
-          </div>
-          <label class="control-field">
-            <span class="muted">{{
+            </UiField>
+          </UiFormGrid>
+          <UiField
+            :label="
               editing ? t('gitConnections.replaceAccessToken') : t('gitConnections.accessToken')
-            }}</span>
+            "
+            :error="fieldErrors.accessToken"
+          >
             <input
+              :id="fieldId('accessToken')"
               v-model="accessToken"
               type="password"
               :placeholder="
@@ -295,30 +241,19 @@ function formatTimestamp(value: string | null | undefined): string {
               autocomplete="new-password"
               spellcheck="false"
               class="mono"
-              v-bind="fieldProps('accessToken')"
               @input="emit('clearField', 'accessToken')"
             />
-            <span
-              v-if="fieldErrors.accessToken"
-              id="git-connection-access-token-error"
-              role="alert"
-              class="git-field-error"
-              >{{ fieldErrors.accessToken }}</span
-            >
-          </label>
-          <label
-            v-if="editing"
-            style="display: flex; align-items: center; gap: 8px; font-size: 13px"
-          >
+          </UiField>
+          <label v-if="editing" class="chk">
             <input v-model="rotateWebhookSecret" type="checkbox" />
             {{ t('gitConnections.rotateSecret') }}
           </label>
-          <p class="muted" style="font-size: 12.5px; margin: 0">
+          <p class="dlg-hint">
             {{ t('gitConnections.secretsHint') }}
           </p>
-          <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
+          <div v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
-            <span v-if="formErrorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+            <span v-if="formErrorCode" class="mono dim git-error-code">
               {{ formErrorCode }}
             </span>
           </div>
@@ -376,8 +311,14 @@ function formatTimestamp(value: string | null | undefined): string {
 </template>
 
 <style scoped>
-.git-field-error {
+.git-list-error {
+  padding: 10px 16px;
+  border-top: 1px solid var(--b1);
   color: var(--err);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+.git-error-code {
+  margin-left: 6px;
+  font-size: 11px;
 }
 </style>

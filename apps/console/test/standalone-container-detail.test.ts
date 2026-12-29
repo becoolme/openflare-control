@@ -721,7 +721,7 @@ describe('standalone container deployments', () => {
     await details.trigger('toggle')
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/logs`)
-    const select = w.get('select[aria-label="Attempt and stage"]')
+    const select = w.get('.gsl select')
     expect(select.text()).toContain('Attempt 1 · build')
     await select.setValue('1/build')
     await flushPromises()

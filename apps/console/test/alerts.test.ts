@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import {
   computed,
   nextTick,
@@ -18,6 +18,15 @@ import UiIcon from '~/components/ui/Icon.vue'
 import UiErrorState from '~/components/ui/ErrorState.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
+
+/** The control a visible field caption names, through UiField's `<label for>`. */
+function field(w: VueWrapper, caption: string) {
+  const id = w
+    .findAll('label')
+    .find((l) => l.text() === caption)
+    ?.attributes('for')
+  return w.get(`[id="${id}"]`)
+}
 
 const api = vi.fn()
 const metricAlerts = vi.fn()
@@ -205,19 +214,19 @@ describe('alerts page edit', () => {
     expect((w.get('input[aria-label="Rule name"]').element as HTMLInputElement).value).toBe(
       'Memory high'
     )
-    expect((w.get('input[aria-label="Threshold"]').element as HTMLInputElement).value).toBe('0.9')
+    expect((field(w, 'Threshold').element as HTMLInputElement).value).toBe('0.9')
     expect((w.get('input[aria-label="Duration minutes"]').element as HTMLInputElement).value).toBe(
       '1.5'
     )
     expect((w.get('input[aria-label="Match"]').element as HTMLInputElement).value).toContain(
       'instance=a=b'
     )
-    expect(w.get('input[aria-label="Metric"]').attributes('disabled')).toBeDefined()
+    expect(field(w, 'Metric').attributes('disabled')).toBeDefined()
     expect(w.get('input[aria-label="Denominator metric"]').attributes('disabled')).toBeDefined()
-    expect(w.get('select[aria-label="Scope"]').attributes('disabled')).toBeDefined()
-    expect(w.get('select[aria-label="Bucket"]').attributes('disabled')).toBeDefined()
+    expect(field(w, 'Scope').attributes('disabled')).toBeDefined()
+    expect(field(w, 'Bucket').attributes('disabled')).toBeDefined()
 
-    await w.get('input[aria-label="Threshold"]').setValue(0.75)
+    await field(w, 'Threshold').setValue(0.75)
     await w.get('form').trigger('submit')
     await flushPromises()
 
@@ -237,7 +246,7 @@ describe('alerts page edit', () => {
     const w = mountPage(rule)
     await flushPromises()
     await openEdit(w)
-    await w.get('input[aria-label="Threshold"]').setValue(0.8)
+    await field(w, 'Threshold').setValue(0.8)
     await w.get('form').trigger('submit')
     await flushPromises()
     const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
@@ -253,7 +262,7 @@ describe('alerts page edit', () => {
     const w = mountPage(rule)
     await flushPromises()
     await openEdit(w)
-    await w.get('input[aria-label="Threshold"]').setValue(0.7)
+    await field(w, 'Threshold').setValue(0.7)
     await w.get('form').trigger('submit')
     await flushPromises()
     const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
@@ -266,11 +275,9 @@ describe('alerts page edit', () => {
     const w = mountPage(rule)
     await flushPromises()
     await openEdit(w)
-    expect((w.get('select[aria-label="Scope"]').element as HTMLSelectElement).value).toBe(
-      'gone-team'
-    )
-    expect((w.get('select[aria-label="Bucket"]').element as HTMLSelectElement).value).toBe('host')
-    await w.get('input[aria-label="Threshold"]').setValue(0.7)
+    expect((field(w, 'Scope').element as HTMLSelectElement).value).toBe('gone-team')
+    expect((field(w, 'Bucket').element as HTMLSelectElement).value).toBe('host')
+    await field(w, 'Threshold').setValue(0.7)
     await w.get('form').trigger('submit')
     await flushPromises()
     const patch = api.mock.calls.find((c) => c[1]?.method === 'PATCH')!
@@ -344,7 +351,7 @@ describe('alerts page edit', () => {
     const w = mountPage(ruleFixture())
     await flushPromises()
     await openEdit(w)
-    await w.get('input[aria-label="Threshold"]').setValue(0.5)
+    await field(w, 'Threshold').setValue(0.5)
     await w
       .findAll('button')
       .find((b) => b.text() === 'Cancel')!
@@ -353,7 +360,7 @@ describe('alerts page edit', () => {
     expect(api.mock.calls.some((c) => c[1]?.method === 'PATCH')).toBe(false)
 
     await openEdit(w)
-    expect((w.get('input[aria-label="Threshold"]').element as HTMLInputElement).value).toBe('0.9')
+    expect((field(w, 'Threshold').element as HTMLInputElement).value).toBe('0.9')
     expect(w.text()).toContain('Edit alert rule')
   })
 
@@ -380,7 +387,7 @@ describe('alerts page edit', () => {
     const w = mountPage(rule)
     await flushPromises()
     await openEdit(w)
-    await w.get('input[aria-label="Threshold"]').setValue(0.75)
+    await field(w, 'Threshold').setValue(0.75)
 
     let resolvePatch!: () => void
     api.mockImplementation(
@@ -493,7 +500,7 @@ describe('alerts page edit', () => {
       .find((b) => b.text().includes('New rule'))!
       .trigger('click')
     await flushPromises()
-    const scope = w.get('select[aria-label="Scope"]').element as HTMLSelectElement
+    const scope = field(w, 'Scope').element as HTMLSelectElement
     expect(scope.value).toBe('')
     teams.value = [{ teamId: 'team-1', name: 'Team One' }]
     await flushPromises()
@@ -509,10 +516,10 @@ describe('alerts page edit', () => {
       .find((b) => b.text().includes('New rule'))!
       .trigger('click')
     await flushPromises()
-    await w.get('select[aria-label="Scope"]').setValue('')
+    await field(w, 'Scope').setValue('')
     teams.value = [{ teamId: 'team-1', name: 'Team One' }]
     await flushPromises()
-    expect((w.get('select[aria-label="Scope"]').element as HTMLSelectElement).value).toBe('')
+    expect((field(w, 'Scope').element as HTMLSelectElement).value).toBe('')
   })
 
   it('attaches validation errors to every invalid field and focuses the first one', async () => {
@@ -530,39 +537,46 @@ describe('alerts page edit', () => {
       .trigger('click')
     await flushPromises()
 
-    await w.get('input[aria-label="Metric"]').setValue('MemoryBytes')
+    await field(w, 'Metric').setValue('MemoryBytes')
     await w.get('input[aria-label="Denominator metric"]').setValue('Bad-Metric')
-    await w.get('input[aria-label="Threshold"]').setValue('')
+    await field(w, 'Threshold').setValue('')
     await w.get('input[aria-label="Duration minutes"]').setValue(0)
     await w.get('input[aria-label="Match"]').setValue('not-a-pair')
-    expect(w.find('#alert-name-error').exists()).toBe(false)
+    const nameId = w.get('input[aria-label="Rule name"]').attributes('id')
+    expect(w.find(`[id="${nameId}-error"]`).exists()).toBe(false)
     await w.get('form').trigger('submit')
     await flushPromises()
 
     const name = w.get('input[aria-label="Rule name"]')
-    const metric = w.get('input[aria-label="Metric"]')
+    const metric = field(w, 'Metric')
     const denominator = w.get('input[aria-label="Denominator metric"]')
-    const threshold = w.get('input[aria-label="Threshold"]')
+    const threshold = field(w, 'Threshold')
     const duration = w.get('input[aria-label="Duration minutes"]')
     const match = w.get('input[aria-label="Match"]')
     expect(name.attributes('aria-invalid')).toBe('true')
-    expect(name.attributes('aria-describedby')).toBe('alert-name-error')
-    expect(w.get('#alert-name-error').text()).toContain('Name is required')
+    expect(name.attributes('aria-describedby')).toBe(`${name.attributes('id')}-error`)
+    expect(w.get(`[id="${name.attributes('id')}-error"]`).text()).toContain('Name is required')
     expect(metric.attributes('aria-invalid')).toBe('true')
-    expect(metric.attributes('aria-describedby')).toBe('alert-metric-error')
-    expect(w.get('#alert-metric-error').text()).toContain('snake_case')
+    expect(metric.attributes('aria-describedby')).toBe(`${metric.attributes('id')}-error`)
+    expect(w.get(`[id="${metric.attributes('id')}-error"]`).text()).toContain('snake_case')
     expect(denominator.attributes('aria-invalid')).toBe('true')
-    expect(denominator.attributes('aria-describedby')).toBe('alert-denominator-error')
-    expect(w.get('#alert-denominator-error').text()).toContain('snake_case')
+    expect(denominator.attributes('aria-describedby')).toBe(
+      `${denominator.attributes('id')}-error ${denominator.attributes('id')}-hint`
+    )
+    expect(w.get(`[id="${denominator.attributes('id')}-error"]`).text()).toContain('snake_case')
     expect(threshold.attributes('aria-invalid')).toBe('true')
-    expect(threshold.attributes('aria-describedby')).toBe('alert-threshold-error')
-    expect(w.get('#alert-threshold-error').text()).toContain('must be a number')
+    expect(threshold.attributes('aria-describedby')).toBe(`${threshold.attributes('id')}-error`)
+    expect(w.get(`[id="${threshold.attributes('id')}-error"]`).text()).toContain('must be a number')
     expect(duration.attributes('aria-invalid')).toBe('true')
-    expect(duration.attributes('aria-describedby')).toBe('alert-duration-error')
-    expect(w.get('#alert-duration-error').text()).toContain('between 1 minute and 24 hours')
+    expect(duration.attributes('aria-describedby')).toBe(
+      `${duration.attributes('id')}-error ${duration.attributes('id')}-hint`
+    )
+    expect(w.get(`[id="${duration.attributes('id')}-error"]`).text()).toContain(
+      'between 1 minute and 24 hours'
+    )
     expect(match.attributes('aria-invalid')).toBe('true')
-    expect(match.attributes('aria-describedby')).toBe('alert-match-error')
-    expect(w.get('#alert-match-error').text()).toContain('key=value')
+    expect(match.attributes('aria-describedby')).toBe(`${match.attributes('id')}-error`)
+    expect(w.get(`[id="${match.attributes('id')}-error"]`).text()).toContain('key=value')
     expect(focused[0]).toBe(name.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'POST')).toBe(false)
     focusSpy.mockRestore()

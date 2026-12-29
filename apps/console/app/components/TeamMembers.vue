@@ -152,8 +152,7 @@ watch([team, selected], () => {
       <form v-if="!initialLoading" class="tm-editor" @submit.prevent="change('save')"
         ><fieldset :disabled="busy || !!secret">
           <div class="tm-fields">
-            <label class="control-field"
-              >{{ t('teamMembers.memberLogin') }}
+            <UiField :label="t('teamMembers.memberLogin')">
               <input
                 v-model.trim="login"
                 required
@@ -161,24 +160,23 @@ watch([team, selected], () => {
                 autocomplete="off"
                 pattern="[a-z][a-z0-9_\-]{0,62}"
                 list="member-logins"
-            /></label>
+              />
+            </UiField>
             <datalist id="member-logins"
               ><option v-for="m in members" :key="m.login" :value="m.login"
             /></datalist>
-            <label class="control-field"
-              >{{ t('teamMembers.membershipTeam') }}
+            <UiField :label="t('teamMembers.membershipTeam')">
               <UiSelect v-model="team" required
                 ><option v-for="tm in teams" :key="tm.teamId">{{ tm.teamId }}</option></UiSelect
-              ></label
-            >
-            <label class="control-field"
-              >{{ t('teamMembers.teamRole') }}
+              >
+            </UiField>
+            <UiField :label="t('teamMembers.teamRole')">
               <UiSelect v-model="role"
                 ><option value="viewer">{{ t('teamMembers.role.viewer') }}</option
                 ><option value="deployer">{{ t('teamMembers.role.deployer') }}</option
                 ><option value="owner">{{ t('teamMembers.role.owner') }}</option></UiSelect
-              ></label
-            >
+              >
+            </UiField>
             <UiButton
               variant="primary"
               type="submit"
@@ -212,18 +210,22 @@ watch([team, selected], () => {
         </fieldset></form
       >
       <div v-if="secret" class="tm-secret">
-        <label class="control-field"
-          ><span class="tm-lbl"
-            ><UiIcon name="key" :size="13" />{{
-              t('teamMembers.credentialFor', { name: subject })
-            }}</span
-          ><input
+        <UiField>
+          <template #label
+            ><span class="tm-lbl"
+              ><UiIcon name="key" :size="13" />{{
+                t('teamMembers.credentialFor', { name: subject })
+              }}</span
+            ></template
+          >
+          <input
             class="mono"
             readonly
             :value="secret"
             autocomplete="off"
             @focus="($event.target as HTMLInputElement).select()"
-        /></label>
+          />
+        </UiField>
         <div class="tm-secret-acts">
           <span class="muted">{{ t('teamMembers.copyNow') }}</span>
           <span class="tm-grow"></span>
@@ -342,10 +344,6 @@ summary {
   align-items: end;
   padding: 14px;
 }
-.tm-fields input,
-.tm-fields select {
-  width: 100%;
-}
 .tm-acts,
 .tm-secret-acts {
   display: flex;
@@ -384,7 +382,6 @@ summary {
   color: var(--t1);
 }
 .tm-secret input {
-  width: 100%;
   font-size: 12.5px;
 }
 .tm-err {

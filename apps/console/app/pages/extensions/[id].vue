@@ -131,8 +131,7 @@ async function upload() {
       <h2 id="extension-config-title">{{ t('extensionConfig.title') }}</h2>
       <p class="hint">{{ t('extensionConfig.hint') }}</p>
       <form class="form" @submit.prevent="upload">
-        <label class="field">
-          <span>{{ t('extensionConfig.key') }}</span>
+        <UiField :label="t('extensionConfig.key')">
           <input
             v-model="configKey"
             type="text"
@@ -141,11 +140,9 @@ async function upload() {
             maxlength="128"
             autocomplete="off"
             :aria-invalid="configKey !== '' && !keyValid"
-            :aria-label="t('extensionConfig.keyAria')"
           />
-        </label>
-        <label class="field">
-          <span>{{ t('extensionConfig.file') }}</span>
+        </UiField>
+        <UiField :label="t('extensionConfig.file')">
           <input
             :key="inputKey"
             type="file"
@@ -154,17 +151,19 @@ async function upload() {
             :aria-label="t('extensionConfig.fileAria')"
             @change="chooseFile"
           />
-        </label>
-        <p v-if="file" class="hint" data-test="extension-config-file-summary">
-          {{ t('extensionConfig.fileSummary', { name: file.name, size: file.size }) }}
-        </p>
+          <template v-if="file" #hint>
+            <span data-test="extension-config-file-summary">{{
+              t('extensionConfig.fileSummary', { name: file.name, size: file.size })
+            }}</span>
+          </template>
+        </UiField>
         <p v-if="error" role="alert" class="error-text" data-test="extension-config-error">
           {{ error }}
         </p>
         <p v-else-if="note" role="status" class="ok-text" data-test="extension-config-note">
           {{ note }}
         </p>
-        <div class="actions">
+        <UiFormActions>
           <UiButton
             type="submit"
             variant="primary"
@@ -174,7 +173,7 @@ async function upload() {
           >
             {{ t('extensionConfig.upload') }}
           </UiButton>
-        </div>
+        </UiFormActions>
       </form>
     </section>
   </main>
@@ -194,17 +193,7 @@ async function upload() {
   gap: 14px;
 }
 
-.field {
-  display: grid;
-  gap: 6px;
-}
-
-.field span {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.field input[type='text'] {
+.form input[type='text'] {
   border: 1px solid var(--b1);
   border-radius: 8px;
   background: var(--bg);
@@ -212,7 +201,7 @@ async function upload() {
   padding: 8px 10px;
 }
 
-.field input[aria-invalid='true'] {
+.form input[aria-invalid='true'] {
   border-color: var(--err);
 }
 
@@ -229,10 +218,5 @@ async function upload() {
 .ok-text {
   color: var(--ok);
   font-size: 13px;
-}
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
 }
 </style>

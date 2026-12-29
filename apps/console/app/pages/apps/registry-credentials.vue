@@ -261,117 +261,83 @@ function usedLabels(c: RegistryCredential): string[] {
 
     <form v-if="showCreate" ref="createForm" class="card csf-sec" novalidate @submit.prevent="create">
       <div class="ch-h"><span class="t">{{ t('registryCredentials.newTitle') }}</span></div>
-      <div class="csf-row csf-row-top">
-        <label class="csf-f"
-          >{{ t('common.name') }}<input
+      <UiFormGrid :cols="3">
+        <UiField :label="t('common.name')" :error="fieldErrors.name">
+          <input
             id="registry-credential-name"
             v-model="form.name"
             class="inp mono"
             placeholder="ghcr-acme"
             :aria-label="t('registryCredentials.nameAria')"
             spellcheck="false"
-            :aria-invalid="fieldErrors.name ? 'true' : undefined"
-            :aria-describedby="fieldErrors.name ? 'registry-credential-name-error' : undefined"
             @input="fieldErrors.name = ''"
-          /><span
-            v-if="fieldErrors.name"
-            id="registry-credential-name-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.name }}</span
-          ><span v-else class="csf-hint"
-            ><I18nText keypath="registryCredentials.nameHint"><template #chars><span class="mono">. _ -</span></template></I18nText></span
-          ></label
+          />
+          <template v-if="!fieldErrors.name" #hint
+            ><I18nText keypath="registryCredentials.nameHint"><template #chars><span class="mono">. _ -</span></template></I18nText></template
+          >
+        </UiField>
+        <UiField
+          :label="t('registryCredentials.registry')"
+          :hint="fieldErrors.registry ? '' : t('registryCredentials.registryHint')"
+          :error="fieldErrors.registry"
         >
-        <label class="csf-f"
-          >{{ t('registryCredentials.registry') }}<input
+          <input
             id="registry-credential-registry"
             v-model="form.registry"
             class="inp mono"
             placeholder="ghcr.io"
-            :aria-label="t('registryCredentials.registry')"
             spellcheck="false"
-            :aria-invalid="fieldErrors.registry ? 'true' : undefined"
-            :aria-describedby="fieldErrors.registry ? 'registry-credential-registry-error' : undefined"
             @input="fieldErrors.registry = ''"
-          /><span
-            v-if="fieldErrors.registry"
-            id="registry-credential-registry-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.registry }}</span
-          ><span v-else class="csf-hint">{{ t('registryCredentials.registryHint') }}</span></label
-        >
-        <label class="csf-f"
-          >{{ t('registryCredentials.prefix') }}<input
+          />
+        </UiField>
+        <UiField :label="t('registryCredentials.prefix')" :error="fieldErrors.repositoryPrefix">
+          <input
             id="registry-credential-prefix"
             v-model="form.repositoryPrefix"
             class="inp mono"
             placeholder="acme/"
-            :aria-label="t('registryCredentials.prefix')"
             spellcheck="false"
-            :aria-invalid="fieldErrors.repositoryPrefix ? 'true' : undefined"
-            :aria-describedby="fieldErrors.repositoryPrefix ? 'registry-credential-prefix-error' : undefined"
             @input="fieldErrors.repositoryPrefix = ''"
-          /><span
-            v-if="fieldErrors.repositoryPrefix"
-            id="registry-credential-prefix-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.repositoryPrefix }}</span
-          ><span v-else class="csf-hint"
-            ><I18nText keypath="registryCredentials.prefixHint"><template #slash><span class="mono">/</span></template></I18nText></span
-          ></label
-        >
-      </div>
-      <div class="csf-row csf-row-top">
-        <label class="csf-f"
-          >{{ t('registryCredentials.username') }}<input
+          />
+          <template v-if="!fieldErrors.repositoryPrefix" #hint
+            ><I18nText keypath="registryCredentials.prefixHint"><template #slash><span class="mono">/</span></template></I18nText></template
+          >
+        </UiField>
+      </UiFormGrid>
+      <UiFormGrid :cols="2">
+        <UiField :label="t('registryCredentials.username')" :error="fieldErrors.username">
+          <input
             id="registry-credential-username"
             v-model="form.username"
             class="inp mono"
             autocomplete="off"
-            :aria-label="t('registryCredentials.username')"
-            :aria-invalid="fieldErrors.username ? 'true' : undefined"
-            :aria-describedby="fieldErrors.username ? 'registry-credential-username-error' : undefined"
             @input="fieldErrors.username = ''"
-          /><span
-            v-if="fieldErrors.username"
-            id="registry-credential-username-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.username }}</span
-          ></label
+          />
+        </UiField>
+        <UiField
+          :label="t('registryCredentials.passwordOrToken')"
+          :hint="fieldErrors.password ? '' : t('registryCredentials.passwordHint')"
+          :error="fieldErrors.password"
         >
-        <label class="csf-f"
-          >{{ t('registryCredentials.passwordOrToken') }}<input
+          <input
             id="registry-credential-password"
             v-model="form.password"
             type="password"
             class="inp mono"
             autocomplete="new-password"
-            :aria-label="t('registryCredentials.password')"
-            :aria-invalid="fieldErrors.password ? 'true' : undefined"
-            :aria-describedby="fieldErrors.password ? 'registry-credential-password-error' : undefined"
             @input="fieldErrors.password = ''"
-          /><span
-            v-if="fieldErrors.password"
-            id="registry-credential-password-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.password }}</span
-          ><span v-else class="csf-hint"
-            >{{ t('registryCredentials.passwordHint') }}</span
-          ></label
-        >
-      </div>
-      <p v-if="createFormError" role="alert" class="csf-error">{{ createFormError }}</p>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
+          />
+        </UiField>
+      </UiFormGrid>
+      <UiFormActions>
+        <template v-if="createFormError" #start>
+          <p role="alert" class="csf-error">{{ createFormError }}</p>
+        </template>
         <UiButton variant="secondary" type="button" @click="toggleCreate(false)">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value"
           >{{ t('registryCredentials.save') }}</UiButton
         >
-      </div>
+      </UiFormActions>
     </form>
 
     <section class="card rc-card" style="padding: 0">
@@ -486,11 +452,7 @@ function usedLabels(c: RegistryCredential): string[] {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('registryCredentials.deleteBody') }}
         </p>
-        <p
-          v-if="action.error.value"
-          role="alert"
-          style="color: var(--err); font-size: 12.5px; margin: 0"
-        >
+        <p v-if="action.error.value" role="alert" class="ui-form-error">
           {{ action.error.value }}
         </p>
         <div class="dlg-acts">

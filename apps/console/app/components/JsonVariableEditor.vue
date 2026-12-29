@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useId, watchEffect } from 'vue'
+import { watchEffect } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
@@ -10,10 +10,6 @@ const emit = defineEmits<{
   dirty: [value: boolean]
 }>()
 const { t } = useI18n()
-const uid = useId()
-const nameHintId = `${uid}-name-hint`
-const nameErrorId = `${uid}-name-error`
-const valueErrorId = `${uid}-value-error`
 const editing = ref(false)
 const confirmRemove = ref<string | null>(null)
 const original = ref<string | null>(null)
@@ -136,49 +132,39 @@ function remove(key: string) {
       </div>
     </div>
     <div v-if="editing" class="json-fields pnl-form">
-      <label class="control-field"
-        >{{ t('jsonEditor.name') }}
+      <UiField
+        :label="t('jsonEditor.name')"
+        :hint="t('jsonEditor.nameHint')"
+        :error="shownKeyError || ''"
+      >
         <input
           v-model="name"
           class="inp mono"
           :aria-label="t('jsonEditor.nameAria')"
           :readonly="original !== null"
-          :aria-invalid="!!shownKeyError"
-          :aria-describedby="shownKeyError ? `${nameHintId} ${nameErrorId}` : nameHintId"
           @input="nameTouched = true"
         />
-        <span :id="nameHintId" class="csf-hint">{{ t('jsonEditor.nameHint') }}</span>
-        <span v-if="shownKeyError" :id="nameErrorId" class="json-error" role="alert">{{
-          shownKeyError
-        }}</span>
-      </label>
-      <label class="control-field"
-        >{{ t('jsonEditor.value') }}
+      </UiField>
+      <UiField :label="t('jsonEditor.value')" :error="shownValueError || ''">
         <textarea
           v-model="source"
           class="inp mono"
-          :aria-label="t('jsonEditor.value')"
           rows="4"
           spellcheck="false"
-          :aria-invalid="!!shownValueError"
-          :aria-describedby="shownValueError ? valueErrorId : undefined"
           @input="valueTouched = true"
         />
-        <span v-if="shownValueError" :id="valueErrorId" class="json-error" role="alert">{{
-          shownValueError
-        }}</span>
-      </label>
+      </UiField>
       <output v-if="!parsed.error" class="json-preview" :aria-label="t('jsonEditor.preview')"
         ><UiBadge tone="neu">{{ kind(parsed.value) }}</UiBadge
         ><pre>{{ JSON.stringify(parsed.value, null, 2) }}</pre>
       </output>
-      <div class="pnl-acts json-acts"
+      <UiFormActions
         ><UiButton type="button" size="sm" @click="close">{{
           t('jsonEditor.cancelEdit')
         }}</UiButton>
         <UiButton type="button" size="sm" variant="primary" @click="apply">{{
           t('jsonEditor.apply')
-        }}</UiButton></div
+        }}</UiButton></UiFormActions
       >
     </div>
     <p v-else-if="!Object.keys(values).length" class="pnl-empty json-empty">{{
@@ -229,13 +215,6 @@ function remove(key: string) {
 .json-fields {
   width: 100%;
 }
-.json-fields textarea,
-.json-fields input {
-  width: 100%;
-}
-.json-acts {
-  justify-content: flex-end;
-}
 .json-empty {
   width: 100%;
   padding: 6px 0;
@@ -244,10 +223,6 @@ function remove(key: string) {
   display: grid;
   gap: 6px;
   justify-items: start;
-}
-.json-error {
-  color: var(--err);
-  font-size: 12.5px;
 }
 pre {
   margin: 6px 0 0;

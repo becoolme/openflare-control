@@ -85,8 +85,7 @@ function remove() {
       >{{ t('workerModules.title') }}<span class="fsec-n"> · {{ modules.length }}</span></summary
     ><fieldset :disabled="busy" class="fsec-b">
       <div class="mm-top">
-        <label class="control-field mm-entry"
-          >{{ t('workerModules.entrypoint') }}
+        <UiField class="mm-entry" :label="t('workerModules.entrypoint')">
           <UiSelect v-model="main"
             ><option
               v-for="m in modules.filter(
@@ -95,8 +94,8 @@ function remove() {
               :key="m.name"
               >{{ m.name }}</option
             ></UiSelect
-          ></label
-        >
+          >
+        </UiField>
         <UiButton size="sm" class="danger" :disabled="selected === main" @click="remove"
           ><UiIcon name="trash" :size="12" />{{
             t('workerModules.remove', { name: selected })
@@ -104,18 +103,17 @@ function remove() {
         >
       </div>
       <div class="pnl-form mm-add">
-        <label class="control-field"
-          >{{ t('workerModules.path') }} <input v-model="draft" placeholder="lib/helper.js"
-        /></label>
-        <label class="control-field"
-          >{{ t('workerModules.type') }}
+        <UiField :label="t('workerModules.path')">
+          <input v-model="draft" placeholder="lib/helper.js" />
+        </UiField>
+        <UiField :label="t('workerModules.type')">
           <UiSelect v-model="kind"
             ><option v-for="k in kinds" :key="k">{{ k }}</option></UiSelect
-          ></label
-        >
-        <label class="control-field mm-file"
-          >{{ t('workerModules.file') }} <input :key="inputKey" type="file" @change="selectFile"
-        /></label>
+          >
+        </UiField>
+        <UiField class="mm-file" :label="t('workerModules.file')">
+          <input :key="inputKey" type="file" @change="selectFile" />
+        </UiField>
         <UiButton
           v-if="modules.some((m) => m.name === draft.trim())"
           size="sm"
@@ -146,10 +144,6 @@ function remove() {
   grid-template-columns: minmax(0, 1fr) 150px;
   align-items: end;
   gap: 12px;
-}
-.mm-add input:not([type='file']) {
-  width: 100%;
-  box-sizing: border-box;
 }
 .mm-file input {
   max-width: 100%;

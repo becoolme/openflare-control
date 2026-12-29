@@ -1072,41 +1072,29 @@ watch(
           @submit.prevent="setPull(true)"
           @input="configDirty = true"
         >
-          <label class="control-field"
-            >{{ t('queueDetail.pull.maxRetries') }}
+          <UiField :label="t('queueDetail.pull.maxRetries')" :error="maxRetriesError">
             <input
               v-model.number="maxRetries"
-              class="inp"
+              class="inp q-w-110"
               type="number"
               min="0"
               max="100"
               step="1"
               required
-              style="width: 110px"
               :disabled="pullBlocked"
-              :aria-invalid="!!maxRetriesError"
-              :aria-describedby="maxRetriesError ? 'queue-max-retries-error' : undefined"
-          />
-            <span
-              v-if="maxRetriesError"
-              id="queue-max-retries-error"
-              class="q-err"
-              role="alert"
-              >{{ maxRetriesError }}</span
-            >
-          </label>
-          <label class="control-field"
-            >{{ t('queueDetail.pull.dlq') }}
+            />
+          </UiField>
+          <UiField :label="t('queueDetail.pull.dlq')" :error="dlqError">
             <input
               v-model="deadLetterQueue"
-              class="inp mono"
+              class="inp mono q-w-220"
               type="text"
               list="q-dlq-options"
               autocomplete="off"
               :placeholder="t('queueDetail.none')"
-              style="width: 220px"
               :disabled="pullBlocked"
-          /></label>
+            />
+          </UiField>
           <datalist id="q-dlq-options"
             ><option v-for="q in teamQueues" :key="q.queue_id" :value="q.name"
           /></datalist>
@@ -1124,9 +1112,8 @@ watch(
             >{{ t('common.disable') }}</UiButton
           >
         </form>
-        <p v-if="dlqError" class="q-err" style="margin: 6px 0 0">{{ dlqError }}</p>
         <p
-          v-else-if="dlqName && !dlqExisting"
+          v-if="!dlqError && dlqName && !dlqExisting"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
           >
@@ -1134,7 +1121,7 @@ watch(
             <template #name><span class="mono">{{ dlqName }}</span></template>
           </I18nText>
         </p>
-        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px">
+        <p v-else-if="!dlqError && dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px">
           <I18nText keypath="queueDetail.pull.dlqMove">
             <template #queue
               ><NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
@@ -1153,50 +1140,28 @@ watch(
         <template v-if="queue.http_pull">
           <div class="q-sep"></div>
           <form class="control-row" style="align-items: flex-end" @submit.prevent="pullMessages">
-            <label class="control-field"
-              >{{ t('queueDetail.consumer.batchSize') }}
+            <UiField :label="t('queueDetail.consumer.batchSize')" :error="batchSizeError">
               <input
                 v-model.number="batchSize"
-                class="inp"
+                class="inp q-w-110"
                 type="number"
                 min="1"
                 max="100"
                 step="1"
                 required
-                style="width: 110px"
-                :aria-invalid="!!batchSizeError"
-                :aria-describedby="batchSizeError ? 'queue-batch-size-error' : undefined"
-            />
-              <span
-                v-if="batchSizeError"
-                id="queue-batch-size-error"
-                class="q-err"
-                role="alert"
-                >{{ batchSizeError }}</span
-              >
-            </label>
-            <label class="control-field"
-              >{{ t('queueDetail.pull.visibilityTimeout') }}
+              />
+            </UiField>
+            <UiField :label="t('queueDetail.pull.visibilityTimeout')" :error="visibilityError">
               <input
                 v-model.number="visibilitySeconds"
-                class="inp"
+                class="inp q-w-150"
                 type="number"
                 min="1"
                 max="43200"
                 step="1"
                 required
-                style="width: 150px"
-                :aria-invalid="!!visibilityError"
-                :aria-describedby="visibilityError ? 'queue-visibility-error' : undefined"
-            />
-              <span
-                v-if="visibilityError"
-                id="queue-visibility-error"
-                class="q-err"
-                role="alert"
-                >{{ visibilityError }}</span
-              >
-            </label>
+              />
+            </UiField>
             <UiButton
               type="submit"
               size="sm"
@@ -1239,27 +1204,16 @@ watch(
             class="control-row"
             style="margin-top: 12px; align-items: flex-end"
           >
-            <label class="control-field"
-              >{{ t('queueDetail.pull.retryDelayLabel') }}
+            <UiField :label="t('queueDetail.pull.retryDelayLabel')" :error="retryDelayError">
               <input
                 v-model.number="retryDelay"
-                class="inp"
+                class="inp q-w-140"
                 type="number"
                 min="0"
                 max="86400"
                 step="1"
-                style="width: 140px"
-                :aria-invalid="!!retryDelayError"
-                :aria-describedby="retryDelayError ? 'queue-retry-delay-error' : undefined"
-            />
-              <span
-                v-if="retryDelayError"
-                id="queue-retry-delay-error"
-                class="q-err"
-                role="alert"
-                >{{ retryDelayError }}</span
-              >
-            </label>
+              />
+            </UiField>
             <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
               >{{ t('queueDetail.pull.ackAll', { count: pulled.length }) }}</UiButton
             >
@@ -1310,30 +1264,27 @@ watch(
         <UiDialog :open="showSend" width="520px" @close="showSend = false">
           <template #title>{{ t('queueDetail.send.title', { name: queue.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitSend">
-            <label>
-              <span class="muted">{{ t('queueDetail.send.body') }}</span>
+            <UiField :label="t('queueDetail.send.body')" :error="sendError || ''">
               <textarea
                 v-model="sendBody"
                 rows="6"
                 :placeholder="t('queueDetail.send.bodyPlaceholder')"
                 class="mono"
-                :aria-invalid="!!sendError"
               ></textarea>
-            </label>
-            <p class="q-hint"
-              ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
-                >{{ formatBytes(sendBytes) }}</span
-              >
-              {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
-                ·
-                <template v-if="sendEncoding === 'base64'"
-                  >{{ t('queueDetail.send.base64Hint') }}</template
-                ><template v-else
-                  ><b>bytes</b> {{ t('queueDetail.send.utf8Hint') }}</template
+              <template #hint
+                ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
+                  >{{ formatBytes(sendBytes) }}</span
+                >
+                {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
+                  ·
+                  <template v-if="sendEncoding === 'base64'"
+                    >{{ t('queueDetail.send.base64Hint') }}</template
+                  ><template v-else
+                    ><b>bytes</b> {{ t('queueDetail.send.utf8Hint') }}</template
+                  ></template
                 ></template
-              ></p
-            >
-            <p v-if="sendError" class="q-err" role="alert">{{ sendError }}</p>
+              >
+            </UiField>
             <template v-if="sendUnknownOpId">
               <p class="q-err" role="status"
                 >{{ t('queueDetail.send.unknownOutcome', { op: sendUnknownOpId }) }}</p
@@ -1351,25 +1302,22 @@ watch(
             </template>
             <p v-else-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
             <div class="dlg-row">
-              <label class="dlg-field">
-                <span class="muted">{{ t('common.contentType') }}</span>
+              <UiField :label="t('common.contentType')">
                 <UiSelect v-model="sendContentType">
                   <option value="text">text</option>
                   <option value="json">json</option>
                   <option value="bytes">bytes</option>
                 </UiSelect>
-              </label>
-              <label v-if="sendContentType === 'bytes'" class="dlg-field">
-                <span class="muted">{{ t('queueDetail.send.bodyInput') }}</span>
+              </UiField>
+              <UiField v-if="sendContentType === 'bytes'" :label="t('queueDetail.send.bodyInput')">
                 <UiSelect v-model="sendEncoding" data-testid="send-encoding">
                   <option value="utf8">{{ t('queueDetail.send.utf8Text') }}</option>
                   <option value="base64">Base64</option>
                 </UiSelect>
-              </label>
-              <label class="dlg-field">
-                <span class="muted">{{ t('queueDetail.send.delaySeconds') }}</span>
+              </UiField>
+              <UiField :label="t('queueDetail.send.delaySeconds')">
                 <input v-model.number="sendDelay" type="number" min="0" max="86400" step="1" />
-              </label>
+              </UiField>
             </div>
             <div class="dlg-acts">
               <UiButton variant="secondary" @click="showSend = false">{{ t('common.cancel') }}</UiButton>
@@ -1497,10 +1445,17 @@ watch(
   max-height: 240px;
   overflow: auto;
 }
-.q-hint {
-  margin: -4px 0 0;
-  font-size: 12px;
-  color: var(--t2);
+.q-w-110 {
+  max-width: 110px;
+}
+.q-w-140 {
+  max-width: 140px;
+}
+.q-w-150 {
+  max-width: 150px;
+}
+.q-w-220 {
+  max-width: 220px;
 }
 .q-err {
   color: var(--err);

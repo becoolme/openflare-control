@@ -506,51 +506,59 @@ async function copySecret(secret: string) {
         <h2 class="pnl-t">{{ editing ? t('notifications.editChannel', { name: editing.name }) : t('notifications.newChannel') }}</h2>
         <p v-if="editing" class="muted sm" style="margin: 4px 0 0" data-test="notification-edit-keeps">{{ t('notifications.editKeeps') }}</p>
       </header>
-      <form class="pnl-form pnl-grid" data-test="notification-channel-form" @submit.prevent="submitChannel">
-        <label class="control-field">{{ t('notifications.type') }}
-          <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')" :disabled="!!editing">
-            <option value="webhook">Webhook</option>
-            <option value="slack">Slack</option>
-            <option value="discord">Discord</option>
-            <option value="gotify">Gotify</option>
-            <option value="telegram">Telegram</option>
-            <option value="ntfy">ntfy</option>
-            <option value="pushover">Pushover</option>
-            <option value="lark">Lark</option>
-            <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">{{
-              !catalog || smtpConfigured
-                ? t('notifications.email')
-                : t('notifications.emailNotConfigured')
-            }}</option>
-          </UiSelect>
-        </label>
-        <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
-        <label v-if="kind !== 'email'" class="control-field span-all">{{ t('notifications.urlLabel') }}
-          <input v-model="url" :required="!editing" type="url" class="inp" name="url" :placeholder="editing ? editing.url : urlPlaceholder">
-          <span class="csf-hint">{{ editing ? t('notifications.urlKeep') : urlHint }}</span>
-        </label>
-        <label v-else class="control-field span-all">{{ t('notifications.recipientsLabel') }}
-          <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
-        </label>
+      <form class="pnl-form notif-form" data-test="notification-channel-form" @submit.prevent="submitChannel">
+        <UiFormGrid>
+          <UiField :label="t('notifications.type')">
+            <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')" :disabled="!!editing">
+              <option value="webhook">Webhook</option>
+              <option value="slack">Slack</option>
+              <option value="discord">Discord</option>
+              <option value="gotify">Gotify</option>
+              <option value="telegram">Telegram</option>
+              <option value="ntfy">ntfy</option>
+              <option value="pushover">Pushover</option>
+              <option value="lark">Lark</option>
+              <option value="mattermost">Mattermost</option>
+              <option value="email" :disabled="!smtpConfigured">{{
+                !catalog || smtpConfigured
+                  ? t('notifications.email')
+                  : t('notifications.emailNotConfigured')
+              }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('common.name')">
+            <input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts">
+          </UiField>
+          <UiField
+            v-if="kind !== 'email'"
+            :label="t('notifications.urlLabel')"
+            :hint="editing ? t('notifications.urlKeep') : urlHint"
+            span
+          >
+            <input v-model="url" :required="!editing" type="url" class="inp" name="url" :placeholder="editing ? editing.url : urlPlaceholder">
+          </UiField>
+          <UiField v-else :label="t('notifications.recipientsLabel')" span>
+            <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
+          </UiField>
+        </UiFormGrid>
 
-        <fieldset class="span-all" style="border: 0; padding: 0; margin: 0; display: grid; gap: 6px">
-          <legend class="sm muted" style="margin-bottom: 6px">{{ t('notifications.events') }}</legend>
-          <div v-if="catalogError" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('notifications.catalogLoadFailed', { message: catalogError.message }) }}<UiButton size="sm" style="margin-left: 10px" @click="refreshCatalog()">{{ t('common.retry') }}</UiButton></div>
-          <p v-else-if="catalogPending && !catalog" class="muted sm" style="margin: 0">{{ t('notifications.catalogLoading') }}</p>
-          <p v-else-if="eventTypes.length === 0" class="muted sm" style="margin: 0">{{ t('notifications.catalogEmpty') }}</p>
+        <fieldset class="events">
+          <legend class="sm muted">{{ t('notifications.events') }}</legend>
+          <div v-if="catalogError" role="alert" class="events-err">{{ t('notifications.catalogLoadFailed', { message: catalogError.message }) }}<UiButton size="sm" class="events-retry" @click="refreshCatalog()">{{ t('common.retry') }}</UiButton></div>
+          <p v-else-if="catalogPending && !catalog" class="muted sm">{{ t('notifications.catalogLoading') }}</p>
+          <p v-else-if="eventTypes.length === 0" class="muted sm">{{ t('notifications.catalogEmpty') }}</p>
           <label v-for="e in eventTypes" :key="e.type" class="chk-inline">
             <input v-model="picked[e.type]" type="checkbox">
             <span><span class="mono">{{ e.type }}</span> <span class="muted sm">— {{ e.description }}</span></span>
           </label>
         </fieldset>
 
-        <div class="pnl-form-acts span-all">
-          <span v-if="createError" role="alert">{{ createError }}</span>
+        <UiFormActions>
+          <template v-if="createError" #start><span role="alert">{{ createError }}</span></template>
           <UiButton size="sm" @click="closeForm">{{ t('common.cancel') }}</UiButton>
           <UiButton v-if="editing" variant="primary" size="sm" type="submit" data-test="notification-save" :disabled="!!catalogError || (catalogPending && !catalog) || channelBusy(editing)" :loading="editAction.pending.value">{{ t('notifications.saveChannel') }}</UiButton>
           <UiButton v-else variant="primary" size="sm" type="submit" :disabled="createAction.pending.value || !!catalogError || (catalogPending && !catalog)">{{ t('notifications.createChannel') }}</UiButton>
-        </div>
+        </UiFormActions>
       </form>
     </section>
 
@@ -659,3 +667,30 @@ async function copySecret(secret: string) {
     </UiDialog>
   </div>
 </template>
+
+<style scoped>
+.notif-form {
+  display: grid;
+  gap: 14px;
+}
+.events {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.events legend {
+  margin-bottom: 6px;
+}
+.events p {
+  margin: 0;
+}
+.events-err {
+  color: var(--err);
+  font-size: 12.5px;
+}
+.events-retry {
+  margin-left: 10px;
+}
+</style>

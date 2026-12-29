@@ -91,48 +91,28 @@ function changeProvider(value: unknown) {
       props.connections.find((connection) => connection.provider === next)?.connectionId ?? ''
   }
 }
-function hasError(field: keyof GitSourceFormFieldErrors) {
-  return Boolean(props.fieldErrors?.[field])
-}
-const ERROR_SUFFIX: Record<keyof GitSourceFormFieldErrors, string> = {
-  scope: 'scope',
-  repository: 'repository',
-  branch: 'branch',
-  rootDirectory: 'root',
-  watchPaths: 'watch',
-  installCommand: 'install',
-  buildCommand: 'build',
-  dockerfilePath: 'dockerfile-path',
-  buildTarget: 'build-target',
-}
-function errorId(field: keyof GitSourceFormFieldErrors) {
-  return `${props.idPrefix}-${ERROR_SUFFIX[field]}-error`
-}
 </script>
 
 <template>
   <form
     ref="formEl"
     :aria-label="formLabel"
-    style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px"
+    class="git-binding-form"
     novalidate
     @submit.prevent="emit('save')"
   >
-    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-      <label v-if="providers.length > 1" class="control-field">
-        <span class="muted">{{ t('gitSource.provider') }}</span>
+    <UiFormGrid :cols="2">
+      <UiField v-if="providers.length > 1" :label="t('gitSource.provider')">
         <UiSelect :model-value="provider" @update:model-value="changeProvider">
           <option v-for="id in providers" :key="id" :value="id">{{ providerLabel(id) }}</option>
         </UiSelect>
-      </label>
-      <label v-if="provider !== 'github'" class="control-field">
-        <span class="muted">{{ t('gitSource.connection') }}</span>
-        <UiSelect
-          v-model="connectionId"
-          required
-          :aria-invalid="hasError('scope') ? 'true' : undefined"
-          :aria-describedby="hasError('scope') ? errorId('scope') : undefined"
-        >
+      </UiField>
+      <UiField
+        v-if="provider !== 'github'"
+        :label="t('gitSource.connection')"
+        :error="fieldErrors.scope"
+      >
+        <UiSelect v-model="connectionId" required>
           <option v-if="!connectionId" value="" disabled>{{ t('gitSource.connection') }}</option>
           <option
             v-for="connection in providerConnections"
@@ -142,19 +122,13 @@ function errorId(field: keyof GitSourceFormFieldErrors) {
             {{ connection.displayName }} · {{ connection.baseUrl }}
           </option>
         </UiSelect>
-        <span v-if="hasError('scope')" :id="errorId('scope')" class="git-error" role="alert">{{
-          fieldErrors.scope
-        }}</span>
-      </label>
-      <label v-else class="control-field">
-        <span class="muted">{{ t('gitSource.installation') }}</span>
+      </UiField>
+      <UiField v-else :label="t('gitSource.installation')" :error="fieldErrors.scope">
         <UiSelect
           :id="`${idPrefix}-installation`"
           v-model="installationId"
           required
           :aria-label="t('gitSource.installationAria')"
-          :aria-invalid="hasError('scope') ? 'true' : undefined"
-          :aria-describedby="hasError('scope') ? errorId('scope') : undefined"
         >
           <option v-if="!installationId" value="" disabled>{{
             t('gitSource.installation')
@@ -167,134 +141,64 @@ function errorId(field: keyof GitSourceFormFieldErrors) {
             {{ installation.accountLogin }} · {{ installation.installationId }}
           </option>
         </UiSelect>
-        <span v-if="hasError('scope')" :id="errorId('scope')" class="git-error" role="alert">{{
-          fieldErrors.scope
-        }}</span>
-      </label>
-      <label class="control-field">
-        <span class="muted">{{ t('gitSource.repository') }}</span>
+      </UiField>
+      <UiField :label="t('gitSource.repository')" :error="fieldErrors.repository">
         <input
           :id="`${idPrefix}-repository`"
           v-model="repository"
           :placeholder="provider === 'gitlab' ? 'group/project' : 'owner/repo'"
           class="mono"
-          :aria-label="t('gitSource.repository')"
-          :aria-invalid="hasError('repository') ? 'true' : undefined"
-          :aria-describedby="hasError('repository') ? errorId('repository') : undefined"
         />
-        <span
-          v-if="hasError('repository')"
-          :id="errorId('repository')"
-          class="git-error"
-          role="alert"
-          >{{ fieldErrors.repository }}</span
-        >
-      </label>
-      <label class="control-field">
-        <span class="muted">{{ t('gitSource.branch') }}</span>
-        <input
-          :id="`${idPrefix}-branch`"
-          v-model="branch"
-          placeholder="main"
-          class="mono"
-          :aria-label="t('gitSource.branch')"
-          :aria-invalid="hasError('branch') ? 'true' : undefined"
-          :aria-describedby="hasError('branch') ? errorId('branch') : undefined"
-        />
-        <span v-if="hasError('branch')" :id="errorId('branch')" class="git-error" role="alert">{{
-          fieldErrors.branch
-        }}</span>
-      </label>
-      <label class="control-field">
-        <span class="muted">{{ t('gitSource.rootDirectory') }}</span>
+      </UiField>
+      <UiField :label="t('gitSource.branch')" :error="fieldErrors.branch">
+        <input :id="`${idPrefix}-branch`" v-model="branch" placeholder="main" class="mono" />
+      </UiField>
+      <UiField :label="t('gitSource.rootDirectory')" :error="fieldErrors.rootDirectory">
         <input
           :id="`${idPrefix}-root-directory`"
           v-model="rootDirectory"
           placeholder="."
           class="mono"
-          :aria-label="t('gitSource.rootDirectory')"
-          :aria-invalid="hasError('rootDirectory') ? 'true' : undefined"
-          :aria-describedby="hasError('rootDirectory') ? errorId('rootDirectory') : undefined"
         />
-        <span
-          v-if="hasError('rootDirectory')"
-          :id="errorId('rootDirectory')"
-          class="git-error"
-          role="alert"
-          >{{ fieldErrors.rootDirectory }}</span
-        >
-      </label>
-      <label class="control-field">
-        <span class="muted">{{ t('gitSource.watchPaths') }}</span>
+      </UiField>
+      <UiField :label="t('gitSource.watchPaths')" :error="fieldErrors.watchPaths">
         <input
           :id="`${idPrefix}-watch-paths`"
           v-model="watchPaths"
           placeholder="packages/shared/**, docs/**"
           class="mono"
-          :aria-label="t('gitSource.watchPaths')"
-          :aria-invalid="hasError('watchPaths') ? 'true' : undefined"
-          :aria-describedby="hasError('watchPaths') ? errorId('watchPaths') : undefined"
         />
-        <span
-          v-if="hasError('watchPaths')"
-          :id="errorId('watchPaths')"
-          class="git-error"
-          role="alert"
-          >{{ fieldErrors.watchPaths }}</span
-        >
-      </label>
+      </UiField>
       <template v-if="showInstallCommands">
-        <label class="control-field">
-          <span class="muted">{{ t('gitSource.installCommand') }}</span>
+        <UiField :label="t('gitSource.installCommand')" :error="fieldErrors.installCommand">
           <input
             :id="`${idPrefix}-install-command`"
             v-model="installCommand"
             class="mono"
             maxlength="1024"
-            :aria-label="t('gitSource.installCommand')"
-            :aria-invalid="hasError('installCommand') ? 'true' : undefined"
-            :aria-describedby="hasError('installCommand') ? errorId('installCommand') : undefined"
           />
-          <span
-            v-if="hasError('installCommand')"
-            :id="errorId('installCommand')"
-            class="git-error"
-            role="alert"
-            >{{ fieldErrors.installCommand }}</span
-          >
-        </label>
-        <label class="control-field">
-          <span class="muted">{{ t('gitSource.buildCommand') }}</span>
+        </UiField>
+        <UiField :label="t('gitSource.buildCommand')" :error="fieldErrors.buildCommand">
           <input
             :id="`${idPrefix}-build-command`"
             v-model="buildCommand"
             class="mono"
             maxlength="1024"
-            :aria-label="t('gitSource.buildCommand')"
-            :aria-invalid="hasError('buildCommand') ? 'true' : undefined"
-            :aria-describedby="hasError('buildCommand') ? errorId('buildCommand') : undefined"
           />
-          <span
-            v-if="hasError('buildCommand')"
-            :id="errorId('buildCommand')"
-            class="git-error"
-            role="alert"
-            >{{ fieldErrors.buildCommand }}</span
-          >
-        </label>
+        </UiField>
       </template>
       <slot name="extra-fields" />
-    </div>
-    <p v-if="error" role="alert" class="git-form-error">
+    </UiFormGrid>
+    <p v-if="error" role="alert" class="ui-form-error">
       {{ error }}
-      <span v-if="errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+      <span v-if="errorCode" class="mono dim git-form-error-code">
         {{ errorCode }}
       </span>
     </p>
     <UiButton
       v-if="allowBrowse"
       size="sm"
-      style="align-self: flex-start; justify-self: start"
+      class="git-browse"
       type="button"
       @click="emit('toggleBrowse')"
       >{{
@@ -305,7 +209,7 @@ function errorId(field: keyof GitSourceFormFieldErrors) {
       {{ t('gitSource.changeSourceWarning') }}
     </p>
     <slot v-if="browsing" name="picker" />
-    <div class="pnl-form-acts">
+    <UiFormActions>
       <UiButton
         v-if="showCancel"
         variant="secondary"
@@ -317,27 +221,22 @@ function errorId(field: keyof GitSourceFormFieldErrors) {
       <UiButton variant="primary" size="sm" type="submit" :disabled="pending">{{
         submitLabel
       }}</UiButton>
-    </div>
+    </UiFormActions>
   </form>
 </template>
 
 <style scoped>
-.control-field {
+.git-binding-form {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 12px;
+  padding: 14px 16px;
 }
-.control-field input,
-.control-field select {
-  min-width: 0;
+.git-form-error-code {
+  margin-left: 6px;
+  font-size: 11px;
 }
-.git-error,
-.git-form-error {
-  color: var(--err);
-  font-size: 12.5px;
-}
-.git-form-error {
-  margin: 0;
+.git-browse {
+  align-self: flex-start;
 }
 </style>

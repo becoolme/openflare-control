@@ -477,38 +477,39 @@ async function submitRestore() {
             {{ t('d1TimeTravel.bookmark') }}</label
           >
         </div>
-        <template v-if="mode === 'timestamp'">
-          <label class="inp-grp tt-ts" title="UTC"
+        <UiField
+          v-if="mode === 'timestamp'"
+          class="tt-field"
+          hide-label
+          :label="t('d1TimeTravel.targetTimeAria')"
+          :error="targetError"
+        >
+          <span class="inp-grp tt-ts" title="UTC"
             >{{ t('d1TimeTravel.targetUtc')
-            }}<input
-              v-model="timestampInput"
-              type="datetime-local"
-              step="1"
-              :aria-label="t('d1TimeTravel.targetTimeAria')"
-          /></label>
-          <div class="muted" style="font-size: 12.5px">
-            <template v-if="timestampLocal"
+            }}<input v-model="timestampInput" type="datetime-local" step="1"
+          /></span>
+          <template #hint
+            ><template v-if="timestampLocal"
               >{{ t('d1TimeTravel.localTime', { time: timestampLocal }) }} · </template
-            >{{ t('d1TimeTravel.timestampHint') }}
-          </div>
-        </template>
-        <template v-else>
+            >{{ t('d1TimeTravel.timestampHint') }}</template
+          >
+        </UiField>
+        <UiField
+          v-else
+          class="tt-field"
+          hide-label
+          :label="t('d1TimeTravel.targetBookmarkAria')"
+          :hint="t('d1TimeTravel.bookmarkHint')"
+          :error="targetError"
+        >
           <input
             v-model="bookmarkInput"
-            class="inp mono"
-            style="max-width: 520px"
+            class="inp mono tt-bm-input"
             placeholder="0000000000000001-0000000000000060-…"
-            :aria-label="t('d1TimeTravel.targetBookmarkAria')"
             spellcheck="false"
             maxlength="512"
           />
-          <div class="muted" style="font-size: 12.5px">
-            {{ t('d1TimeTravel.bookmarkHint') }}
-          </div>
-        </template>
-        <div v-if="targetError" role="status" style="color: var(--err); font-size: 12.5px">{{
-          targetError
-        }}</div>
+        </UiField>
         <div>
           <UiButton
             variant="primary"
@@ -745,24 +746,23 @@ async function submitRestore() {
           {{ t('d1TimeTravel.confirmUndoHow') }}
         </p>
         <p class="dlg-hint">{{ t('d1TimeTravel.confirmFenced') }}</p>
-        <label
-          ><I18nText keypath="d1TimeTravel.typeToConfirm"
-            ><template #name
-              ><span class="mono">{{ db.name }}</span></template
-            ></I18nText
-          ><input
+        <UiField>
+          <template #label
+            ><I18nText keypath="d1TimeTravel.typeToConfirm"
+              ><template #name
+                ><span class="mono">{{ db.name }}</span></template
+              ></I18nText
+            ></template
+          >
+          <input
             v-model="confirmName"
             class="inp mono"
             autocomplete="off"
             spellcheck="false"
             data-test="tt-confirm-name"
-        /></label>
-        <p
-          v-if="confirmError"
-          role="alert"
-          style="color: var(--err); font-size: 12.5px; margin: 0"
-          >{{ confirmError }}</p
-        >
+          />
+        </UiField>
+        <p v-if="confirmError" class="hint err" role="alert">{{ confirmError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{
             t('d1TimeTravel.cancel')
@@ -815,8 +815,14 @@ async function submitRestore() {
   display: flex;
   gap: 16px;
 }
+.tt-field {
+  align-self: stretch;
+}
 .tt-ts {
   max-width: 320px;
+}
+.tt-bm-input {
+  max-width: 520px;
 }
 .tt-preview {
   border-top: 1px solid var(--b1);

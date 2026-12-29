@@ -83,7 +83,7 @@ describe('GitSourcePicker empty and failed catalogs', () => {
       global,
     })
     await flushPromises()
-    await wrapper.get('input[aria-label="Authorized repository"]').trigger('focus')
+    await wrapper.get('input[data-git-repository-search]').trigger('focus')
     await wrapper.get('[role="option"][data-repository="team/repo"]').trigger('click')
     await flushPromises()
 

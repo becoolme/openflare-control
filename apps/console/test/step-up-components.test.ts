@@ -259,10 +259,11 @@ describe('SecurityStepUp', () => {
     const grace = panel.get('[data-test="step-up-grace"]')
     await grace.setValue('90')
 
-    expect(panel.get('#step-up-grace-hint').text()).toContain('1 to 60 minutes')
-    expect(panel.get('#step-up-grace-error').text()).toContain('whole number from 1 to 60')
+    const id = grace.attributes('id')
+    expect(panel.get(`#${id}-hint`).text()).toContain('1 to 60 minutes')
+    expect(panel.get(`#${id}-error`).text()).toContain('whole number from 1 to 60')
     expect(grace.attributes('aria-invalid')).toBe('true')
-    expect(grace.attributes('aria-describedby')).toBe('step-up-grace-hint step-up-grace-error')
+    expect(grace.attributes('aria-describedby')).toBe(`${id}-error ${id}-hint`)
     expect(panel.get('[data-test="step-up-save"]').attributes('disabled')).toBeDefined()
   })
 

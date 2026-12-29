@@ -72,8 +72,12 @@ function dispatchKeydown(
   return event
 }
 
+// Add-form inputs are named by a UiField caption; inline-edit cells by aria-label.
 function inputByLabel(wrapper: ReturnType<typeof mount>, label: string) {
-  return wrapper.get(`input[aria-label="${label}"]`)
+  const caption = wrapper.findAll('label').find((l) => l.text() === label)
+  return caption
+    ? wrapper.get(`input[id="${caption.attributes('for')}"]`)
+    : wrapper.get(`input[aria-label="${label}"]`)
 }
 
 // A detached mount does not submit a form when its submit button is

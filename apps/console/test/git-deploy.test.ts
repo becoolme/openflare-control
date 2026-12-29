@@ -571,9 +571,11 @@ describe('WorkerGitDeploy', () => {
 
     expect(wrapper.get('#git-repository-error').text()).toContain('owner/repo')
     expect(wrapper.get('#git-branch-error').text()).toContain('branch')
-    expect(wrapper.get('#git-root-error').text()).toContain('repository-relative directory')
-    expect(wrapper.get('#git-install-error').text()).toContain('1024 characters')
-    expect(wrapper.get('#git-build-error').text()).toContain('1024 characters')
+    expect(wrapper.get('#git-root-directory-error').text()).toContain(
+      'repository-relative directory'
+    )
+    expect(wrapper.get('#git-install-command-error').text()).toContain('1024 characters')
+    expect(wrapper.get('#git-build-command-error').text()).toContain('1024 characters')
     expect(wrapper.get('input[placeholder="owner/repo"]').attributes('aria-invalid')).toBe('true')
     expect(wrapper.emitted('save')).toBeUndefined()
   })

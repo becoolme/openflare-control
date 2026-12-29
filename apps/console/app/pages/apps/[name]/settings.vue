@@ -175,13 +175,15 @@ async function submitDelete() {
       @moved="refresh"
     />
 
-    <form ref="specForm" style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="save">
+    <form ref="specForm" class="as-spec-form" novalidate @submit.prevent="save">
       <ContainerSpecForm v-model="draft" :volume-count="volumeCount ?? 0" :current-instance="customInstance" :team-id="container?.teamId" :show-errors="submitted" />
       <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
         <li v-for="e in errors" :key="e">{{ e }}</li>
       </ul>
-      <p v-if="saveError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ saveError }}</p>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
+      <UiFormActions>
+        <template v-if="saveError" #start>
+          <p role="alert" class="ui-form-error">{{ saveError }}</p>
+        </template>
         <UiButton
           variant="secondary"
           type="button"
@@ -190,7 +192,7 @@ async function submitDelete() {
           >{{ t('appSettings.reset') }}</UiButton
         >
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || volumeCount === null">{{ action.pending.value ? t('common.saving') : t('appSettings.saveAndDeploy') }}</UiButton>
-      </div>
+      </UiFormActions>
     </form>
 
     <ContainerBuildSettings :key="apiPath" :api-path="apiPath" :team-id="container.teamId" />
@@ -296,3 +298,11 @@ async function submitDelete() {
     </ConfirmDeleteDialog>
   </div>
 </template>
+
+<style scoped>
+.as-spec-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+</style>

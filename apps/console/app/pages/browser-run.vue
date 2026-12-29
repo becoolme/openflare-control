@@ -422,15 +422,8 @@ const restSnippet = `# OpenFlare control-plane binding record
         </div>
       </div>
       <form ref="attachForm" class="br-attach" @submit.prevent="submitAttach">
-        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">{{ t('browserRun.attach.worker') }}</span>
-          <UiSelect
-            id="browser-worker"
-            v-model="selectedWorker"
-            :aria-invalid="fieldErrors.worker ? 'true' : undefined"
-            :aria-describedby="fieldErrors.worker ? 'browser-worker-error' : undefined"
-            @change="fieldErrors.worker = ''"
-          >
+        <UiField :label="t('browserRun.attach.worker')" :error="fieldErrors.worker">
+          <UiSelect v-model="selectedWorker" @change="fieldErrors.worker = ''">
             <option value="" disabled>{{
               workersPending ? t('common.loading') : t('browserRun.attach.selectWorker')
             }}</option>
@@ -441,33 +434,16 @@ const restSnippet = `# OpenFlare control-plane binding record
               >{{ worker.name }} · {{ worker.teamId }}</option
             >
           </UiSelect>
-          <span
-            v-if="fieldErrors.worker"
-            id="browser-worker-error"
-            role="alert"
-            style="color: var(--err); font-size: 12.5px"
-            >{{ fieldErrors.worker }}</span
-          >
-        </label>
-        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-          <span class="muted">{{ t('browserRun.attach.bindingName') }}</span>
+        </UiField>
+        <UiField :label="t('browserRun.attach.bindingName')" :error="fieldErrors.bindingName">
           <input
             id="browser-binding-name"
             v-model="bindingName"
             class="inp"
             placeholder="BROWSER"
-            :aria-invalid="fieldErrors.bindingName ? 'true' : undefined"
-            :aria-describedby="fieldErrors.bindingName ? 'browser-binding-name-error' : undefined"
             @input="fieldErrors.bindingName = ''"
           />
-          <span
-            v-if="fieldErrors.bindingName"
-            id="browser-binding-name-error"
-            role="alert"
-            style="color: var(--err); font-size: 12.5px"
-            >{{ fieldErrors.bindingName }}</span
-          >
-        </label>
+        </UiField>
         <div class="br-attach-submit">
           <span class="muted" aria-hidden="true">&nbsp;</span>
           <UiButton

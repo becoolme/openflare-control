@@ -182,8 +182,7 @@ async function submit() {
     <UiDialog :open="true" width="480px" @close="requestClose">
       <template #title>{{ t('hyperdrive.connection.title', { name: hyperdrive.name }) }}</template>
       <form class="dlg-body" novalidate @submit.prevent="submit">
-        <label
-          >{{ t('hyperdrive.connection.pasteLabel') }}
+        <UiField :label="t('hyperdrive.connection.pasteLabel')" :error="pasteProblem ?? ''">
           <input
             v-model="pasteUrl"
             class="inp mono"
@@ -194,17 +193,10 @@ async function submit() {
             maxlength="16384"
             @paste="onPaste"
             @change="fillFromUrl"
-        /></label>
-        <p
-          v-if="pasteProblem"
-          role="alert"
-          style="color: var(--warn); font-size: 12.5px; margin: 0"
-        >
-          {{ pasteProblem }}
-        </p>
+          />
+        </UiField>
         <div class="dlg-row">
-          <label class="dlg-field" style="flex: 2"
-            >{{ t('hyperdrive.detail.host') }}
+          <UiField :label="t('hyperdrive.detail.host')" :error="visibleFieldError('host')">
             <input
               id="hyperdrive-host"
               v-model="host"
@@ -214,20 +206,10 @@ async function submit() {
               spellcheck="false"
               required
               autofocus
-              :aria-invalid="!!visibleFieldError('host')"
-              :aria-describedby="visibleFieldError('host') ? 'hyperdrive-host-error' : undefined"
               @blur="touched.host = true"
             />
-            <span
-              v-if="visibleFieldError('host')"
-              id="hyperdrive-host-error"
-              class="hd-error"
-              role="alert"
-              >{{ visibleFieldError('host') }}</span
-            ></label
-          >
-          <label class="dlg-field" style="flex: 1"
-            >{{ t('hyperdrive.detail.port') }}
+          </UiField>
+          <UiField :label="t('hyperdrive.detail.port')" :error="visibleFieldError('port')">
             <input
               id="hyperdrive-port"
               v-model="port"
@@ -236,22 +218,12 @@ async function submit() {
               maxlength="5"
               inputmode="numeric"
               autocomplete="off"
-              :aria-invalid="!!visibleFieldError('port')"
-              :aria-describedby="visibleFieldError('port') ? 'hyperdrive-port-error' : undefined"
               @blur="touched.port = true"
             />
-            <span
-              v-if="visibleFieldError('port')"
-              id="hyperdrive-port-error"
-              class="hd-error"
-              role="alert"
-              >{{ visibleFieldError('port') }}</span
-            ></label
-          >
+          </UiField>
         </div>
         <div class="dlg-row">
-          <label class="dlg-field"
-            >{{ t('hyperdrive.detail.database') }}
+          <UiField :label="t('hyperdrive.detail.database')" :error="visibleFieldError('database')">
             <input
               id="hyperdrive-database"
               v-model="database"
@@ -260,31 +232,18 @@ async function submit() {
               autocomplete="off"
               spellcheck="false"
               required
-              :aria-invalid="!!visibleFieldError('database')"
-              :aria-describedby="
-                visibleFieldError('database') ? 'hyperdrive-database-error' : undefined
-              "
               @blur="touched.database = true"
             />
-            <span
-              v-if="visibleFieldError('database')"
-              id="hyperdrive-database-error"
-              class="hd-error"
-              role="alert"
-              >{{ visibleFieldError('database') }}</span
-            ></label
-          >
-          <label class="dlg-field"
-            >{{ t('hyperdrive.detail.sslMode') }}
+          </UiField>
+          <UiField :label="t('hyperdrive.detail.sslMode')">
             <select v-model="sslmode" class="inp">
               <option value="">{{ t('hyperdrive.connection.notSet') }}</option>
               <option v-for="m in sslmodeOptions" :key="m" :value="m">{{ m }}</option>
-            </select></label
-          >
+            </select>
+          </UiField>
         </div>
         <div class="dlg-row">
-          <label class="dlg-field"
-            >{{ t('hyperdrive.username') }}
+          <UiField :label="t('hyperdrive.username')" :error="visibleFieldError('user')">
             <input
               id="hyperdrive-user"
               v-model="user"
@@ -293,35 +252,19 @@ async function submit() {
               spellcheck="false"
               maxlength="128"
               required
-              :aria-invalid="!!visibleFieldError('user')"
-              :aria-describedby="visibleFieldError('user') ? 'hyperdrive-user-error' : undefined"
               @blur="touched.user = true"
             />
-            <span
-              v-if="visibleFieldError('user')"
-              id="hyperdrive-user-error"
-              class="hd-error"
-              role="alert"
-              >{{ visibleFieldError('user') }}</span
-            ></label
-          >
-          <label class="dlg-field"
-            >{{ t('hyperdrive.password') }}
-            <span style="display: flex; gap: 6px; align-items: center">
+          </UiField>
+          <UiField :label="t('hyperdrive.password')" :error="visibleFieldError('password')">
+            <div class="hd-secret">
               <input
                 id="hyperdrive-password"
                 v-model="password"
                 class="inp"
                 :type="showPassword ? 'text' : 'password'"
-                :aria-label="t('hyperdrive.password')"
                 maxlength="1024"
                 autocomplete="new-password"
                 required
-                style="flex: 1; min-width: 0"
-                :aria-invalid="!!visibleFieldError('password')"
-                :aria-describedby="
-                  visibleFieldError('password') ? 'hyperdrive-password-error' : undefined
-                "
                 @blur="touched.password = true"
               />
               <UiButton
@@ -333,26 +276,17 @@ async function submit() {
                 @click="showPassword = !showPassword"
                 >{{ showPassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton
               >
-            </span>
-            <span
-              v-if="visibleFieldError('password')"
-              id="hyperdrive-password-error"
-              class="hd-error"
-              role="alert"
-              >{{ visibleFieldError('password') }}</span
-            ></label
-          >
+            </div>
+          </UiField>
         </div>
-        <p v-if="sslrootcertRaw" class="dlg-hint" style="margin: 0">
+        <p v-if="sslrootcertRaw" class="dlg-hint">
           {{ t('hyperdrive.connection.caHint') }}
           <button type="button" class="lnk" @click="sslrootcertRaw = null">{{
             t('hyperdrive.connection.remove')
           }}</button>
         </p>
         <p class="dlg-hint">{{ t('hyperdrive.connection.hint') }}</p>
-        <p v-if="error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
-          {{ error }}
-        </p>
+        <p v-if="error" class="hint err" role="alert">{{ error }}</p>
         <div
           v-if="confirmDiscard"
           role="alertdialog"
@@ -395,8 +329,13 @@ async function submit() {
   </Teleport>
 </template>
 <style scoped>
-.hd-error {
-  color: var(--err);
-  font-size: 12px;
+.hd-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hd-secret > .inp {
+  flex: 1;
+  min-width: 0;
 }
 </style>

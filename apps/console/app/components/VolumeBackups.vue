@@ -663,9 +663,8 @@ async function applyRestore() {
         />
         <span>{{ t('volumeBackups.policy.enabled') }}</span>
       </label>
-      <div class="dlg-row">
-        <label class="dlg-field"
-          >{{ t('volumeBackups.policy.schedule') }}
+      <UiFormGrid :cols="2">
+        <UiField :label="t('volumeBackups.policy.schedule')">
           <UiSelect
             v-model="form.cadence"
             :aria-label="t('volumeBackups.policy.scheduleKindAria')"
@@ -674,9 +673,12 @@ async function applyRestore() {
             <option value="interval">{{ t('volumeBackups.policy.everyHours') }}</option>
             <option value="daily">{{ t('volumeBackups.policy.dailyOption') }}</option>
           </UiSelect>
-        </label>
-        <label v-if="form.cadence === 'interval'" class="dlg-field"
-          >{{ t('volumeBackups.policy.hours') }}
+        </UiField>
+        <UiField
+          v-if="form.cadence === 'interval'"
+          :label="t('volumeBackups.policy.hours')"
+          :error="policyFieldErrors.intervalHours"
+        >
           <input
             v-model.number="form.intervalHours"
             class="inp mono"
@@ -684,22 +686,14 @@ async function applyRestore() {
             min="1"
             max="720"
             :aria-label="t('volumeBackups.policy.intervalHoursAria')"
-            :aria-invalid="!!policyFieldErrors.intervalHours"
-            :aria-describedby="
-              policyFieldErrors.intervalHours ? 'volume-policy-interval-error' : undefined
-            "
             @input="policyFieldErrors.intervalHours = ''"
           />
-          <span
-            v-if="policyFieldErrors.intervalHours"
-            id="volume-policy-interval-error"
-            class="vb-field-error"
-            role="alert"
-            >{{ policyFieldErrors.intervalHours }}</span
-          >
-        </label>
-        <label v-else class="dlg-field"
-          >{{ t('volumeBackups.policy.hourUtc') }}
+        </UiField>
+        <UiField
+          v-else
+          :label="t('volumeBackups.policy.hourUtc')"
+          :error="policyFieldErrors.dailyAtUtc"
+        >
           <input
             v-model.number="form.dailyAtUtc"
             class="inp mono"
@@ -707,21 +701,10 @@ async function applyRestore() {
             min="0"
             max="23"
             :aria-label="t('volumeBackups.policy.dailyHourAria')"
-            :aria-invalid="!!policyFieldErrors.dailyAtUtc"
-            :aria-describedby="
-              policyFieldErrors.dailyAtUtc ? 'volume-policy-daily-error' : undefined
-            "
             @input="policyFieldErrors.dailyAtUtc = ''"
           />
-          <span
-            v-if="policyFieldErrors.dailyAtUtc"
-            id="volume-policy-daily-error"
-            class="vb-field-error"
-            role="alert"
-            >{{ policyFieldErrors.dailyAtUtc }}</span
-          >
-        </label>
-      </div>
+        </UiField>
+      </UiFormGrid>
       <label class="chk-inline">
         <input
           v-model="form.stopContainer"
@@ -730,7 +713,7 @@ async function applyRestore() {
         />
         <span>{{ t('volumeBackups.policy.stopContainer') }}</span>
       </label>
-      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.stopContainerHint') }}</p>
+      <p class="dlg-hint">{{ t('volumeBackups.policy.stopContainerHint') }}</p>
       <label class="chk-inline">
         <input
           v-model="form.beforeDeploy"
@@ -739,32 +722,26 @@ async function applyRestore() {
         />
         <span>{{ t('volumeBackups.policy.beforeDeploy') }}</span>
       </label>
-      <label v-if="form.beforeDeploy" class="dlg-field">
-        {{ t('volumeBackups.policy.when') }}
+      <UiField
+        v-if="form.beforeDeploy"
+        :label="t('volumeBackups.policy.when')"
+        :error="policyFieldErrors.beforeDeployMode"
+      >
         <UiSelect
           v-model="form.beforeDeployMode"
           :aria-label="t('volumeBackups.policy.beforeDeployModeAria')"
-          :aria-invalid="!!policyFieldErrors.beforeDeployMode"
-          :aria-describedby="
-            policyFieldErrors.beforeDeployMode ? 'volume-policy-deploy-mode-error' : undefined
-          "
           @update:model-value="policyFieldErrors.beforeDeployMode = ''"
         >
           <option value="always">{{ t('volumeBackups.policy.modeAlways') }}</option>
           <option value="image-major">{{ t('volumeBackups.policy.modeImageMajor') }}</option>
         </UiSelect>
-        <span
-          v-if="policyFieldErrors.beforeDeployMode"
-          id="volume-policy-deploy-mode-error"
-          class="vb-field-error"
-          role="alert"
-          >{{ policyFieldErrors.beforeDeployMode }}</span
+      </UiField>
+      <p class="dlg-hint">{{ t('volumeBackups.policy.beforeDeployHint') }}</p>
+      <UiFormGrid :cols="2">
+        <UiField
+          :label="t('volumeBackups.policy.retentionCount')"
+          :error="policyFieldErrors.retentionCount"
         >
-      </label>
-      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.beforeDeployHint') }}</p>
-      <div class="dlg-row">
-        <label class="dlg-field"
-          >{{ t('volumeBackups.policy.retentionCount') }}
           <input
             v-model.number="form.retentionCount"
             class="inp mono"
@@ -772,22 +749,13 @@ async function applyRestore() {
             min="1"
             max="1000"
             :aria-label="t('volumeBackups.policy.retentionCountAria')"
-            :aria-invalid="!!policyFieldErrors.retentionCount"
-            :aria-describedby="
-              policyFieldErrors.retentionCount ? 'volume-policy-retention-count-error' : undefined
-            "
             @input="policyFieldErrors.retentionCount = ''"
           />
-          <span
-            v-if="policyFieldErrors.retentionCount"
-            id="volume-policy-retention-count-error"
-            class="vb-field-error"
-            role="alert"
-            >{{ policyFieldErrors.retentionCount }}</span
-          >
-        </label>
-        <label class="dlg-field"
-          >{{ t('volumeBackups.policy.retentionDays') }}
+        </UiField>
+        <UiField
+          :label="t('volumeBackups.policy.retentionDays')"
+          :error="policyFieldErrors.retentionDays"
+        >
           <input
             v-model.number="form.retentionDays"
             class="inp mono"
@@ -795,31 +763,19 @@ async function applyRestore() {
             min="0"
             max="3650"
             :aria-label="t('volumeBackups.policy.retentionDaysAria')"
-            :aria-invalid="!!policyFieldErrors.retentionDays"
-            :aria-describedby="
-              policyFieldErrors.retentionDays ? 'volume-policy-retention-days-error' : undefined
-            "
             @input="policyFieldErrors.retentionDays = ''"
           />
-          <span
-            v-if="policyFieldErrors.retentionDays"
-            id="volume-policy-retention-days-error"
-            class="vb-field-error"
-            role="alert"
-            >{{ policyFieldErrors.retentionDays }}</span
-          >
-        </label>
-      </div>
-      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.retentionHint') }}</p>
-      <label class="dlg-field"
-        >{{ t('volumeBackups.policy.destination') }}
-        <UiSelect v-model="form.destinationId" :aria-label="t('volumeBackups.policy.destination')">
+        </UiField>
+      </UiFormGrid>
+      <p class="dlg-hint">{{ t('volumeBackups.policy.retentionHint') }}</p>
+      <UiField :label="t('volumeBackups.policy.destination')">
+        <UiSelect v-model="form.destinationId">
           <option value="">{{ t('volumeBackups.policy.firstDestination') }}</option>
           <option v-for="d in readiness?.destinations ?? []" :key="d.id" :value="d.id">{{
             d.name
           }}</option>
         </UiSelect>
-      </label>
+      </UiField>
       <ul v-if="policyErrors.length" role="alert" class="vb-errors">
         <li v-for="e in policyErrors" :key="e">{{ e }}</li>
       </ul>
@@ -1087,8 +1043,7 @@ async function applyRestore() {
             </p>
           </div>
           <form class="dlg-body" data-restore-apply-form @submit.prevent="applyRestore">
-            <label class="dlg-field"
-              >{{ t('volumeRestore.confirmStage') }}
+            <UiField :label="t('volumeRestore.confirmStage')">
               <input
                 v-model="applyStageInput"
                 class="inp mono"
@@ -1099,7 +1054,7 @@ async function applyRestore() {
                 autofocus
                 data-restore-stage-input
               />
-            </label>
+            </UiField>
             <div class="dlg-acts">
               <UiButton
                 variant="secondary"
@@ -1194,8 +1149,7 @@ async function applyRestore() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('volumeRestore.prepareIntro') }}
         </p>
-        <label class="dlg-field"
-          >{{ t('volumeRestore.recipientKey') }}
+        <UiField :label="t('volumeRestore.recipientKey')" :hint="t('volumeRestore.recipientHint')">
           <input
             v-model="restoreRecipient"
             class="inp mono"
@@ -1206,8 +1160,7 @@ async function applyRestore() {
             autofocus
             data-restore-recipient
           />
-        </label>
-        <p class="dlg-hint" style="margin: 0">{{ t('volumeRestore.recipientHint') }}</p>
+        </UiField>
         <div class="dlg-acts">
           <UiButton
             variant="secondary"
@@ -1257,10 +1210,6 @@ async function applyRestore() {
   padding-left: 18px;
   color: var(--err);
   font-size: 12.5px;
-}
-.vb-field-error {
-  color: var(--err);
-  font-size: 12px;
 }
 .vb-history {
   max-height: 70vh;

@@ -93,19 +93,7 @@ function save() {
     ><summary
       >{{ t('queueConsumers.title') }}<span class="fsec-n"> · {{ consumers.length }}</span></summary
     >
-    <div
-      v-if="loadError"
-      role="alert"
-      style="
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-        color: var(--err);
-        font-size: 12.5px;
-        padding: 12px 12px 0;
-      "
-    >
+    <div v-if="loadError" role="alert" class="qc-load-error">
       <span>{{ loadError }}</span>
       <UiButton
         variant="secondary"
@@ -128,8 +116,7 @@ function save() {
       </div>
       <p v-if="!consumers.length" class="pnl-empty">{{ t('queueConsumers.empty') }}</p>
       <div class="pnl-form control-row qc-form">
-        <label class="control-field"
-          >{{ t('queueConsumers.queue') }}
+        <UiField :label="t('queueConsumers.queue')">
           <UiSelect
             :value="form.queueId || ''"
             @change="choose(($event.target as HTMLSelectElement).value)"
@@ -139,11 +126,10 @@ function save() {
             ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
               q.name
             }}</option></UiSelect
-          ></label
-        >
+          >
+        </UiField>
         <template v-if="form.queueId">
-          <label class="control-field"
-            >{{ t('queueConsumers.deadLetterQueue') }}
+          <UiField :label="t('queueConsumers.deadLetterQueue')">
             <UiSelect v-model="form.deadLetterQueueId"
               ><option :value="null">{{ t('queueConsumers.none') }}</option
               ><option
@@ -152,13 +138,13 @@ function save() {
                 :value="q.queue_id"
                 >{{ q.name }}</option
               ></UiSelect
-            ></label
-          >
-          <label
+            >
+          </UiField>
+          <UiField
             v-for="[key, label, min, max, step] in numericFields"
             :key="key"
-            class="control-field"
-            >{{ t(label) }}
+            :label="t(label)"
+          >
             <input
               v-model.number="form[key]"
               type="number"
@@ -166,7 +152,8 @@ function save() {
               :max="max"
               :step="step"
               :placeholder="t('queueConsumers.default')"
-          /></label>
+            />
+          </UiField>
           <UiButton variant="primary" size="sm" @click="save">{{
             t('queueConsumers.apply')
           }}</UiButton>
@@ -189,7 +176,16 @@ function save() {
 .qc-row .pnl-acts {
   gap: 6px;
 }
-.qc-form .control-field {
+.qc-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--err);
+  font-size: 12.5px;
+  padding: 12px 12px 0;
+}
+.qc-form .ui-field {
   flex: 1 1 150px;
 }
 </style>

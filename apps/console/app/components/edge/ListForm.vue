@@ -18,30 +18,25 @@ const isNew = computed(() => !data.value?.lists.some((l) => l.id === list.value.
     </header>
     <section class="fsec">
       <h3 class="fsec-h">{{ tr('listSection') }}</h3>
-      <div class="fsec-b pnl-grid">
-        <label class="control-field"
-          >{{ tr('name')
-          }}<input v-model.trim="list.name" maxlength="80" required :disabled="pending"
-        /></label>
-        <div class="control-field span-all">
-          <label class="control-field"
-            >{{ tr('ip')
-            }}<textarea
-              v-model="addresses"
-              required
-              rows="8"
-              placeholder="192.0.2.0/24"
-              :disabled="pending"
-            />
-          </label>
-          <p class="dlg-hint">{{ tr('addressesHint') }}</p>
-        </div>
-      </div>
+      <UiFormGrid class="fsec-b">
+        <UiField :label="tr('name')">
+          <input v-model.trim="list.name" maxlength="80" required :disabled="pending" />
+        </UiField>
+        <UiField :label="tr('ip')" :hint="tr('addressesHint')" span>
+          <textarea
+            v-model="addresses"
+            required
+            rows="8"
+            placeholder="192.0.2.0/24"
+            :disabled="pending"
+          />
+        </UiField>
+      </UiFormGrid>
     </section>
-    <div class="pnl-form-acts">
+    <UiFormActions>
       <UiButton type="button" :disabled="pending" @click="s.close()">{{ tr('cancel') }}</UiButton>
       <UiButton type="submit" variant="primary" :disabled="pending">{{ tr('save') }}</UiButton>
-    </div>
+    </UiFormActions>
   </form>
 </template>
 
@@ -62,7 +57,6 @@ h3.fsec-h {
   margin: 0;
 }
 textarea {
-  width: 100%;
   font-family: 'Geist Mono', monospace;
   font-size: 12.5px;
   resize: vertical;

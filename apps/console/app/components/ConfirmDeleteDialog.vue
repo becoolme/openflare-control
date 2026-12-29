@@ -152,13 +152,13 @@ function submit() {
         </p>
       </section>
 
-      <label v-if="requireName" class="confirm-delete-type">
-        <span
+      <UiField v-if="requireName">
+        <template #label
           ><I18nText keypath="common.typeToConfirm"
             ><template #name
               ><span class="mono">{{ name }}</span></template
             ></I18nText
-          ></span
+          ></template
         >
         <input
           v-model="typed"
@@ -170,7 +170,7 @@ function submit() {
           :disabled="pending || confirmDisabled"
           :aria-label="inputAriaLabel ?? t('common.confirmNameAria', { name })"
         />
-      </label>
+      </UiField>
       <p v-if="error && errorCurrent" class="confirm-delete-error" role="alert">{{ error }}</p>
       <div class="dlg-acts">
         <UiButton variant="secondary" type="button" :disabled="pending" @click="close">{{
@@ -214,12 +214,6 @@ function submit() {
   padding-left: 18px;
   max-height: 180px;
   overflow-y: auto;
-}
-.confirm-delete-type {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
 }
 .confirm-delete-error {
   margin: 0;

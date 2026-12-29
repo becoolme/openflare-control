@@ -303,9 +303,11 @@ async function signOutAndReset(): Promise<boolean> {
           data-test="passkey-unavailable"
           >{{ passkeyBlockedText }}</p
         >
-        <label v-if="method !== 'passkey'" class="control-field"
-          >{{ method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')
-          }}<input
+        <UiField
+          v-if="method !== 'passkey'"
+          :label="method === 'totp' ? t('signIn.authCode') : t('signIn.recoveryCode')"
+        >
+          <input
             v-model="code"
             name="code"
             class="inp mono"
@@ -315,7 +317,8 @@ async function signOutAndReset(): Promise<boolean> {
             spellcheck="false"
             required
             maxlength="64"
-        /></label>
+          />
+        </UiField>
         <p v-if="error" role="alert" class="signin-error">{{ error }}</p>
         <UiButton v-if="method === 'passkey'" variant="primary" type="submit" :disabled="pending">{{
           pending ? t('signIn.waitingPasskey') : t('signIn.usePasskey')
@@ -342,9 +345,8 @@ async function signOutAndReset(): Promise<boolean> {
         </div>
       </form>
       <form v-else class="signin-form" @submit.prevent="submit">
-        <label class="control-field"
-          >{{ t('signIn.login')
-          }}<input
+        <UiField :label="t('signIn.login')">
+          <input
             v-model="login"
             name="login"
             class="inp"
@@ -353,10 +355,10 @@ async function signOutAndReset(): Promise<boolean> {
             spellcheck="false"
             required
             maxlength="128"
-        /></label>
-        <label class="control-field"
-          >{{ t('signIn.password')
-          }}<input
+          />
+        </UiField>
+        <UiField :label="t('signIn.password')">
+          <input
             v-model="password"
             name="password"
             type="password"
@@ -364,7 +366,8 @@ async function signOutAndReset(): Promise<boolean> {
             autocomplete="current-password"
             required
             maxlength="1024"
-        /></label>
+          />
+        </UiField>
         <p v-if="error" role="alert" class="signin-error">{{ error }}</p>
         <UiButton variant="primary" type="submit" :disabled="pending || checking">{{
           pending ? t('signIn.signingIn') : t('signIn.signIn')

@@ -83,7 +83,7 @@
       "raw-error-text": 2
     },
     "components/GitConnections.vue": {
-      "raw-enum-text": 2
+      "raw-enum-text": 1
     },
     "components/GitDeploymentEvents.vue": {
       "raw-error-text": 2,
@@ -99,7 +99,7 @@
       "raw-error-text": 2
     },
     "components/GitInstallations.vue": {
-      "raw-enum-text": 2
+      "raw-enum-text": 1
     },
     "components/GitPreviews.vue": {
       "raw-error-text": 2

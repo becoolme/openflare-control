@@ -4,8 +4,8 @@
  * it is labelled, focusable and form-friendly. Attributes (id, aria-*, name)
  * land on the checkbox; inside a UiField the field wires them up.
  *
- *   <UiField :label="t('x.enabled')" layout="row"><UiToggle v-model="on" /></UiField>
- *   <UiToggle v-model="on">{{ t('x.inline') }}</UiToggle>
+ *   <UiField :label="enabledLabel" layout="row"><UiToggle v-model="on" /></UiField>
+ *   <UiToggle v-model="on">{{ inlineText }}</UiToggle>
  */
 import UiSwitch from './Switch.vue'
 

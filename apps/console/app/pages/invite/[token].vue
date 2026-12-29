@@ -213,9 +213,8 @@ async function acceptAsUser() {
         </template>
       </div>
       <form v-else class="account-form" data-test="invite-new" @submit.prevent="create">
-        <label class="control-field"
-          >{{ t('signIn.login')
-          }}<input
+        <UiField :label="t('signIn.login')" :hint="t('invite.loginHint')" :error="fieldErrors.login">
+          <input
             id="invite-login"
             v-model="login"
             name="login"
@@ -226,26 +225,24 @@ async function acceptAsUser() {
             required
             pattern="[a-z][a-z0-9_\-]{0,62}"
             maxlength="63"
-            :aria-invalid="fieldErrors.login ? 'true' : undefined"
-            :aria-describedby="fieldErrors.login ? 'invite-login-error' : undefined"
             @input="fieldErrors.login = ''"
-        /></label>
-        <p v-if="fieldErrors.login" id="invite-login-error" role="alert" class="account-error">
-          {{ fieldErrors.login }}
-        </p>
-        <p class="muted account-hint">{{ t('invite.loginHint') }}</p>
-        <label class="control-field"
-          >{{ t('account.displayNameOptional')
-          }}<input
+          />
+        </UiField>
+        <UiField :label="t('account.displayNameOptional')">
+          <input
             v-model="displayName"
             name="displayName"
             class="inp"
             autocomplete="name"
             maxlength="100"
-        /></label>
-        <label class="control-field"
-          >{{ t('account.newPassword')
-          }}<input
+          />
+        </UiField>
+        <UiField
+          :label="t('account.newPassword')"
+          :hint="t('account.passwordHint', { min: PASSWORD_MIN_LENGTH })"
+          :error="fieldErrors.password"
+        >
+          <input
             id="invite-password"
             v-model="password"
             name="password"
@@ -254,17 +251,11 @@ async function acceptAsUser() {
             autocomplete="new-password"
             required
             maxlength="1024"
-            :aria-invalid="fieldErrors.password ? 'true' : undefined"
-            :aria-describedby="fieldErrors.password ? 'invite-password-error' : undefined"
             @input="fieldErrors.password = ''"
-        /></label>
-        <p v-if="fieldErrors.password" id="invite-password-error" role="alert" class="account-error">
-          {{ fieldErrors.password }}
-        </p>
-        <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
-        <label class="control-field"
-          >{{ t('account.confirmPassword')
-          }}<input
+          />
+        </UiField>
+        <UiField :label="t('account.confirmPassword')" :error="fieldErrors.confirm">
+          <input
             id="invite-confirm"
             v-model="confirm"
             name="confirm"
@@ -273,13 +264,9 @@ async function acceptAsUser() {
             autocomplete="new-password"
             required
             maxlength="1024"
-            :aria-invalid="fieldErrors.confirm ? 'true' : undefined"
-            :aria-describedby="fieldErrors.confirm ? 'invite-confirm-error' : undefined"
             @input="fieldErrors.confirm = ''"
-        /></label>
-        <p v-if="fieldErrors.confirm" id="invite-confirm-error" role="alert" class="account-error">
-          {{ fieldErrors.confirm }}
-        </p>
+          />
+        </UiField>
         <p v-if="error" role="alert" class="account-error">{{ error }}</p>
         <UiButton variant="primary" type="submit" :disabled="pending">{{
           pending ? t('invite.creating') : t('invite.create')

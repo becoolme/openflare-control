@@ -333,14 +333,18 @@ const fmtTime = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
           >
           {{ t('d1Settings.promoteHintRefused') }}
         </p>
-        <label
-          >{{ t('d1Settings.reason') }}
-          <span class="dim">{{ t('d1Settings.optional') }}</span><input
+        <UiField>
+          <template #label
+            >{{ t('d1Settings.reason') }}
+            <span class="dim">{{ t('d1Settings.optional') }}</span></template
+          >
+          <input
             v-model="promoteReason"
             class="inp"
             maxlength="200"
             :placeholder="t('d1Settings.reasonPlaceholder')"
-        /></label>
+          />
+        </UiField>
         <UiErrorInline v-if="promoteError" :error="promoteError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote">{{

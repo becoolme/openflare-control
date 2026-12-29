@@ -53,6 +53,16 @@ const baseWorkflow: Workflow = {
   teamId: 'team-1',
 }
 
+type Wrapper = ReturnType<typeof mount>
+const byCaption = (wrapper: Wrapper, text: string, tag: 'input' | 'select') => {
+  const caption = wrapper.findAll('label').find((l) => l.text() === text)
+  if (!caption) throw new Error(`no caption ${text}`)
+  return wrapper.get(`${tag}[id="${caption.attributes('for')}"]`)
+}
+const hasCaptionedInput = (wrapper: Wrapper, text: string) => {
+  const caption = wrapper.findAll('label').find((l) => l.text() === text)
+  return !!caption && wrapper.find(`input[id="${caption.attributes('for')}"]`).exists()
+}
 function mountSettings(workflow: Workflow | null = baseWorkflow) {
   return mount(WorkflowSettings, {
     props: { cell: 'cell-1', workflow },
@@ -151,9 +161,9 @@ describe('WorkflowSettings 412 recovery', () => {
       queueDepthLimit: 250,
     })
     await flushPromises()
-    const mode = wrapper.get('select[aria-label="Admission mode"]')
+    const mode = byCaption(wrapper, 'Admission mode', 'select')
     expect((mode.element as HTMLSelectElement).value).toBe('queue')
-    const depth = wrapper.get('input[aria-label="Queue depth limit"]')
+    const depth = byCaption(wrapper, 'Queue depth limit', 'input')
     expect((depth.element as HTMLInputElement).value).toBe('250')
     await depth.setValue('300')
     await wrapper.get('form').trigger('submit')
@@ -179,7 +189,7 @@ describe('WorkflowSettings 412 recovery', () => {
       queueDepthLimit: 250,
     })
     await flushPromises()
-    await wrapper.get('select[aria-label="Admission mode"]').setValue('reject')
+    await byCaption(wrapper, 'Admission mode', 'select').setValue('reject')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(bodies).toHaveLength(1)
@@ -211,7 +221,7 @@ describe('WorkflowSettings 412 recovery', () => {
     })
     const wrapper = mountSettings(null)
     await flushPromises()
-    await wrapper.get('select[aria-label="Worker"]').setValue('team-1:api')
+    await byCaption(wrapper, 'Worker', 'select').setValue('team-1:api')
     await wrapper.get('input[placeholder="order-pipeline"]').setValue('order-pipeline')
     await wrapper.get('input[placeholder="OrderPipeline"]').setValue('OrderPipeline')
     await wrapper.get('form').trigger('submit')
@@ -225,7 +235,7 @@ describe('WorkflowSettings 412 recovery', () => {
     expect(
       (wrapper.get('input[placeholder="order-pipeline"]').element as HTMLInputElement).disabled
     ).toBe(true)
-    expect(wrapper.find('input[aria-label="Worker"]').exists()).toBe(true)
+    expect(hasCaptionedInput(wrapper, 'Worker')).toBe(true)
 
     await wrapper.get('form').trigger('submit')
     await flushPromises()

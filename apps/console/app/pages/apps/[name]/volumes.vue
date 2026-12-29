@@ -401,18 +401,17 @@ async function submitRestoreElsewhere() {
         >
           {{ t('appVolumes.lostRestore.uncertainNote') }}
         </p>
-        <label style="display: flex; flex-direction: column; gap: 5px; font-size: 13px">
-          <span>{{ t('appVolumes.lostRestore.targetCell') }}</span>
+        <UiField :label="t('appVolumes.lostRestore.targetCell')">
           <select v-model="restoreTargetCell" class="inp" data-restore-target-cell :disabled="action.pending.value || targetCells.length === 0">
             <option v-if="targetCells.length === 0" value="">{{ t('appVolumes.lostRestore.noTargetCells') }}</option>
             <option v-for="cell in targetCells" :key="cell.cellId" :value="cell.cellId">{{ cell.cellId }}</option>
           </select>
-        </label>
-        <label style="display: flex; flex-direction: column; gap: 5px; font-size: 13px">
-          <span>
+        </UiField>
+        <UiField>
+          <template #label>
             {{ t('appVolumes.lostRestore.confirmLabel') }}
             <time class="mono">{{ restoreEvidence?.recoveryPoint }}</time>
-          </span>
+          </template>
           <input
             v-model="restoreConfirm"
             class="inp mono"
@@ -423,7 +422,7 @@ async function submitRestoreElsewhere() {
             :disabled="action.pending.value"
             :aria-label="t('appVolumes.lostRestore.confirmAria')"
           />
-        </label>
+        </UiField>
         <p v-if="restoreError" role="alert" style="margin: 0; color: var(--err); font-size: 12.5px">{{ restoreError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRestoreElsewhere">{{ t('common.cancel') }}</UiButton>

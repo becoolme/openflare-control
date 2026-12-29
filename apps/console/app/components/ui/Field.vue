@@ -2,7 +2,7 @@
 /**
  * UiField — one labelled form control: caption, control, hint and error.
  *
- *   <UiField :label="t('x.host')" :hint="t('x.hostHint')">
+ *   <UiField :label="hostLabel" :hint="hostHint">
  *     <input v-model="host" />
  *   </UiField>
  *
@@ -47,7 +47,7 @@ export default defineComponent({
   props: {
     label: { type: String, default: '' },
     hint: { type: String, default: '' },
-    error: { type: String, default: '' },
+    error: { type: String as PropType<string | null>, default: '' },
     layout: { type: String as PropType<'stack' | 'row'>, default: 'stack' },
     /** Take a whole row of the surrounding UiFormGrid. */
     span: { type: Boolean, default: false },
@@ -146,7 +146,7 @@ function wire(
   const cloned = cloneVNode(root)
   // The compiler's block tree still points at the original children; make the
   // renderer diff the replaced children in full instead.
-  cloned.dynamicChildren = null
+  ;(cloned as VNode & { dynamicChildren: VNode[] | null }).dynamicChildren = null
   cloned.patchFlag = -2 // PatchFlags.BAIL
   cloned.children = (root.children as VNode[]).map((child) =>
     typeof child === 'object' && child && (child === target || containsNode(child, target))

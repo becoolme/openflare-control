@@ -680,7 +680,11 @@ it('orders app rules by phase and priority and restricts Skip to later local rul
       .find((x) => x.text() === label)!
       .trigger('click')
   await press('Sensitive files')
-  await w.get('[aria-label="Action"]').setValue('skip')
+  const actionFor = w
+    .findAll('label')
+    .find((l) => l.text() === 'Action')!
+    .attributes('for')
+  await w.get(`select[id="${actionFor}"]`).setValue('skip')
   expect(w.get('fieldset').text()).toContain('Late')
   expect(w.get('fieldset').text()).toContain('Quota')
   expect(w.get('fieldset').text()).not.toMatch(/Early|Inherited/)

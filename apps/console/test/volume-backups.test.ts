@@ -430,14 +430,14 @@ describe('Backups → Apps', () => {
     const keepCount = w.get('input[aria-label="Keep count"]')
     const keepDays = w.get('input[aria-label="Keep days"]')
     expect(interval.attributes('aria-invalid')).toBe('true')
-    expect(interval.attributes('aria-describedby')).toBe('volume-policy-interval-error')
-    expect(w.get('#volume-policy-interval-error').text()).toContain('1–720 hours')
+    expect(interval.attributes('aria-describedby')).toBe(`${interval.attributes('id')}-error`)
+    expect(w.get(`[id="${interval.attributes('id')}-error"]`).text()).toContain('1–720 hours')
     expect(keepCount.attributes('aria-invalid')).toBe('true')
-    expect(keepCount.attributes('aria-describedby')).toBe('volume-policy-retention-count-error')
-    expect(w.get('#volume-policy-retention-count-error').text()).toContain('1–1000')
+    expect(keepCount.attributes('aria-describedby')).toBe(`${keepCount.attributes('id')}-error`)
+    expect(w.get(`[id="${keepCount.attributes('id')}-error"]`).text()).toContain('1–1000')
     expect(keepDays.attributes('aria-invalid')).toBe('true')
-    expect(keepDays.attributes('aria-describedby')).toBe('volume-policy-retention-days-error')
-    expect(w.get('#volume-policy-retention-days-error').text()).toContain('0–3650')
+    expect(keepDays.attributes('aria-describedby')).toBe(`${keepDays.attributes('id')}-error`)
+    expect(w.get(`[id="${keepDays.attributes('id')}-error"]`).text()).toContain('0–3650')
     expect(focused[0]).toBe(interval.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
 
@@ -447,8 +447,8 @@ describe('Backups → Apps', () => {
     await flushPromises()
     const daily = w.get('input[aria-label="Daily hour UTC"]')
     expect(daily.attributes('aria-invalid')).toBe('true')
-    expect(daily.attributes('aria-describedby')).toBe('volume-policy-daily-error')
-    expect(w.get('#volume-policy-daily-error').text()).toContain('0–23')
+    expect(daily.attributes('aria-describedby')).toBe(`${daily.attributes('id')}-error`)
+    expect(w.get(`[id="${daily.attributes('id')}-error"]`).text()).toContain('0–23')
     expect(focused[1]).toBe(daily.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
     focusSpy.mockRestore()
@@ -959,14 +959,14 @@ describe('Backups → System settings', () => {
     const count = w.get('input[aria-label="Retention count"]')
     const days = w.get('input[aria-label="Retention days"]')
     expect(schedule.attributes('aria-invalid')).toBe('true')
-    expect(schedule.attributes('aria-describedby')).toBe('backup-schedule-hours-error')
-    expect(w.get('#backup-schedule-hours-error').text()).toContain('0–720 hours')
+    expect(schedule.attributes('aria-describedby')).toBe(`${schedule.attributes('id')}-error`)
+    expect(w.get(`#${schedule.attributes('id')}-error`).text()).toContain('0–720 hours')
     expect(count.attributes('aria-invalid')).toBe('true')
-    expect(count.attributes('aria-describedby')).toBe('backup-retention-count-error')
-    expect(w.get('#backup-retention-count-error').text()).toContain('1–1000')
+    expect(count.attributes('aria-describedby')).toBe(`${count.attributes('id')}-error`)
+    expect(w.get(`#${count.attributes('id')}-error`).text()).toContain('1–1000')
     expect(days.attributes('aria-invalid')).toBe('true')
-    expect(days.attributes('aria-describedby')).toBe('backup-retention-days-error')
-    expect(w.get('#backup-retention-days-error').text()).toContain('0–3650')
+    expect(days.attributes('aria-describedby')).toBe(`${days.attributes('id')}-error`)
+    expect(w.get(`#${days.attributes('id')}-error`).text()).toContain('0–3650')
     expect(focused[0]).toBe(schedule.element)
     expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
     focusSpy.mockRestore()
@@ -1156,11 +1156,8 @@ describe('backups page tabs', () => {
     const row = () => w.get('[data-destination-row]')
     expect(row().text()).toContain('offsite')
 
-    const field = (label: string) =>
-      w
-        .findAll('label.control-field')
-        .find((l) => l.text().startsWith(label))!
-        .get('input')
+    const forLabel = (label: string) => w.findAll('label').find((l) => l.text() === label)!
+    const field = (label: string) => w.get(`input[id="${forLabel(label).attributes('for')}"]`)
     const openEdit = async () => {
       await row()
         .findAll('button')
@@ -1181,7 +1178,7 @@ describe('backups page tabs', () => {
     expect((field('Name').element as HTMLInputElement).value).toBe('offsite')
     expect((field('Access key').element as HTMLInputElement).value).toBe('AKIAFAKE')
     expect((field('Secret key').element as HTMLInputElement).value).toBe('')
-    expect(w.get('input[aria-label="Secret key"]').attributes('required')).toBeUndefined()
+    expect(field('Secret key').attributes('required')).toBeUndefined()
     expect(w.text()).toContain('Leave blank to keep the current secret key.')
     await field('Endpoint').setValue('https://other.r2.cloudflarestorage.com')
     await submitDestForm(w)
@@ -1240,10 +1237,11 @@ describe('backups page tabs', () => {
       .find((b) => b.text() === 'Edit')!
       .trigger('click')
     await flushPromises()
-    const bucket = w
-      .findAll('label.control-field')
-      .find((l) => l.text().startsWith('Bucket'))!
-      .get('input')
+    const bucketFor = w
+      .findAll('label')
+      .find((l) => l.text() === 'Bucket')!
+      .attributes('for')
+    const bucket = w.get(`input[id="${bucketFor}"]`)
     await bucket.setValue('bk-renamed')
     await w.get('form').trigger('submit')
     await flushPromises()

@@ -47,15 +47,14 @@ function pick() {
 </script>
 <template>
   <div class="gip control-row">
-    <label v-if="available.length" class="control-field"
-      >{{ t('gitPicker.githubAccount') }}
-      <UiSelect v-model="selected" :aria-label="t('gitPicker.githubAccount')" @change="pick"
+    <UiField v-if="available.length" :label="t('gitPicker.githubAccount')">
+      <UiSelect v-model="selected" @change="pick"
         ><option value="" disabled>{{ t('gitPicker.selectAccount') }}</option
         ><option v-for="i in available" :key="i.installationId" :value="i.installationId"
           >{{ i.accountLogin }} · {{ i.installationId }}</option
         ></UiSelect
       >
-    </label>
+    </UiField>
     <span v-else-if="loaded && !next" class="gip-note">{{
       t('gitPicker.noNewInstallations')
     }}</span>

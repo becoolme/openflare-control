@@ -255,32 +255,31 @@ async function save() {
       <div v-if="canEdit && !editing" class="tmu-foot"
         ><UiButton size="sm" @click="edit">{{ t('teamUsage.editThresholds') }}</UiButton></div
       >
-      <form v-if="canEdit && editing" class="pnl-form control-row" @submit.prevent="save">
-        <label v-for="f in fields" :key="f.key" class="control-field"
-          >{{ f.label }}<template v-if="f.nullable"> {{ t('teamUsage.blankUnlimited') }}</template
-          ><input
-            :id="`tmu-${f.setting}`"
-            v-model="form[f.setting]"
-            inputmode="numeric"
-            :disabled="saving"
-            :aria-invalid="!!fieldIssues[f.setting]"
-            :aria-describedby="fieldIssues[f.setting] ? `tmu-${f.setting}-error` : undefined"
-            @input="fieldIssues[f.setting] = ''"
-          />
-          <span
-            v-if="fieldIssues[f.setting]"
-            :id="`tmu-${f.setting}-error`"
-            class="tmu-error"
-            role="alert"
-            >{{ fieldIssues[f.setting] }}</span
-          ></label
-        >
-        <UiButton type="submit" variant="primary" :disabled="saving">{{
-          saving ? t('common.saving') : t('teamUsage.saveThresholds')
-        }}</UiButton>
-        <UiButton type="button" :disabled="saving" @click="cancelEdit">{{
-          t('common.cancel')
-        }}</UiButton>
+      <form v-if="canEdit && editing" class="pnl-form tmu-form" @submit.prevent="save">
+        <UiFormGrid>
+          <UiField
+            v-for="f in fields"
+            :key="f.key"
+            :label="f.nullable ? `${f.label} ${t('teamUsage.blankUnlimited')}` : f.label"
+            :error="fieldIssues[f.setting]"
+          >
+            <input
+              :id="`tmu-${f.setting}`"
+              v-model="form[f.setting]"
+              inputmode="numeric"
+              :disabled="saving"
+              @input="fieldIssues[f.setting] = ''"
+            />
+          </UiField>
+        </UiFormGrid>
+        <UiFormActions>
+          <UiButton type="button" :disabled="saving" @click="cancelEdit">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton type="submit" variant="primary" :disabled="saving">{{
+            saving ? t('common.saving') : t('teamUsage.saveThresholds')
+          }}</UiButton>
+        </UiFormActions>
       </form>
       <p v-if="note" role="status" class="pnl-note">{{ note }}</p>
       <p v-if="issue" role="alert">{{ issue }}</p>
@@ -303,10 +302,10 @@ async function save() {
 .tmu-foot {
   display: flex;
 }
-.tmu-error {
-  max-width: 240px;
-  color: var(--err);
-  font-size: 12px;
+.tmu-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 /* This card pads its tables instead of running them edge to edge, so the
    last row keeps its rule (td and the row-header th alike): every table

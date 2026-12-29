@@ -352,7 +352,7 @@ describe('new standalone container wizard', () => {
     const alert = w.get('ul[role="alert"]').text()
     expect(alert).toContain('Name must be a lowercase DNS label')
     expect(alert).toContain('Image is required.')
-    const name = w.get('input[aria-label="Name"]')
+    const name = w.get('input[data-validate="custom-name"]')
     const image = w.get('input[aria-label="Image reference"]')
     expect(name.attributes('aria-invalid')).toBe('true')
     expect(image.attributes('aria-invalid')).toBe('true')
@@ -381,7 +381,7 @@ describe('new standalone container wizard', () => {
     )
     const w = mountPage(NewContainerPage)
     await flushPromises()
-    await w.get('input[aria-label="Name"]').setValue('api')
+    await w.get('input[data-validate="custom-name"]').setValue('api')
     await w.get('input[aria-label="Image reference"]').setValue('ghcr.io/acme/api:1')
     expect(w.get('[data-domain-preview]').text()).toBe('api.team-1.<base-domain>')
     const addSecret = w.findAll('button').find((b) => b.text().includes('Add secret'))!
@@ -408,7 +408,7 @@ describe('new standalone container wizard', () => {
     await flushPromises()
     expect(dirtyGuardActive.value).toBe(false)
 
-    const name = w.get('input[aria-label="Name"]')
+    const name = w.get('input[data-validate="custom-name"]')
     await name.setValue('api')
     await flushPromises()
     expect(dirtyGuardActive.value).toBe(true)
@@ -421,7 +421,7 @@ describe('new standalone container wizard', () => {
   it('refuses names that collide with console pages under /apps', async () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
-    await w.get('input[aria-label="Name"]').setValue('new')
+    await w.get('input[data-validate="custom-name"]').setValue('new')
     await w.get('input[aria-label="Image reference"]').setValue('ghcr.io/acme/api:1')
     await w.get('form').trigger('submit')
     await flushPromises()
@@ -503,9 +503,10 @@ describe('new container from a template', () => {
     expect(w.get('[data-template="postgres"]').attributes('aria-pressed')).toBe('true')
     expect(dirtyGuardActive.value).toBe(false)
     await w.get('input[aria-label="Template app name"]').setValue('db')
-    await w.get('select[aria-label="Version"]').setValue('19')
+    const versionFor = w.findAll('label').find((label) => label.text() === 'Version')!
+    await w.get(`select[id="${versionFor.attributes('for')}"]`).setValue('19')
     expect(w.get('[data-version-note]').text()).toBe('New major.')
-    await w.get('input[aria-label="Database"]').setValue('shop')
+    await w.get('input[data-validate="template-database"]').setValue('shop')
     await w.get('input[aria-label="Volume size"]').setValue(20)
     await flushPromises()
     expect(dirtyGuardActive.value).toBe(true)
@@ -802,7 +803,7 @@ describe('new app from the application catalog', () => {
     await w.get('input[aria-label="Setting NOTES_SECRET_KEY"]').setValue('chosen-secret')
     await w.get('input[aria-label="Volume notes-data size"]').setValue(3)
     await w.get('select[aria-label="Catalog domain mode"]').setValue('custom')
-    await w.get('input[aria-label="Hostname for p8080"]').setValue('notes.example.com')
+    await w.get('[data-catalog-domain="p8080"] input').setValue('notes.example.com')
     await w.get('form').trigger('submit')
     await flushPromises()
 
@@ -1029,7 +1030,7 @@ describe('new app from a multi-service catalog stack', () => {
       w
         .get('[data-catalog-service="events-db"] input[aria-label="Volume data size"]')
         .attributes('aria-invalid')
-    ).toBe('false')
+    ).toBeUndefined()
     expect(api.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false)
   })
 

@@ -426,25 +426,16 @@ async function confirmTerminate() {
       <div v-if="inspecting" class="card-b" style="display: grid; gap: 12px; padding-top: 0">
         <pre class="dlg-pre mono">{{ inspecting.body }}</pre>
         <form class="pnl-form wf-event" @submit.prevent="sendEvent">
-          <label class="control-field">{{ t('workflowDetail.eventType') }}<input v-model="eventType" :aria-label="t('workflowDetail.eventType')" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></label>
-          <label class="control-field">{{ t('workflowDetail.payload') }}<textarea
+          <UiField :label="t('workflowDetail.eventType')"><input v-model="eventType" placeholder="approval" pattern="[a-zA-Z0-9_.\-]+" maxlength="128" required></UiField>
+          <UiField :label="t('workflowDetail.payload')" :error="eventPayloadError"><textarea
               v-model="eventPayload"
               :aria-label="t('workflowDetail.payloadAria')"
               class="mono"
               rows="2"
               required
-              :aria-invalid="!!eventPayloadError"
-              :aria-describedby="eventPayloadError ? 'workflow-event-payload-error' : undefined"
               @input="eventPayloadError = ''"
             />
-            <span
-              v-if="eventPayloadError"
-              id="workflow-event-payload-error"
-              class="wf-error"
-              role="alert"
-              >{{ eventPayloadError }}</span
-            >
-          </label>
+          </UiField>
           <UiButton type="submit" size="sm" :disabled="action.pending.value">{{ t('workflowDetail.sendEvent') }}</UiButton>
         </form>
       </div>
@@ -485,25 +476,15 @@ async function confirmTerminate() {
     <UiDialog :open="createOpen" width="460px" @close="closeCreate">
       <template #title>{{ t('workflowDetail.createTitle', { name: wf.name }) }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>
-              <span class="muted">{{ t('workflowDetail.params') }}</span>
+            <UiField :label="t('workflowDetail.params')" :error="instanceParamsError">
               <textarea
                 v-model="instanceParams"
                 rows="6"
                 class="mono"
                 spellcheck="false"
-                :aria-invalid="!!instanceParamsError"
-                :aria-describedby="instanceParamsError ? 'workflow-instance-params-error' : undefined"
                 @input="instanceParamsError = ''"
               />
-              <span
-                v-if="instanceParamsError"
-                id="workflow-instance-params-error"
-                class="wf-error"
-                role="alert"
-                >{{ instanceParamsError }}</span
-              >
-            </label>
+            </UiField>
             <div v-if="createOp" class="wf-op" role="status">
               <span class="muted">{{ createOp.status === 'UNKNOWN' ? t('workflowDetail.outcomeUnknown') : createOp.status }}</span>
               <code class="mono">{{ createOp.opId }}</code>
@@ -523,14 +504,7 @@ async function confirmTerminate() {
   </div></template>
 
 <style scoped>
-.wf-error {
-  display: block;
-  margin-top: 4px;
-  color: var(--err);
-  font-size: 12px;
-}
 .wf-event { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; align-items: end; gap: 10px; }
-.wf-event textarea { width: 100%; }
 .wf-inst { padding: 0; border: 0; background: none; cursor: pointer; }
 .wf-op { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .wf-event { grid-template-columns: minmax(0, 1fr); } }

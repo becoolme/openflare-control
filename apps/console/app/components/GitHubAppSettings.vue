@@ -305,7 +305,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
     </div>
 
     <div v-if="action.pending.value || formError" class="sm" style="padding: 0 16px 12px">
-      <span v-if="formError" role="alert" style="color: var(--err)">{{ formError }}</span>
+      <span v-if="formError" role="alert" class="ui-form-error">{{ formError }}</span>
     </div>
 
     <Teleport to="body">
@@ -321,18 +321,19 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           <p class="dlg-hint">
             {{ t('githubApp.createHint') }}
           </p>
-          <label class="control-field">
-            <span class="muted">{{ t('githubApp.owner') }}</span>
+          <UiField :label="t('githubApp.owner')">
             <UiSelect v-model="createForm.ownerType">
               <option value="User">{{ t('githubApp.ownerPersonal') }}</option>
               <option value="Organization">{{ t('githubApp.ownerOrganization') }}</option>
             </UiSelect>
-          </label>
-          <label v-if="createForm.ownerType === 'Organization'" class="control-field">
-            <span class="muted">{{ t('githubApp.organizationLogin') }}</span>
+          </UiField>
+          <UiField
+            v-if="createForm.ownerType === 'Organization'"
+            :label="t('githubApp.organizationLogin')"
+          >
             <input v-model="createForm.organization" autocomplete="off" class="mono" />
-          </label>
-          <span v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
+          </UiField>
+          <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
           <div class="dlg-acts">
@@ -355,8 +356,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
       >
         <div class="dlg-h">{{ t('githubApp.connectTitle') }}</div>
         <form class="dlg-body" novalidate @submit.prevent="submitConnect">
-          <label class="control-field">
-            <span class="muted">{{ t('githubApp.appId') }}</span>
+          <UiField :label="t('githubApp.appId')" :error="connectErrors.appId">
             <input
               id="github-connect-appId"
               v-model="connectForm.appId"
@@ -364,41 +364,19 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
               autocomplete="off"
               class="mono"
               required
-              :aria-invalid="!!connectErrors.appId"
-              :aria-describedby="connectErrors.appId ? 'github-connect-appid-error' : undefined"
               @input="connectErrors.appId = ''"
             />
-            <span
-              v-if="connectErrors.appId"
-              id="github-connect-appid-error"
-              class="gha-error"
-              role="alert"
-              >{{ connectErrors.appId }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('githubApp.privateKey') }}</span>
+          </UiField>
+          <UiField :label="t('githubApp.privateKey')" :error="connectErrors.privateKeyPem">
             <input
               id="github-connect-privateKeyPem"
               type="file"
               accept=".pem,.key,application/x-pem-file"
               required
-              :aria-invalid="!!connectErrors.privateKeyPem"
-              :aria-describedby="
-                connectErrors.privateKeyPem ? 'github-connect-privatekey-error' : undefined
-              "
               @change="readPem($event, connectForm)"
             />
-            <span
-              v-if="connectErrors.privateKeyPem"
-              id="github-connect-privatekey-error"
-              class="gha-error"
-              role="alert"
-              >{{ connectErrors.privateKeyPem }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('githubApp.webhookSecret') }}</span>
+          </UiField>
+          <UiField :label="t('githubApp.webhookSecret')" :error="connectErrors.webhookSecret">
             <input
               id="github-connect-webhookSecret"
               v-model="connectForm.webhookSecret"
@@ -406,35 +384,22 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
               autocomplete="new-password"
               required
               minlength="16"
-              :aria-invalid="!!connectErrors.webhookSecret"
-              :aria-describedby="
-                connectErrors.webhookSecret ? 'github-connect-webhook-error' : undefined
-              "
               @input="connectErrors.webhookSecret = ''"
             />
-            <span
-              v-if="connectErrors.webhookSecret"
-              id="github-connect-webhook-error"
-              class="gha-error"
-              role="alert"
-              >{{ connectErrors.webhookSecret }}</span
-            >
-          </label>
-          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-            <label class="control-field">
-              <span class="muted">{{ t('githubApp.clientIdOptional') }}</span>
+          </UiField>
+          <UiFormGrid :cols="2">
+            <UiField :label="t('githubApp.clientIdOptional')">
               <input v-model="connectForm.clientId" autocomplete="off" class="mono" />
-            </label>
-            <label class="control-field">
-              <span class="muted">{{ t('githubApp.clientSecretOptional') }}</span>
+            </UiField>
+            <UiField :label="t('githubApp.clientSecretOptional')">
               <input
                 v-model="connectForm.clientSecret"
                 type="password"
                 autocomplete="new-password"
               />
-            </label>
-          </div>
-          <span v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
+            </UiField>
+          </UiFormGrid>
+          <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
           <div class="dlg-acts">
@@ -460,15 +425,14 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           <p class="dlg-hint">
             {{ t('githubApp.rotateHint') }}
           </p>
-          <label class="control-field">
-            <span class="muted">{{ t('githubApp.newPrivateKey') }}</span>
+          <UiField :label="t('githubApp.newPrivateKey')">
             <input
               type="file"
               accept=".pem,.key,application/x-pem-file"
               @change="readPem($event, rotateForm)"
             />
-          </label>
-          <span v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
+          </UiField>
+          <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
           <div class="dlg-acts">
@@ -491,9 +455,5 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-}
-.gha-error {
-  color: var(--err);
-  font-size: 12.5px;
 }
 </style>

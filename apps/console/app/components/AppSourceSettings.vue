@@ -487,7 +487,7 @@ watch(
     </div>
 
     <template v-else>
-      <div v-if="error" role="alert" style="padding: 10px 16px; color: var(--err); font-size: 13px">
+      <div v-if="error" role="alert" class="source-error">
         {{ error }}
         <UiButton
           v-if="!bindingKnown"
@@ -545,67 +545,39 @@ watch(
         @toggle-browse="browsing = !browsing"
       >
         <template #extra-fields>
-          <label class="control-field">
-            <span class="muted">{{ t('appSource.strategy') }}</span>
+          <UiField :label="t('appSource.strategy')">
             <UiSelect v-model="draft.strategy" :aria-label="t('appSource.strategyAria')">
               <option value="auto">{{ t('appSource.strategyAuto') }}</option>
               <option value="dockerfile">{{ t('appSource.strategyDockerfile') }}</option>
               <option value="generated">{{ t('appSource.strategyGenerated') }}</option>
             </UiSelect>
-          </label>
-          <label v-if="draft.strategy !== 'dockerfile'" class="control-field">
-            <span class="muted">{{ t('appSource.nodeVersion') }}</span>
+          </UiField>
+          <UiField v-if="draft.strategy !== 'dockerfile'" :label="t('appSource.nodeVersion')">
             <UiSelect v-model="draft.nodeVersion" :aria-label="t('appSource.nodeVersionAria')">
               <option value="">{{ t('appSource.nodeVersionAuto') }}</option>
               <option v-for="version in nodeVersionOptions" :key="version" :value="version">
                 Node.js {{ version }}
               </option>
             </UiSelect>
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('appSource.dockerfilePath') }}</span>
+          </UiField>
+          <UiField :label="t('appSource.dockerfilePath')" :error="fieldErrors.dockerfilePath">
             <input
               id="app-source-dockerfile-path"
               v-model="draft.dockerfilePath"
               placeholder="Dockerfile"
               class="mono"
-              :aria-label="t('appSource.dockerfilePath')"
-              :aria-invalid="fieldErrors.dockerfilePath ? 'true' : undefined"
-              :aria-describedby="
-                fieldErrors.dockerfilePath ? 'app-source-dockerfile-path-error' : undefined
-              "
               @input="fieldErrors.dockerfilePath = ''"
             />
-            <span
-              v-if="fieldErrors.dockerfilePath"
-              id="app-source-dockerfile-path-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.dockerfilePath }}</span
-            >
-          </label>
-          <label class="control-field">
-            <span class="muted">{{ t('appSource.buildTarget') }}</span>
+          </UiField>
+          <UiField :label="t('appSource.buildTarget')" :error="fieldErrors.buildTarget">
             <input
               id="app-source-build-target"
               v-model="draft.buildTarget"
               placeholder="production"
               class="mono"
-              :aria-label="t('appSource.buildTarget')"
-              :aria-invalid="fieldErrors.buildTarget ? 'true' : undefined"
-              :aria-describedby="
-                fieldErrors.buildTarget ? 'app-source-build-target-error' : undefined
-              "
               @input="fieldErrors.buildTarget = ''"
             />
-            <span
-              v-if="fieldErrors.buildTarget"
-              id="app-source-build-target-error"
-              role="alert"
-              class="source-error"
-              >{{ fieldErrors.buildTarget }}</span
-            >
-          </label>
+          </UiField>
         </template>
         <template #picker>
           <GitSourcePicker
@@ -620,18 +592,9 @@ watch(
 </template>
 
 <style scoped>
-.control-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-}
-.control-field input,
-.control-field select {
-  min-width: 0;
-}
 .source-error {
+  padding: 10px 16px;
   color: var(--err);
-  font-size: 12px;
+  font-size: 13px;
 }
 </style>
