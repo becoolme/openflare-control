@@ -27,7 +27,7 @@ export function containerStabilitySignature(stdout) {
   return `${match[1]}|${match[2]}`
 }
 
-/** Plan the fixed control -> edge -> runtime -> console stages. Every service in a
+/** Plan the fixed control -> ingress -> edge -> runtime -> console stages. Every service in a
  *  stage's up set is convergence-gated — not just a hardcoded allowlist:
  *  edge/ingress and infrastructure services (traefik, postgres, redis,
  *  git-runner, plane-loopback, ...) are recreated by the same `compose up`
@@ -46,18 +46,34 @@ export function containerStabilitySignature(stdout) {
  *  postgres that dies between the control and runtime stages still fails
  *  the runtime gate. */
 const EDGE_ROUTER_SERVICE = 'cell-router'
+const INGRESS_SERVICE = 'traefik'
 
 export function rolloutStagePlan(services, composeModel) {
   const oneShotServices = oneShotServicesFromComposeModel(composeModel, services)
   const noRestartServices = noRestartServicesFromComposeModel(composeModel, services)
   const runtimeServices = services.filter(
-    (service) => service !== 'plane' && service !== 'console' && service !== EDGE_ROUTER_SERVICE
+    (service) =>
+      service !== 'plane' &&
+      service !== 'console' &&
+      service !== EDGE_ROUTER_SERVICE &&
+      service !== INGRESS_SERVICE
   )
   const controlServices = services.includes('plane')
     ? ['postgres', 'plane'].filter((service) => services.includes(service))
     : []
   const stages = [
     { name: 'control', upServices: controlServices },
+    // The public ingress (Traefik) is replaced on its own, while every
+    // service behind it is still running. Nothing in front of Traefik can
+    // hold a request, so its downtime is exactly its own stop + start. In the
+    // runtime stage it would be stopped with the whole chain and, because it
+    // depends on of-host, started last — every tenant request is refused for
+    // the full chain recreate (v0.20.0 on prod: ~40 s of 521s) even though
+    // cell-router's hold covers that window for everything behind it.
+    {
+      name: 'ingress',
+      upServices: services.includes(INGRESS_SERVICE) ? [INGRESS_SERVICE] : [],
+    },
     // The edge router is replaced on its own, BEFORE the runtime chain. Its
     // short restart is covered by Traefik's tenant-upgrade-hold retry while
     // the old of-host keeps serving; the new router then holds tenant
@@ -187,6 +203,10 @@ function stageMessage(rollback, stage, phase) {
         start: 'rollback control: restoring plane',
         success: 'rollback control: plane verified healthy on the rollback version',
       },
+      ingress: {
+        start: 'rollback ingress: restoring traefik',
+        success: 'rollback ingress: traefik verified healthy on the rollback version',
+      },
       edge: {
         start: 'rollback edge: restoring cell-router',
         success: 'rollback edge: cell-router verified healthy on the rollback version',
@@ -206,6 +226,10 @@ function stageMessage(rollback, stage, phase) {
     control: {
       start: 'control: updating plane (tenant traffic is not affected by this stage)',
       success: 'control: plane is healthy on the target version',
+    },
+    ingress: {
+      start: 'ingress: updating traefik (new connections are refused only while it restarts)',
+      success: 'ingress: traefik is healthy on the target version',
     },
     edge: {
       start: 'edge: updating cell-router (requests are retried at the gateway while it restarts)',

@@ -131,8 +131,30 @@ async function scheduleTick() {
 // poisons update convergence waits (a long-running service stuck in
 // 'Restarting' never converges). The schedule timers below may stay unref'd —
 // one ref'd handle is enough to keep the process alive.
-setInterval(() => void jobPoller.pollOnce(), config.pollIntervalMs)
+let stopping = false
+setInterval(() => {
+  if (!stopping) void jobPoller.pollOnce()
+}, config.pollIntervalMs)
 void jobPoller.pollOnce()
+
+// Node running as PID 1 has no default SIGTERM action: without a handler
+// `docker stop` (and every upgrade recreate) waits the whole stop grace and
+// then SIGKILLs. Stop claiming new jobs and exit once the poller is idle; a
+// job that is still running when the grace ends is killed exactly as before.
+function stopWhenIdle(signal) {
+  if (stopping) return
+  stopping = true
+  console.log(
+    `[backup-runner] ${signal} received; exiting ${jobPoller.executing ? 'after the running job' : 'now'}`
+  )
+  const exitIfIdle = () => {
+    if (!jobPoller.executing) process.exit(0)
+  }
+  exitIfIdle()
+  setInterval(exitIfIdle, 250).unref()
+}
+process.once('SIGTERM', () => stopWhenIdle('SIGTERM'))
+process.once('SIGINT', () => stopWhenIdle('SIGINT'))
 
 // Scheduled cadence, re-evaluated every minute against the effective
 // settings so a console change applies without a restart. Restarting the

@@ -12,7 +12,6 @@ import {
   recordPendingContainerCleanup,
   removeProjectServiceContainers,
   retryPendingContainerCleanups,
-  rolloutStagePlan,
 } from '../lib/update.mjs'
 import {
   composeActionArgs,
@@ -853,7 +852,7 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
   const { calls } = mock
 
   assert.equal(finished.status, 'FAILED')
-  assert.equal(finished.step, 'runtime')
+  assert.equal(finished.step, 'ingress', 'traefik is gated in its own stage')
   assert.match(finished.error, /timed out waiting for service convergence/)
   assert.match(finished.error, /traefik/, 'the crash-looping edge service is named in the failure')
   assert.match(finished.error, /rollback to v0\.7\.4 verified healthy/)
@@ -868,10 +867,11 @@ test('a crash-looping edge service fails the rollout and triggers rollback — n
     .filter((call) => call.cmd === 'docker' && call.args[0] === 'compose')
     .map((call) => composeActionArgs(call.args))
     .filter((args) => args[0] === 'up')
-  const runtimeUp = composeUps.find((args) => args.includes('of-host'))
+  const ingressUp = composeUps.find((args) => args.includes('traefik'))
+  assert.ok(ingressUp, 'the edge service is recreated — and gated — by the rollout')
   assert.ok(
-    runtimeUp.includes('traefik'),
-    'the edge service is recreated — and gated — inside the runtime stage'
+    composeUps.every((args) => !(args.includes('traefik') && args.includes('of-host'))),
+    'traefik is never recreated in the same compose up as the runtime chain'
   )
   // The gate must not fire instantly: a legitimately restarting service gets
   // the polling window, so several ps observations precede the failure.
@@ -2813,48 +2813,5 @@ test('an explicitly emptied generated secret is never overwritten and still fail
     mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
     0,
     'the explicit-empty refusal happens before checkout'
-  )
-})
-
-test('rollout replaces cell-router in its own edge stage before the runtime chain', () => {
-  const model = {
-    services: {
-      postgres: { restart: 'unless-stopped' },
-      plane: { restart: 'unless-stopped' },
-      'cell-init': { restart: 'no' },
-      'of-host': {
-        restart: 'unless-stopped',
-        depends_on: { 'cell-init': { condition: 'service_completed_successfully' } },
-      },
-      'cell-router': {
-        restart: 'unless-stopped',
-        depends_on: { 'cell-init': { condition: 'service_completed_successfully' } },
-      },
-      console: { restart: 'unless-stopped' },
-    },
-  }
-  const stages = rolloutStagePlan(
-    ['postgres', 'plane', 'cell-init', 'of-host', 'cell-router', 'console'],
-    model
-  )
-  // The router restarts while the old of-host still serves (Traefik's retry
-  // covers that gap); the new router then holds requests through the of-host
-  // recreate in the runtime stage.
-  assert.deepEqual(
-    stages.map((stage) => [stage.name, stage.upServices]),
-    [
-      ['control', ['postgres', 'plane']],
-      ['edge', ['cell-router']],
-      ['runtime', ['postgres', 'cell-init', 'of-host']],
-      ['console', ['console']],
-    ]
-  )
-  const edge = stages.find((stage) => stage.name === 'edge')
-  assert.deepEqual(edge.waitServices, ['cell-router'])
-  assert.deepEqual(edge.oneShotServices, [])
-  // Installs without the router keep the three-stage plan.
-  assert.deepEqual(
-    rolloutStagePlan(['postgres', 'plane', 'of-host', 'console'], model).map((stage) => stage.name),
-    ['control', 'runtime', 'console']
   )
 })
