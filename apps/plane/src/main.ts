@@ -23,9 +23,6 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
 import { createObjectStores, objectStoreConfigFromEnv } from './objectStore.js'
-import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
-import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
-import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { DEFAULT_IMAGE_STORAGE_BYTES } from './imageBuildQuotas.js'
 import { PLANE_STAGED_BUNDLE_QUOTA, PLANE_TEAM_BUNDLE_QUOTA } from './teamBundleQuotas.js'
@@ -201,12 +198,6 @@ function parseTlsProbeConfig(): {
       ...(allowPrivateAddresses ? { addressGuard: addressGuardFor('private-network') } : {}),
     },
   }
-}
-
-const env = (name: string, fallback?: string): string => {
-  const value = process.env[name] ?? fallback
-  if (!value) throw new Error(`${name} is required`)
-  return value
 }
 
 const port = Number(process.env.PORT ?? 8787)
@@ -412,12 +403,19 @@ if (
     'PLANE_BUILD_CONTEXT_FETCH_TIMEOUT_MS must be an integer between 1000 and 1800000'
   )
 }
-// Bundles and assets: local directories by default, or one S3-compatible
-// bucket shared by every plane replica (PLANE_OBJECT_STORE=s3, #2540).
+// Bundles, assets and operational artifacts: local directories by default,
+// or one S3-compatible bucket shared by every plane replica
+// (PLANE_OBJECT_STORE=s3, #2540).
 const objectStoreConfig = objectStoreConfigFromEnv()
-const { assetStore, bundleStore } = createObjectStores(objectStoreConfig)
+const {
+  assetStore,
+  bundleStore,
+  browserRunArtifactStore,
+  d1TransferArtifactStore,
+  containerUploadStore,
+} = createObjectStores(objectStoreConfig)
 if (objectStoreConfig.kind === 's3') {
-  logPlaneEvent('info', 'bundles and assets use the S3 object store', {
+  logPlaneEvent('info', 'bundles, assets and artifacts use the S3 object store', {
     details: {
       endpoint: objectStoreConfig.destination.endpoint,
       bucket: objectStoreConfig.destination.bucket,
@@ -425,15 +423,6 @@ if (objectStoreConfig.kind === 's3') {
     },
   })
 }
-const browserRunArtifactStore = new DirBrowserRunArtifactStore(
-  env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
-)
-const d1TransferArtifactStore = new DirD1TransferArtifactStore(
-  env('PLANE_D1_TRANSFER_ARTIFACT_DIR', './data/d1-transfer-artifacts')
-)
-const containerUploadStore = new DirContainerUploadStore(
-  env('PLANE_CONTAINER_UPLOAD_DIR', './data/container-uploads')
-)
 // Detection-preview bounds are hard safety limits on plane CPU (one preview
 // can inflate up to the detector's decompressed cap), so they stay in
 // deployment configuration and apply on restart like the upload caps below.

@@ -519,7 +519,7 @@ maybe('d1 transfer management+internal API', () => {
     expect(converted.data.bytes).toBeGreaterThan(0)
     expect(converted.data.sha256).toMatch(/^[0-9a-f]{64}$/)
 
-    const stream = artifactStore.createReadStream(cell, converted.data.assetId)
+    const stream = await artifactStore.createReadStream(cell, converted.data.assetId)
     expect(stream).not.toBeNull()
     const parts: Uint8Array[] = []
     for await (const chunk of stream as AsyncIterable<Uint8Array>) parts.push(chunk)
@@ -858,7 +858,9 @@ maybe('d1 transfer management+internal API', () => {
        values ($1,$2,$3,$4,'import',null,$5,1, now() - interval '30 days')`,
       [staleId, cell, team, databaseId, sha256(new Uint8Array([4]))]
     )
-    const deleted = await pruneD1TransferArtifacts(pool as never, artifactStore)
+    const deleted = await pruneD1TransferArtifacts(pool as never, artifactStore, {
+      orphanGraceMs: 0,
+    })
     expect(deleted).toBeGreaterThanOrEqual(2)
     expect(await artifactStore.stat(cell, orphanId)).toBeNull()
     expect(await artifactStore.stat(cell, staleId)).toBeNull()

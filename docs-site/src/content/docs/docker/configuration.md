@@ -188,7 +188,7 @@ The plane application also understands the settings below, but the all-in-one co
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PLANE_MAX_BUNDLE_BYTES` | `134217728` (128 MiB) | Maximum upload size of a bundle. |
-| `PLANE_OBJECT_STORE` | `dir` | `s3` keeps bundles and assets in an S3-compatible bucket instead of the `plane-bundles` and `plane-assets` volumes. Also set `PLANE_OBJECT_STORE_S3_{ENDPOINT,BUCKET,REGION,PREFIX}` and the `PLANE_OBJECT_STORE_S3_{ACCESS_KEY_ID,SECRET_ACCESS_KEY}` credentials (or their `_FILE` variants). See the operations guide's object store section. |
+| `PLANE_OBJECT_STORE` | `dir` | `s3` keeps bundles, assets, Browser Run artifacts, D1 transfer files and container build uploads in an S3-compatible bucket instead of the plane's local volumes, so several plane processes can share them. Also set `PLANE_OBJECT_STORE_S3_{ENDPOINT,BUCKET,REGION,PREFIX}` and the `PLANE_OBJECT_STORE_S3_{ACCESS_KEY_ID,SECRET_ACCESS_KEY}` credentials (or their `_FILE` variants). See the operations guide's object store section. |
 | `PLANE_MIGRATE_ON_BOOT` | `1` | Set to `0` to skip running database migrations at start. |
 | `PLANE_LOG_RETENTION_DAYS` | `7` | Log retention (maximum 365). |
 | `PLANE_OPS_RETENTION_DAYS` | `30` | Operations history retention (maximum 3650). |

@@ -18,7 +18,7 @@ The supported system backup is the shipped `backup-runner` service (console **Ba
 | Control plane database | Volume `plane-db` (Postgres, database `of_plane`, user `of`) | Teams, workers, publications, versions, hostnames, variables, worker secret ciphertext, usage and reports | `pg_dump` |
 | Worker bundles | Volume `plane-bundles` (`/data/bundles`, `PLANE_BUNDLE_DIR`) | Content-addressed, additive worker bundles | Volume archive |
 | Static assets | Volume `plane-assets` (`/data/assets`, `PLANE_ASSET_DIR`) | Static-deploy assets | Volume archive |
-| Bundles and assets in a bucket | Only with `PLANE_OBJECT_STORE=s3`: the configured bucket and prefix | The same bundles and assets; the two volumes above stay empty | The object store's own tooling (versioning, replication or a sync). The system backup does not include it |
+| Bundles and assets in a bucket | Only with `PLANE_OBJECT_STORE=s3`: the configured bucket and prefix | The same bundles and assets, plus short-lived Browser Run artifacts, D1 transfer files and container uploads; the two volumes above stay empty | The object store's own tooling (versioning, replication or a sync). The system backup does not include it |
 | ACME state | Volume `traefik-acme` (`/acme/acme.json`) | ACME account key and issued certificates | Volume archive. Never delete it |
 | D1 data | Volume `cell-sql-data` | D1 SQLite databases and queue data served by `of-sql` | Stop the SQL services, then archive |
 | KV data | Volume `kv-data` (Redis, append-only file) | Tenant KV namespaces | Stop Redis, then archive |

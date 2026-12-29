@@ -184,16 +184,23 @@ interface FakeObject {
 }
 
 /**
- * Minimal path-style S3 server: PUT/GET/HEAD/DELETE object and paginated
- * ListObjectsV2. It checks that every request is SigV4-signed and that the
+ * Minimal path-style S3 server: PUT/GET/HEAD/DELETE object, paginated
+ * ListObjectsV2 and multipart uploads (create, upload part, complete,
+ * abort). It checks that every request is SigV4-signed and that the
  * signed payload hash matches the body, which is what a real server would
  * reject first.
  */
 export class FakeS3Server {
   readonly objects = new Map<string, FakeObject>()
+  /** In-progress multipart uploads by upload id. */
+  readonly uploads = new Map<string, { key: string; parts: Map<number, Buffer> }>()
+  /** Every multipart upload that was aborted, by upload id. */
+  readonly aborted: string[] = []
+  private nextUploadId = 0
   readonly requests: { method: string; path: string }[] = []
-  /** Return this status for the next matching request (fault injection). */
-  failNext: { method: string; status: number } | null = null
+  /** Return this status for the next request with this method and, when
+   * `query` is set, that query parameter (fault injection). */
+  failNext: { method: string; status: number; query?: string } | null = null
   /** Hold the next GET body open after the first chunk (stall injection). */
   stallNextGet = false
   private server: Server | null = null
@@ -228,7 +235,11 @@ export class FakeS3Server {
       res.writeHead(status, headers)
       res.end(text)
     }
-    if (this.failNext && this.failNext.method === method) {
+    if (
+      this.failNext &&
+      this.failNext.method === method &&
+      (this.failNext.query === undefined || url.searchParams.has(this.failNext.query))
+    ) {
       const status = this.failNext.status
       this.failNext = null
       return send(
@@ -248,6 +259,47 @@ export class FakeS3Server {
     const key = segments.slice(1).map(decodeURIComponent).join('/')
     if (!key && method === 'GET' && url.searchParams.get('list-type') === '2') {
       return send(200, this.list(url.searchParams), { 'content-type': 'application/xml' })
+    }
+    const uploadId = url.searchParams.get('uploadId')
+    if (method === 'POST' && url.searchParams.has('uploads')) {
+      const id = `upload-${++this.nextUploadId}`
+      this.uploads.set(id, { key, parts: new Map() })
+      return send(
+        200,
+        `<?xml version="1.0"?><InitiateMultipartUploadResult><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`
+      )
+    }
+    if (uploadId !== null) {
+      const upload = this.uploads.get(uploadId)
+      if (!upload || upload.key !== key)
+        return send(404, '<Error><Code>NoSuchUpload</Code></Error>')
+      if (method === 'PUT') {
+        upload.parts.set(Number(url.searchParams.get('partNumber')), body)
+        return send(200, '', { etag: `"${sha(body).slice(0, 32)}"` })
+      }
+      if (method === 'DELETE') {
+        this.uploads.delete(uploadId)
+        this.aborted.push(uploadId)
+        return send(204)
+      }
+      if (method === 'POST') {
+        const numbers = [...body.toString('utf8').matchAll(/<PartNumber>(\d+)<\/PartNumber>/g)].map(
+          (match) => Number(match[1])
+        )
+        if (numbers.some((n) => !upload.parts.has(n))) {
+          return send(400, '<Error><Code>InvalidPart</Code></Error>')
+        }
+        this.uploads.delete(uploadId)
+        this.objects.set(key, {
+          body: Buffer.concat(numbers.map((n) => upload.parts.get(n)!)),
+          lastModified: new Date(),
+        })
+        return send(
+          200,
+          '<?xml version="1.0"?><CompleteMultipartUploadResult><ETag>"done"</ETag></CompleteMultipartUploadResult>'
+        )
+      }
+      return send(405)
     }
     if (method === 'PUT') {
       this.objects.set(key, { body, lastModified: new Date() })
