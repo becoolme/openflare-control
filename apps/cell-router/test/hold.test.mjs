@@ -52,6 +52,10 @@ function createSignal() {
   }
 }
 
+function waitForEvent(emitter, event) {
+  return new Promise((resolve) => emitter.once(event, resolve))
+}
+
 function waitFor(predicate, signal, label, timeoutMs = 10_000) {
   if (predicate()) return Promise.resolve()
   return new Promise((resolve, reject) => {
@@ -253,8 +257,10 @@ function firstRefusedThenHangingHttpRequest() {
     // Like a real ClientRequest, destroy() without an error aborts the
     // request with ECONNRESET so the proxy clears its connect timer.
     const destroy = upstream.destroy.bind(upstream)
-    upstream.destroy = (error) =>
-      destroy(error ?? Object.assign(new Error('request aborted'), { code: 'ECONNRESET' }))
+    upstream.destroy = (error) => {
+      if (upstream.destroyed) return upstream
+      return destroy(error ?? Object.assign(new Error('request aborted'), { code: 'ECONNRESET' }))
+    }
     if (calls === 1) {
       process.nextTick(() => upstream.destroy(connectRefusedError()))
       return upstream
@@ -621,7 +627,9 @@ test('a client that disconnects while held releases its slot', async (t) => {
   req.end()
   await hold.waitForHeldCount(1)
   assert.equal(hold.heldCount(), 1)
+  const closed = waitForEvent(req, 'close')
   req.destroy()
+  await closed
   await hold.waitForHeldCount(0)
   assert.equal(hold.heldCount(), 0)
 })
@@ -643,7 +651,9 @@ test('a client that disconnects during a held reconnect stops the deadline work'
   req.end()
   await double.waitForStarts(2)
   assert.equal(hold.heldCount(), 1)
+  const closed = waitForEvent(req, 'close')
   req.destroy()
+  await closed
   await hold.waitForHeldCount(0)
   assert.equal(hold.heldCount(), 0)
   await sleep(550)
@@ -722,10 +732,11 @@ test('a websocket client that disconnects during a held reconnect stops the dead
     connectTimeoutMs: 2000,
     netConnect: double.netConnect,
   })
-  const { client } = await rawUpgrade(t, router.port)
+  const { client, waitForClosed } = await rawUpgrade(t, router.port)
   await double.waitForStarts(2)
   assert.equal(hold.heldCount(), 1)
   client.destroy()
+  await waitForClosed()
   await hold.waitForHeldCount(0)
   assert.equal(hold.heldCount(), 0)
   await sleep(550)
