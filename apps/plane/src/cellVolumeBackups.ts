@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
 import { readJson, readJsonOrEmpty } from './admin/context.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   S3RequestError,
   completeMultipartUpload,
@@ -338,7 +338,7 @@ export function registerCellVolumeBackupRoutes(
         )
       }
       assertDestinationEnabled(target)
-      const key = volumeObjectKey(target.dest, row)
+      const key = volumeObjectKey(target.dest, row, new Date(), randomBytes(6).toString('hex'))
       let uploadId: string
       try {
         uploadId = await createMultipartUpload(target.dest, key, deps.backupS3Transport)
@@ -368,68 +368,102 @@ export function registerCellVolumeBackupRoutes(
         }
         if (!captureFinishedAt) captureFinishedAt = now
       }
-      const res = await deps.pool.query(
-        `update plane_volume_backups
-            set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
-                upload_completed_at=null, started_at=coalesce(started_at, now()),
-                declared_bytes=$5, declared_sha256=$6, declared_parts=$7,
-                destination_endpoint=$8, destination_bucket=$9, destination_region=$10,
-                capture_started_at=$11, capture_finished_at=$12, capture_consistency=$13,
-                capture_reported=$14
-          where id=$1 and upload_id is not distinct from $4
-            and status in ('PENDING','RUNNING','UPLOADING')
-          returning id`,
-        [
-          row.id,
-          key,
-          uploadId,
-          row.upload_id ?? null,
-          body.bytes,
-          body.sha256,
-          body.parts,
-          target.dest.endpoint,
-          target.dest.bucket,
-          target.dest.region,
-          captureStartedAt,
-          captureFinishedAt,
-          captureConsistency,
-          captureReported,
-        ]
-      )
-      if (!res.rowCount) {
-        // A concurrent start (or the op ending) won: give our upload back.
-        // The snapshot override names the destination this upload was just
-        // created against — the row's stored snapshot may predate it.
-        await releaseUpload(
-          deps,
-          {
-            ...row,
-            object_key: key,
-            upload_id: uploadId,
-            upload_completed_at: null,
-            destination_endpoint: target.dest.endpoint,
-            destination_bucket: target.dest.bucket,
-            destination_region: target.dest.region,
-          },
-          { clear: false }
-        )
+      // The snapshot names the destination this upload was just created
+      // against — the row's stored snapshot may predate it — so a raced start
+      // can give its own upload back without touching the winner's row.
+      const newUpload = {
+        ...row,
+        object_key: key,
+        upload_id: uploadId,
+        upload_completed_at: null,
+        destination_endpoint: target.dest.endpoint,
+        destination_bucket: target.dest.bucket,
+        destination_region: target.dest.region,
+      }
+      let previous: Row | null = null
+      let replaced = false
+      try {
+        const client = await deps.pool.connect()
+        try {
+          await client.query('begin')
+          // Lock the row and compare the upload identity that was active when
+          // this start was authorized: a concurrent start, completion, abort
+          // or op ending must not be overwritten by a stale start.
+          const { rows: lockedRows } = await client.query(
+            'select * from plane_volume_backups where id=$1 for update',
+            [row.id]
+          )
+          const locked = lockedRows[0] as Row | undefined
+          if (
+            locked &&
+            (locked.upload_id ?? null) === (row.upload_id ?? null) &&
+            (locked.object_key ?? null) === (row.object_key ?? null) &&
+            ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(locked.status))
+          ) {
+            await client.query(
+              `update plane_volume_backups
+                  set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
+                      upload_completed_at=null, upload_verified_id=null, upload_verified_key=null,
+                      started_at=coalesce(started_at, now()),
+                      declared_bytes=$4, declared_sha256=$5, declared_parts=$6,
+                      destination_endpoint=$7, destination_bucket=$8, destination_region=$9,
+                      capture_started_at=$10, capture_finished_at=$11, capture_consistency=$12,
+                      capture_reported=$13
+                where id=$1`,
+              [
+                row.id,
+                key,
+                uploadId,
+                body.bytes,
+                body.sha256,
+                body.parts,
+                target.dest.endpoint,
+                target.dest.bucket,
+                target.dest.region,
+                captureStartedAt,
+                captureFinishedAt,
+                captureConsistency,
+                captureReported,
+              ]
+            )
+            previous = locked
+            await client.query('commit')
+            replaced = true
+          } else {
+            await client.query('rollback')
+          }
+        } catch (error) {
+          await client.query('rollback').catch(() => undefined)
+          throw error
+        } finally {
+          client.release()
+        }
+      } catch (error) {
+        await releaseUpload(deps, newUpload, { clear: false }).catch(() => undefined)
+        throw error
+      }
+      if (!replaced) {
+        await releaseUpload(deps, newUpload, { clear: false })
         throw new OfControlError(
           409,
           'Volume backup start raced with another start',
           'OF_VOLUME_BACKUP_CONFLICT'
         )
       }
-      if (row.upload_id) {
-        // Best effort: an orphaned multipart upload only costs storage until
-        // the bucket lifecycle rule (or a manual abort) clears it.
-        await releaseUpload(deps, row, { clear: false })
+      if (previous?.upload_id) {
+        // Best effort: an orphaned multipart upload or completed object from
+        // the replaced attempt only costs storage until the bucket lifecycle
+        // rule (or a manual abort) clears it. `previous` carries the state
+        // read under the row lock, so a completed-but-unacked old upload is
+        // deleted rather than merely aborted.
+        await releaseUpload(deps, previous, { clear: false })
       }
       await audit(deps, cellId, row, 'backup.volume.upload_start', {
         objectKey: key,
         bytes: body.bytes,
         sha256: body.sha256,
         parts: body.parts,
-        ...(row.upload_id ? { replacedObjectKey: row.object_key } : {}),
+        ...(previous?.upload_id ? { replacedObjectKey: previous.object_key } : {}),
       })
       return c.json({ data: { objectKey: key, partSizeBytes } })
     } catch (error) {
@@ -495,6 +529,17 @@ export function registerCellVolumeBackupRoutes(
         }
       }
       const row = await activeBackup(deps, cellId, opId)
+      const uploadId =
+        typeof row.upload_id === 'string' && row.upload_id.length > 0 ? row.upload_id : null
+      const objectKey =
+        typeof row.object_key === 'string' && row.object_key.length > 0 ? row.object_key : null
+      if (!uploadId || !objectKey) {
+        throw new OfControlError(
+          409,
+          'No open upload for this backup',
+          'OF_VOLUME_BACKUP_NOT_STARTED'
+        )
+      }
       const loadTarget = async () => {
         const loaded = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
         if (!loaded) {
@@ -506,6 +551,48 @@ export function registerCellVolumeBackupRoutes(
         }
         return loaded
       }
+      const staleUpload = (message: string) =>
+        new OfControlError(409, message, 'OF_VOLUME_BACKUP_CONFLICT')
+      const sameActiveUpload = async () => {
+        const { rows } = await deps.pool.query(
+          `select 1 from plane_volume_backups
+            where id=$1 and upload_id=$2 and object_key=$3
+              and status in ('PENDING','RUNNING','UPLOADING')`,
+          [row.id, uploadId, objectKey]
+        )
+        return rows.length > 0
+      }
+      // A mismatch cleanup may delete the object only while the row still
+      // records this attempt as active. Once a replacement start, abort or
+      // DONE ack moved the row on, the old object must be left alone.
+      const activeObjectS3 = (): CompletedObjectS3 => {
+        const base = completedObjectS3(deps)
+        return {
+          headObject: base.headObject,
+          getObjectSha256: base.getObjectSha256,
+          deleteObject: async (dest, key) => {
+            const { rows } = await deps.pool.query(
+              `select 1 from plane_volume_backups
+                where id=$1 and upload_id=$2 and object_key=$3
+                  and status in ('PENDING','RUNNING','UPLOADING')`,
+              [row.id, uploadId, objectKey]
+            )
+            if (rows.length > 0) await base.deleteObject(dest, key)
+          },
+        }
+      }
+      const discardUnreferencedObject = async (dest: S3Destination) => {
+        const { rows } = await deps.pool.query(
+          'select object_key from plane_volume_backups where id=$1',
+          [row.id]
+        )
+        const current = rows[0] as Row | undefined
+        if (!current || current.object_key !== objectKey) {
+          await completedObjectS3(deps)
+            .deleteObject(dest, objectKey)
+            .catch(() => undefined)
+        }
+      }
       if (row.upload_completed_at) {
         if (Number(row.bytes) !== body.bytes || row.sha256 !== body.sha256) {
           throw new OfControlError(
@@ -514,50 +601,56 @@ export function registerCellVolumeBackupRoutes(
             'OF_VOLUME_BACKUP_CONFLICT'
           )
         }
-        if (!row.object_key) {
-          throw new OfControlError(
-            409,
-            'No open upload for this backup',
-            'OF_VOLUME_BACKUP_NOT_STARTED'
-          )
-        }
         const target = await loadTarget()
         // A replay confirms an already-recorded completion, so it is
         // measured again before being confirmed: accepting no new bytes,
         // the read-only re-measurement uses the any-state destination
         // rather than the enabled gate for fresh completions below. A
         // mismatch condemns the object, so the recorded completion is
-        // cleared with it — a later DONE ack must not certify it. A row a
-        // DONE ack finished while this re-hash ran keeps its record.
+        // cleared with it — a later DONE ack must not certify it — but only
+        // while this upload identity is still the one the row records. A
+        // row a DONE ack finished while this re-hash ran keeps its record.
         try {
-          await verifyCompletedObject(
-            target.dest,
-            String(row.object_key),
-            body,
-            completedObjectS3(deps)
-          )
+          await verifyCompletedObject(target.dest, objectKey, body, activeObjectS3())
         } catch (error) {
           if (error instanceof OfControlError && OBJECT_MISMATCH_CODES.has(error.errorCode ?? '')) {
-            await deps.pool.query(
+            const cleared = await deps.pool.query(
               `update plane_volume_backups
-                  set bytes=null, sha256=null, upload_completed_at=null
-                where id=$1 and upload_completed_at is not null
+                  set bytes=null, sha256=null, upload_completed_at=null,
+                      upload_verified_id=null, upload_verified_key=null
+                where id=$1 and upload_id=$2 and object_key=$3
+                  and upload_completed_at is not null
                   and status in ('PENDING','RUNNING','UPLOADING')`,
-              [row.id]
+              [row.id, uploadId, objectKey]
             )
+            if (!cleared.rowCount) {
+              const { rows: currentRows } = await deps.pool.query(
+                'select upload_id, object_key from plane_volume_backups where id=$1',
+                [row.id]
+              )
+              const current = currentRows[0] as Row | undefined
+              if (!current || current.upload_id !== uploadId || current.object_key !== objectKey) {
+                throw staleUpload('Upload was replaced while its completion was being verified')
+              }
+            }
           }
           throw error
         }
-        return c.json({
-          data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 },
-        })
-      }
-      if (!row.upload_id || !row.object_key) {
-        throw new OfControlError(
-          409,
-          'No open upload for this backup',
-          'OF_VOLUME_BACKUP_NOT_STARTED'
+        const confirmed = await deps.pool.query(
+          `update plane_volume_backups
+              set upload_verified_id=upload_id, upload_verified_key=object_key
+            where id=$1 and upload_id=$2 and object_key=$3
+              and upload_completed_at is not null
+              and status in ('PENDING','RUNNING','UPLOADING')
+            returning id`,
+          [row.id, uploadId, objectKey]
         )
+        if (!confirmed.rowCount) {
+          throw staleUpload('Upload was replaced while its completion was being replayed')
+        }
+        return c.json({
+          data: { objectKey, bytes: body.bytes, sha256: body.sha256 },
+        })
       }
       const target = await loadTarget()
       assertDestinationEnabled(target)
@@ -580,8 +673,8 @@ export function registerCellVolumeBackupRoutes(
       try {
         await completeMultipartUpload(
           target.dest,
-          String(row.object_key),
-          String(row.upload_id),
+          objectKey,
+          uploadId,
           body.parts,
           deps.backupS3Transport
         )
@@ -592,23 +685,59 @@ export function registerCellVolumeBackupRoutes(
         // object; a missing object fails the HEAD below as a retryable error.
         if (!isNoSuchUpload(error)) throw s3Failure(error)
       }
-      await verifyCompletedObject(
-        target.dest,
-        String(row.object_key),
-        body,
-        completedObjectS3(deps)
+      if (!(await sameActiveUpload())) {
+        // A stale completion must not measure, condemn or record anything for
+        // the upload that replaced it; only an unreferenced attempt object is
+        // safe to discard.
+        await discardUnreferencedObject(target.dest)
+        throw staleUpload('Upload was replaced before its completion was recorded')
+      }
+      await verifyCompletedObject(target.dest, objectKey, body, activeObjectS3())
+      const recorded = await deps.pool.query(
+        `update plane_volume_backups
+            set bytes=$4, sha256=$5, upload_completed_at=now(),
+                upload_verified_id=upload_id, upload_verified_key=object_key
+          where id=$1 and upload_id=$2 and object_key=$3
+            and upload_completed_at is null
+            and status in ('PENDING','RUNNING','UPLOADING')
+          returning id`,
+        [row.id, uploadId, objectKey, body.bytes, body.sha256]
       )
-      await deps.pool.query(
-        `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()
-          where id=$1 and upload_completed_at is null`,
-        [row.id, body.bytes, body.sha256]
-      )
+      if (!recorded.rowCount) {
+        const { rows: currentRows } = await deps.pool.query(
+          `select upload_id, object_key, upload_completed_at, bytes, sha256, status
+             from plane_volume_backups where id=$1`,
+          [row.id]
+        )
+        const current = currentRows[0] as Row | undefined
+        const sameActiveIdentity =
+          !!current &&
+          current.upload_id === uploadId &&
+          current.object_key === objectKey &&
+          ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(current.status))
+        if (
+          current &&
+          current.object_key === objectKey &&
+          current.upload_completed_at != null &&
+          Number(current.bytes) === body.bytes &&
+          current.sha256 === body.sha256 &&
+          (sameActiveIdentity || String(current.status) === 'DONE')
+        ) {
+          // A concurrent completion of this same attempt won the write; the
+          // verified object and recorded metadata are identical.
+          return c.json({
+            data: { objectKey, bytes: body.bytes, sha256: body.sha256 },
+          })
+        }
+        await discardUnreferencedObject(target.dest)
+        throw staleUpload('Upload was replaced before its completion was recorded')
+      }
       await audit(deps, cellId, row, 'backup.volume.upload_complete', {
         bytes: body.bytes,
         sha256: body.sha256,
         parts: body.parts.length,
       })
-      return c.json({ data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 } })
+      return c.json({ data: { objectKey, bytes: body.bytes, sha256: body.sha256 } })
     } catch (error) {
       return errorResponse(c, error)
     }
@@ -623,21 +752,33 @@ export function registerCellVolumeBackupRoutes(
       const opId = bad(opIdShape, c.req.param('opId')) as string
       const body = bad(abortInput, await readJsonOrEmpty(c)) as z.output<typeof abortInput>
       const row = await activeBackup(deps, cellId, opId)
-      if (row.upload_id) {
-        const released = await releaseUpload(deps, row)
-        await deps.pool.query(
-          `update plane_volume_backups
-              set status='RUNNING', object_key=null, bytes=null, sha256=null,
-                  upload_completed_at=null
-            where id=$1 and upload_id is null and status in ('PENDING','RUNNING','UPLOADING')`,
-          [row.id]
-        )
+      if (row.upload_id && row.object_key) {
+        const uploadId = String(row.upload_id)
+        const objectKey = String(row.object_key)
+        const released = await releaseUpload(deps, row, { clear: false })
+        if (released) {
+          const cleared = await deps.pool.query(
+            `update plane_volume_backups
+                set status='RUNNING', upload_id=null, object_key=null, bytes=null, sha256=null,
+                    upload_completed_at=null, upload_verified_id=null, upload_verified_key=null
+              where id=$1 and upload_id=$2 and object_key=$3
+                and status in ('PENDING','RUNNING','UPLOADING')`,
+            [row.id, uploadId, objectKey]
+          )
+          if (!cleared.rowCount) {
+            throw new OfControlError(
+              409,
+              'Upload was replaced before it could be aborted',
+              'OF_VOLUME_BACKUP_CONFLICT'
+            )
+          }
+        }
         await audit(
           deps,
           cellId,
           row,
           'backup.volume.upload_abort',
-          { objectKey: row.object_key, released, ...(body.error ? { error: body.error } : {}) },
+          { objectKey, released, ...(body.error ? { error: body.error } : {}) },
           'failed'
         )
       }
@@ -695,13 +836,21 @@ export async function verifyVolumeBackupDone(
   ref: VolumeBackupDoneRef
 ): Promise<boolean> {
   const { rows } = await tx.query(
-    `select bytes, sha256, upload_completed_at, status from plane_volume_backups
+    `select bytes, sha256, upload_completed_at, upload_id, object_key,
+            upload_verified_id, upload_verified_key, status
+       from plane_volume_backups
       where op_id=$1 for update`,
     [opId]
   )
   const row = rows[0] as Row | undefined
   return (
     !!row &&
+    typeof row.upload_id === 'string' &&
+    row.upload_id.length > 0 &&
+    typeof row.object_key === 'string' &&
+    row.object_key.length > 0 &&
+    row.upload_verified_id === row.upload_id &&
+    row.upload_verified_key === row.object_key &&
     !!row.upload_completed_at &&
     ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(row.status)) &&
     Number(row.bytes) === ref.bytes &&
@@ -723,9 +872,10 @@ export async function applyVolumeBackupAck(
 ): Promise<Row | null> {
   if (status === 'DONE' && ref) {
     const reportedCapture = ref.capture && captureEvidenceValid(ref.capture) ? ref.capture : null
-    await tx.query(
+    const finalized = await tx.query(
       `update plane_volume_backups
-          set status='DONE', stopped_container=$2, finished_at=now(), upload_id=null, error=null,
+          set status='DONE', stopped_container=$2, finished_at=now(), upload_id=null,
+              upload_verified_id=null, upload_verified_key=null, error=null,
               capture_started_at=case when $3::boolean then $4::timestamptz else capture_started_at end,
               capture_finished_at=case when $3::boolean then $5::timestamptz else capture_finished_at end,
               capture_consistency=case
@@ -734,7 +884,10 @@ export async function applyVolumeBackupAck(
                 else capture_consistency
               end,
               capture_reported=case when $3::boolean then true else capture_reported end
-        where op_id=$1 and status in ('PENDING','RUNNING','UPLOADING')`,
+        where op_id=$1 and upload_id is not null and object_key is not null
+          and upload_verified_id=upload_id and upload_verified_key=object_key
+          and upload_completed_at is not null
+          and status in ('PENDING','RUNNING','UPLOADING')`,
       [
         opId,
         ref.stoppedContainer,
@@ -745,6 +898,13 @@ export async function applyVolumeBackupAck(
         ref.stoppedContainer ? 'offline' : 'crash-consistent',
       ]
     )
+    if (!finalized.rowCount) {
+      throw new OfControlError(
+        409,
+        'Volume backup changed during acknowledgement',
+        'OF_VOLUME_BACKUP_CONFLICT'
+      )
+    }
     return null
   }
   const { rows } = await tx.query(
