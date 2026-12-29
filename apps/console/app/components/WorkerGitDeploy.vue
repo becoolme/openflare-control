@@ -32,6 +32,7 @@ const props = defineProps<{
   unavailable: boolean
   error: string | null
   errorCode?: string | null
+  errorStatus?: number | null
   pending: boolean
   editing: boolean
 }>()
@@ -52,7 +53,7 @@ const emit = defineEmits<{
   cancel: []
   save: []
   disconnect: []
-  unbind: []
+  unbind: [revision: string]
   reconnect: []
   redeploy: []
   cancelJob: []
@@ -182,9 +183,20 @@ const canDisconnect = computed(() => props.binding?.status === 'ACTIVE')
  * confirmation must not lie in wait for the next binding. */
 const confirmDisconnect = ref(false)
 const confirmUnbind = ref(false)
-function unbind() {
+/* The revision is captured when Unbind opens the confirmation. Once the
+ * server rejects it with 412, the refreshed binding supplies the next
+ * captured revision while the confirmation stays open on the new data. */
+const unbindRevision = ref('')
+function armUnbind() {
+  unbindRevision.value = props.binding?.revision ?? ''
+  confirmUnbind.value = true
+}
+function cancelUnbind() {
   confirmUnbind.value = false
-  emit('unbind')
+  unbindRevision.value = ''
+}
+function unbind() {
+  emit('unbind', unbindRevision.value)
 }
 /* Arming swaps the Disconnect button for the confirm bar, destroying the
  * focused element: move focus onto the confirm button, and back onto the
@@ -202,16 +214,32 @@ async function cancelDisconnect() {
   disconnectGroup.value?.querySelector<HTMLElement>('[data-test="git-disconnect"]')?.focus()
 }
 watch(
-  () =>
-    [
-      props.binding?.bindingId,
-      props.binding?.status,
-      props.binding?.repository,
-      props.binding?.branch,
-    ] as const,
+  () => props.binding?.bindingId,
   () => {
     confirmUnbind.value = false
+    unbindRevision.value = ''
+  }
+)
+watch(
+  () => [props.binding?.status, props.binding?.repository, props.binding?.branch] as const,
+  () => {
     confirmDisconnect.value = false
+    if (!props.binding || props.binding.status !== 'DISABLED') {
+      confirmUnbind.value = false
+      unbindRevision.value = ''
+    }
+  }
+)
+watch(
+  () => props.errorStatus,
+  (status) => {
+    if (status !== 412 || !confirmUnbind.value) return
+    if (props.binding?.status === 'DISABLED' && props.binding.revision) {
+      unbindRevision.value = props.binding.revision
+    } else {
+      confirmUnbind.value = false
+      unbindRevision.value = ''
+    }
   }
 )
 /* Entering or leaving the edit form disarms too: a form Cancel/Save must
@@ -454,7 +482,7 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           variant="secondary"
           data-test="git-unbind"
           :disabled="pending"
-          @click="confirmUnbind = true"
+          @click="armUnbind"
           >{{ t('workerGitDeploy.unbind') }}</UiButton
         >
         <template v-else>
@@ -470,13 +498,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
             @click="unbind"
             >{{ t('workerGitDeploy.unbind') }}</UiButton
           >
-          <UiButton
-            size="sm"
-            variant="secondary"
-            :disabled="pending"
-            @click="confirmUnbind = false"
-            >{{ t('common.cancel') }}</UiButton
-          >
+          <UiButton size="sm" variant="secondary" :disabled="pending" @click="cancelUnbind">{{
+            t('common.cancel')
+          }}</UiButton>
         </template>
       </template>
       <UiButton

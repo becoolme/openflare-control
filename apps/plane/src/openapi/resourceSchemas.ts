@@ -420,6 +420,11 @@ export const WorkerGitBinding = named(
   'WorkerGitBinding',
   z.looseObject({
     hasBuildEnvironment: z.boolean().optional(),
+    revision: z
+      .string()
+      .describe(
+        'Opaque revision covering the repository settings, status and build environment; pass it in If-Match when removing the binding.'
+      ),
     bindingId: z.string(),
     provider: z.enum(GIT_PROVIDER_IDS),
     installationId: z.string().nullable(),

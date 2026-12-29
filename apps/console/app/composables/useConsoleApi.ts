@@ -131,6 +131,8 @@ export interface GitConnectionPatchInput {
 
 export interface GitRepositoryBindingInfo {
   hasBuildEnvironment?: boolean
+  /** Opaque revision for removal confirmation (If-Match). */
+  revision: string
   bindingId: string
   provider?: GitProviderId
   /** GitHub bindings only; null for forge bindings. */
@@ -1117,10 +1119,10 @@ export function apiGitBinding(cell: string, teamId: string, name: string) {
   )
 }
 
-export function apiUnbindWorkerGit(cell: string, teamId: string, name: string, bindingId: string) {
+export function apiUnbindWorkerGit(cell: string, teamId: string, name: string, revision: string) {
   return consoleApi<{ deleted: boolean }>(`${workerGitDeployPath(cell, teamId, name)}/binding`, {
     method: 'DELETE',
-    headers: { 'If-Match': bindingId },
+    headers: { 'If-Match': '"' + revision + '"' },
   })
 }
 

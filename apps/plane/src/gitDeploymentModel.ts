@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { OfControlError } from 'openflare-control'
 import type { GitProviderId } from './gitProviders/types.js'
 
@@ -139,6 +139,8 @@ export interface GitInstallationDto {
 
 export interface GitRepositoryBindingDto {
   hasBuildEnvironment?: boolean
+  /** Opaque revision covering repository, status and build environment. */
+  revision: string
   bindingId: string
   provider: GitProviderId
   /** GitHub App installation (GitHub rows only). */
@@ -290,12 +292,45 @@ export function mapGitInstallation(row: SqlRow): GitInstallationDto {
   }
 }
 
+/**
+ * Opaque revision of the complete binding state that matters to destructive
+ * edits: repository identity, target, status and the sealed build environment.
+ * Every binding PUT and build-environment PUT changes it, so a confirmation
+ * captured before either write is rejected instead of deleting newer state.
+ */
+export function gitRepositoryBindingRevision(row: SqlRow): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        text(row.binding_id),
+        providerValue(row.provider),
+        nullableText(row.installation_id),
+        nullableText(row.connection_id),
+        text(row.target_type),
+        nullableText(row.worker_id),
+        nullableText(row.container_id),
+        text(row.repo_owner),
+        text(row.repo_name),
+        text(row.branch),
+        text(row.root_directory),
+        Array.isArray(row.watch_paths) ? row.watch_paths.map(String) : [],
+        nullableText(row.install_command),
+        nullableText(row.build_command),
+        text(row.status),
+        nullableText(row.build_env_revision),
+        nullableText(row.build_environment),
+      ])
+    )
+    .digest('hex')
+}
+
 export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
   const owner = text(row.repo_owner)
   const name = text(row.repo_name)
   const target = mapGitTarget(row)
   return {
     ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
+    revision: gitRepositoryBindingRevision(row),
     bindingId: text(row.binding_id),
     provider: providerValue(row.provider),
     installationId: nullableText(row.installation_id),

@@ -2713,6 +2713,7 @@ export type WorkerBinding =
 
 export type WorkerGitBinding = {
   hasBuildEnvironment?: boolean
+  revision: string
   bindingId: string
   provider: 'github' | 'gitlab' | 'gitea'
   installationId: string | null

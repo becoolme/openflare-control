@@ -4,7 +4,8 @@ import { computed, ref } from 'vue'
 const fetchMock = vi.fn()
 vi.stubGlobal('$fetch', fetchMock)
 
-const { consoleApi, waitForOp, OpOutcomeUnknownError } = await import('~/composables/useConsoleApi')
+const { consoleApi, apiUnbindWorkerGit, waitForOp, OpOutcomeUnknownError } =
+  await import('~/composables/useConsoleApi')
 
 describe('consoleApi request headers', () => {
   beforeEach(() => {
@@ -18,6 +19,14 @@ describe('consoleApi request headers', () => {
       const headers = fetchMock.mock.calls.at(-1)?.[1]?.headers as Headers
       expect(headers.get('x-openflare-console-request')).toBe('1')
     }
+  })
+
+  it('sends the captured binding revision as a quoted If-Match on unbind', async () => {
+    await apiUnbindWorkerGit('cell-1', 'team-1', 'worker-1', 'rev/1')
+    const [path, init] = fetchMock.mock.calls.at(-1) as [string, Record<string, unknown>]
+    expect(path).toBe('/api/v1/cells/cell-1/teams/team-1/workers/worker-1/git-deploy/binding')
+    expect(init.method).toBe('DELETE')
+    expect((init.headers as Headers).get('If-Match')).toBe('"rev/1"')
   })
 
   it('leaves GET and HEAD exempt while preserving caller headers', async () => {

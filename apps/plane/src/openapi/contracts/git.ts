@@ -755,7 +755,7 @@ export const gitContracts: Record<string, OperationContract> = {
   [`DELETE ${W}/git-deploy/binding`]: {
     summary: 'Remove a paused Worker repository binding',
     description:
-      'Pass the binding ID in If-Match. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.',
+      'Pass the binding `revision` in If-Match; a stale revision is rejected with 412 so a confirmation cannot delete a binding whose repository, status or build environment changed after it was captured. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.',
     response: z.object({ deleted: z.boolean() }),
   },
   [`PUT ${W}/git-deploy/binding`]: {

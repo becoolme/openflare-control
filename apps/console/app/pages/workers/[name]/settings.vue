@@ -170,18 +170,20 @@ async function saveGitBinding() {
   }
 }
 
-async function unbindGit() {
+async function unbindGit(revision: string) {
   const current = worker.value
   const binding = git.binding.value
   if (!current || binding?.status !== 'DISABLED') return
   gitError.value = null
   gitActionError.value = null
   const done = await action.run(() =>
-    apiUnbindWorkerGit(activeCell.value, current.teamId, current.name, binding.bindingId)
+    apiUnbindWorkerGit(activeCell.value, current.teamId, current.name, revision)
   )
-  if (done === undefined) gitActionError.value = action.errorDetail.value
-  else gitEditing.value = false
+  if (done !== undefined) gitEditing.value = false
+  // Refresh before publishing the error so a 412 updates the confirmation's
+  // captured revision and visible binding data together.
   await git.refresh()
+  if (done === undefined) gitActionError.value = action.errorDetail.value
 }
 
 async function setGitBindingStatus(status: 'ACTIVE' | 'DISABLED') {
@@ -277,6 +279,7 @@ const gitInlineError = computed(
       :unavailable="git.unavailable.value"
       :error="gitInlineError"
       :error-code="gitActionError?.code ?? null"
+      :error-status="gitActionError?.status ?? null"
       :pending="action.pending.value"
       :editing="gitEditing"
       @edit="startGitEdit"
