@@ -1,5 +1,56 @@
 # Changelog
 
+## 2026-12-29 — 0.21.0: TCP Workers, shared object storage, standby plane and form cleanup
+
+0.21.0 carries 30 reviewed changes since 0.20.0. The headline changes:
+
+- **Inbound TCP for Workers.** A new labs feature, `tcpIngress`, lets a team attach public TCP ports with a CIDR allow-list to a Worker that exports `connect()`. It is off by default and needs a cell installed with a TCP port range (#2573).
+- **Shared object storage for the plane.** With `PLANE_OBJECT_STORE=s3`, bundles, assets, Browser Run artifacts, D1 transfer files and container uploads live in one S3-compatible bucket, so plane replicas that share a database also share files (#2567, #2570).
+- **Warm standby for the control plane.** `scripts/control-plane-standby.sh` ships WAL to a standby machine and promotes it after the primary is fenced. The plane drops connections to a demoted primary and serves `/readyz` only on a writable one (#2544, #2555).
+- **Outgoing mail through Cloudflare.** Mail can go through the Cloudflare Email Sending API as well as SMTP, chosen in **Settings → System settings → Outgoing mail** or with `PLANE_EMAIL_PROVIDER` (#2576).
+- **Console forms.** System settings are split into tabs, forms across the console use shared field, grid and action components, and the UI crawl now checks zh-CN text, focus rings and the 768px layout (#2572, #2574, #2575, #2577).
+
+The pinned Runtime moves to OpenFlare `550935ef` (becoolme/openflare#1449), which adds TCP ingress for Workers and `OF_TLS_EXTRA_CA_FILE` (becoolme/openflare#1447). Read the upgrade notes first.
+
+### Upgrade notes
+
+- **Pinned Runtime bump** (#2573). The contract now points at OpenFlare `550935ef5056a1b206a9964635db54f7ce93e80d`. Deployments that pin the runtime by revision must move together with this release.
+- **Upgrade the plane first.** This release adds additive database changes: the `plane_worker_tcp_routes` table, `plane_cell_ops.upgrade_request_id` (#2534) and the volume backup upload identity columns (#2563). Upgrade the management plane before remote node updaters and the backup runner. The all-in-one updater already applies this order.
+- **Nodes whose updater runs v0.20.0** (#2565). That updater rejects the empty release digest template the node compose file passes, so every plane-driven node upgrade fails in `preflight`. Set `OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE` once in the node env file and recreate only the updater, as `docs/upgrades.md` shows. Updaters from this release treat an empty value as unset.
+- **Traefik has its own rollout stage** (#2546). Upgrades recreate Traefik in a separate `ingress` stage, so tenant ingress no longer goes down for the whole runtime-chain recreate.
+- **Removing a Git binding needs its revision** (#2557). `DELETE` on a Worker Git binding now requires the binding `revision` in `If-Match` and answers `412` when it is stale. API clients that remove bindings must read the binding first.
+- **Node upgrade guard** (#2561). `POST /api/v1/cells/{cellId}/upgrade` refuses new upgrades on `LOST` cells and accepts an optional `ifStatus` precondition.
+- **TCP ingress is opt-in per cell** (#2573). Install or reinstall a cell with `--tcp-ingress-ports MIN-MAX` (`OPENFLARE_TCP_INGRESS_PORTS`) to start the `worker-tcp-ingress` service, then turn on the `tcpIngress` labs feature.
+- **Private plane CA on worker nodes** (#2569). `install-node.sh --plane-ca <file>` trusts a private CA for the plane's internal API in addition to the bundled public roots.
+- **Signed snapshot lifetime** (#2543). `PLANE_SNAPSHOT_TTL_MS` sets the lifetime of signed cell snapshots; the renewal sweep interval is validated against it.
+
+### Plane
+
+- Opt-in S3-compatible object store for bundles, assets, run artifacts, D1 transfer files and container uploads (#2567, #2570).
+- Recover from a Postgres primary switch and add `/readyz` (#2544).
+- Outgoing mail through the Cloudflare Email Sending API (#2576).
+- Volume backup uploads are fenced to the active attempt and each attempt gets its own object key (#2563).
+- Node upgrade requests replay by cell and request key; paused Git bindings can be removed while keeping deployment history (#2534).
+- Log reads seek the time indexes instead of scanning the day (#2545).
+- Backup destination fixtures are isolated by schema (#2560).
+
+### Console
+
+- Edge security moves to its own **Security** navigation group with one page per tool, and the rule editor is rebuilt into labelled sections (#2556).
+- Tabbed system settings and shared form layout components across the console (#2575).
+- Translated system settings and notification event copy (#2572).
+- Text spacing, insets and page gutters fixed on the pages the UI crawl flagged (#2574); the crawl now covers zh-CN, focus rings, 768px and screenshot diffs (#2577).
+- Host CPU, memory and disk sizes beside usage (#2553); the log list no longer waits for the volume chart (#2566) and the detail panel opens from loaded rows (#2554).
+- Smaller fixes: worker id badge (#2568), secret boxes without the accent stripe (#2564), all provider bindings in the Git removal dialog (#2562).
+
+### Operations
+
+- Warm standby for the control plane via WAL shipping, with a drill and `docs/control-plane-redundancy.md` (#2555).
+- `install-node.sh --plane-ca` (#2569) and `--tcp-ingress-ports` (#2573).
+- The postgres:18 template manifest digest is refreshed (#2537).
+- Held-reconnect cleanup and timing in the cell router tests are stabilised (#2559).
+- Multi-edge custom-domain certificates design note (#2558).
+
 ## 2026-12-28 — 0.20.0: lost-cell recovery, remote node upgrades, extensions and disk safety
 
 0.20.0 carries 99 reviewed changes since 0.19.5. The headline changes:
