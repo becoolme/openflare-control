@@ -631,26 +631,16 @@ function onPaletteKeydown(event: KeyboardEvent) {
           @keydown="onPaletteKeydown"
           @focusin="onPaletteFocusIn"
         >
-          <input
-            ref="paletteInput"
-            v-model="paletteQuery"
-            type="text"
-            :placeholder="t('palette.placeholder')"
-            :aria-label="t('common.search')"
-            style="
-              width: 100%;
-              padding: 14px 16px;
-              background: none;
-              border: none;
-              border-bottom: 1px solid var(--b1);
-              outline: none;
-              color: inherit;
-              font: inherit;
-              font-size: 14px;
-              box-sizing: border-box;
-            "
-            @keydown.enter="onPaletteEnter"
-          />
+          <div class="pal-search">
+            <input
+              ref="paletteInput"
+              v-model="paletteQuery"
+              type="text"
+              :placeholder="t('palette.placeholder')"
+              :aria-label="t('common.search')"
+              @keydown.enter="onPaletteEnter"
+            />
+          </div>
           <div style="max-height: 360px; overflow-y: auto; padding: 6px">
             <div
               v-for="group in paletteGroups"
@@ -731,6 +721,18 @@ function onPaletteKeydown(event: KeyboardEvent) {
   .acct-login {
     display: none;
   }
+}
+/* The search field sits in a padded header, like any other field, so its
+   border and focus ring keep clear of the dialog edge. */
+.pal-search {
+  padding: 10px;
+  border-bottom: 1px solid var(--b1);
+}
+.pal-search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
 }
 .pal-item,
 .pal-item:visited {

@@ -536,13 +536,13 @@ function inviteRoleLabel(invite: InviteInfo) {
 </script>
 
 <template>
-  <section class="pnl">
-    <div class="pnl-h">
+  <div class="wrap users-page">
+    <div class="pg-head">
       <div>
-        <h2 class="pnl-t">{{ t('users.title') }}</h2>
-        <p class="pnl-sub">{{ t('users.subtitle') }}</p>
+        <h1 class="users-title">{{ t('users.title') }}</h1>
+        <p class="users-sub">{{ t('users.subtitle') }}</p>
       </div>
-      <div class="pnl-acts">
+      <div>
         <UiButton variant="primary" data-test="create-invite" @click="openInviteDialog">{{
           t('users.invites.create')
         }}</UiButton>
@@ -1034,10 +1034,26 @@ function inviteRoleLabel(invite: InviteInfo) {
       @pick="pickRowAction"
       @close="rowMenu.open = false"
     />
-  </section>
+  </div>
 </template>
 
 <style scoped>
+.users-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.users-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.users-sub {
+  margin: 6px 0 0;
+  color: var(--t3);
+  font-size: 13.5px;
+}
 .users-section {
   margin-top: 22px;
   /* Flex item of .pnl: allow shrinking below the wide tables' min-content so

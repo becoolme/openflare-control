@@ -91,13 +91,11 @@ const rows = computed<ExtensionRow[]>(() => {
 
 const updaterAvailable = computed(() => updaterError.value === null)
 const registryAvailable = computed(() => registryError.value === null)
-const jobActive = computed(
-  () => job.value?.status === 'QUEUED' || job.value?.status === 'RUNNING'
-)
+const jobActive = computed(() => job.value?.status === 'QUEUED' || job.value?.status === 'RUNNING')
 const jobStatusLabel = (status: string) =>
   JOB_STATUS_KEYS[status] ? t(JOB_STATUS_KEYS[status]) : status
 const jobActionLabel = (action?: string) =>
-  action && JOB_ACTION_KEYS[action] ? t(JOB_ACTION_KEYS[action]) : action ?? ''
+  action && JOB_ACTION_KEYS[action] ? t(JOB_ACTION_KEYS[action]) : (action ?? '')
 const jobTone = computed(() => {
   if (jobActive.value) return 'info' as const
   if (job.value?.status === 'SUCCEEDED') return 'ok' as const
@@ -164,7 +162,9 @@ const removePurge = ref(false)
 function extensionStateKey(row: ExtensionRow): string {
   if (!updaterAvailable.value) return 'extensionsAdmin.state.unknown'
   if (!registryAvailable.value) {
-    return row.install ? 'extensionsAdmin.state.installedRegistrationUnknown' : 'extensionsAdmin.state.unknown'
+    return row.install
+      ? 'extensionsAdmin.state.installedRegistrationUnknown'
+      : 'extensionsAdmin.state.unknown'
   }
   if (row.install && !row.registration) return 'extensionsAdmin.state.installedUnregistered'
   if (!row.install && row.registration) return 'extensionsAdmin.state.registeredUninstalled'
@@ -467,11 +467,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page">
+  <div class="wrap page">
     <header class="page-head">
       <div>
         <h1>{{ t('extensionsAdmin.title') }}</h1>
-        <p class="sub">{{ t('extensionsAdmin.subtitle') }}</p>
+        <p class="page-sub">{{ t('extensionsAdmin.subtitle') }}</p>
       </div>
       <UiButton
         variant="primary"
@@ -603,7 +603,9 @@ onBeforeUnmount(() => {
                     {{ t('extensionsAdmin.installedVersionLabel') }}
                     <span class="mono">{{ row.install.version ?? '—' }}</span>
                   </div>
-                  <div class="meta mono digest" :title="row.install.image">{{ row.install.image }}</div>
+                  <div class="meta mono digest" :title="row.install.image">{{
+                    row.install.image
+                  }}</div>
                   <div class="meta">
                     {{ t('extensionsAdmin.scopesLabel') }}
                     <span class="mono">{{ row.install.scopes.join(', ') }}</span>
@@ -915,10 +917,22 @@ onBeforeUnmount(() => {
         <span>{{ t('extensionsAdmin.purge') }}</span>
       </label>
     </ConfirmDeleteDialog>
-  </main>
+  </div>
 </template>
 
 <style scoped>
+/* Same page title as the other console pages (e.g. Workers). */
+.page-head h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.page-sub {
+  margin: 6px 0 0;
+  color: var(--t3);
+  font-size: 13.5px;
+}
 .page {
   display: flex;
   flex-direction: column;

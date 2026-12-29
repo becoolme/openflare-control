@@ -171,10 +171,7 @@ function featureName(id: string): string {
 }
 
 function extensionFeatureName(feature: AdminFeature): string {
-  return (
-    localizedExtensionText(feature.extension?.name) ||
-    featureName(feature.id)
-  )
+  return localizedExtensionText(feature.extension?.name) || featureName(feature.id)
 }
 
 function extensionFeatureDescription(feature: AdminFeature): string {
@@ -444,13 +441,13 @@ const impactCountEntries = computed(() => {
 </script>
 
 <template>
-  <section class="pnl features-page">
-    <div class="pnl-h">
+  <div class="wrap features-page">
+    <div class="pg-head">
       <div>
-        <h2 class="pnl-t">{{ t('featuresSettings.title') }}</h2>
-        <p class="pnl-sub">{{ t('featuresSettings.subtitle') }}</p>
+        <h1 class="features-title">{{ t('featuresSettings.title') }}</h1>
+        <p class="features-sub">{{ t('featuresSettings.subtitle') }}</p>
       </div>
-      <div v-if="canManage" class="pnl-acts">
+      <div v-if="canManage">
         <UiButton
           variant="secondary"
           data-test="refresh-features"
@@ -574,7 +571,9 @@ const impactCountEntries = computed(() => {
                   class="feature-switch"
                   role="switch"
                   :aria-checked="feature.status === 'on'"
-                  :aria-label="t('featuresSettings.switch', { name: extensionFeatureName(feature) })"
+                  :aria-label="
+                    t('featuresSettings.switch', { name: extensionFeatureName(feature) })
+                  "
                   :disabled="!canSwitch(feature)"
                   :data-test="`switch-feature-${feature.id}`"
                   @click="toggleFeature(feature)"
@@ -642,7 +641,7 @@ const impactCountEntries = computed(() => {
         </div>
       </div>
     </UiDialog>
-  </section>
+  </div>
 </template>
 
 <style scoped>
@@ -650,6 +649,19 @@ const impactCountEntries = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.features-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.features-sub {
+  margin: 6px 0 0;
+  color: var(--t3);
+  font-size: 13.5px;
 }
 
 .features-denied {
@@ -665,9 +677,14 @@ const impactCountEntries = computed(() => {
 
 .features-denied p,
 .feature-section-head p,
-.feature-description,
-.feature-empty {
+.feature-description {
   margin: 6px 0 0;
+}
+
+/* The section card has no padding of its own: pad the empty line like a row. */
+.feature-empty {
+  margin: 0;
+  padding: 14px 18px;
 }
 
 .features-error {

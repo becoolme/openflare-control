@@ -239,6 +239,12 @@ details.card > summary {
 details.card > summary {
   list-style: none;
 }
+/* A <details> lays out everything after its summary as one anonymous block,
+   so the .pnl flex gap only separates the summary from that block. Space the
+   content children the same way by hand. */
+details.pnl > :not(summary) + * {
+  margin-top: 14px;
+}
 details.card > summary::-webkit-details-marker {
   display: none;
 }
