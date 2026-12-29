@@ -80,6 +80,7 @@ const REPEATED_LABEL_EXCEPTIONS = new Map<string, string>([
   ['versionLabel.active', 'the version currently serving traffic, not an account state'],
   ['ops.title', 'operations console, not a list of operations'],
   ['audit.action', 'audit event verb, not a UI operation column'],
+  ['runtimeSettings.field.smtp.from', 'mail sender address, not a range start'],
   ['workerLabels.valuePlaceholder', 'sample label value, not the risk level'],
 ])
 
@@ -113,6 +114,7 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'edge.agent',
   'hosts.cpu',
   'topbar.kind.worker',
+  'runtimeSettings.metricBucket.worker',
   'users.invites.roleTeam',
   'workers.title',
   'workers.metric.workers',

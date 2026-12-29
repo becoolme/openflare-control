@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import {
+  RATIO_UNIT,
+  settingFieldLabel,
+  settingFieldUnit,
+  settingGroupTitle,
+  settingOptionLabel,
+} from '~/utils/serverCopy'
 
 type Value = string | boolean | number
 interface Field {
@@ -42,13 +49,8 @@ function select(id: string) {
 }
 const retentionChange = computed(() => ['retention', 'metrics'].includes(active.value))
 
-function fieldUnit(field: Field): string {
-  const match = field.label.match(/\s*\(([^()]+)\)\s*$/)
-  return match?.[1] ?? ''
-}
-function fieldLabel(field: Field): string {
-  return fieldUnit(field) ? field.label.replace(/\s*\([^()]+\)\s*$/, '') : field.label
-}
+const fieldUnit = (field: Field) => settingFieldUnit(t, field)
+const fieldLabel = (field: Field) => settingFieldLabel(t, active.value, field)
 function fieldHelpKey(field: Field): string {
   if (active.value === 'smtp') return `runtimeSettings.help.smtp.${field.key}`
   if (active.value === 'privacy') return `runtimeSettings.help.privacy.${field.key}`
@@ -78,7 +80,7 @@ function fieldRange(field: Field): string {
   return t('runtimeSettings.range', {
     min: field.min,
     max: field.max,
-    unit: unit && unit !== '0–1' ? ` ${unit}` : '',
+    unit: unit && unit !== RATIO_UNIT ? ` ${unit}` : '',
   })
 }
 const settingInputId = (field: Field) => `runtime-setting-${active.value}-${field.key}`
@@ -144,7 +146,7 @@ async function save() {
         :title="dirty ? t('runtimeSettings.saveOrDiscard') : undefined"
         @change="select(($event.target as HTMLSelectElement).value)"
       >
-        <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.title }}</option>
+        <option v-for="g in groups" :key="g.id" :value="g.id">{{ settingGroupTitle(t, g) }}</option>
       </select>
       <span v-if="dirty" class="muted" role="status">{{ t('runtimeSettings.saveOrDiscard') }}</span>
     </div>
@@ -169,7 +171,9 @@ async function save() {
               v-model="draft[f.key]"
               class="inp"
               :aria-describedby="settingDescribedBy(f)"
-              ><option v-for="option in f.options" :key="option">{{ option }}</option></select
+              ><option v-for="option in f.options" :key="option" :value="option">{{
+                settingOptionLabel(t, option)
+              }}</option></select
             >
             <input
               v-else-if="f.kind === 'checkbox'"
