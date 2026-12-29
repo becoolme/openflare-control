@@ -87,7 +87,7 @@ export function attachDbFailoverHandling(
     try {
       onSwitch(error)
     } catch {
-      // Reporting must never break the query path.
+      // ignore: reporting must never break the query path
     }
   }
 
@@ -169,6 +169,7 @@ export async function checkDatabaseReadiness(
     if (outcome === 'timeout') return { ready: false, reason: 'database_timeout' }
     return outcome ? { ready: true } : { ready: false, reason: 'database_in_recovery' }
   } catch {
+    // ignore: any query failure is reported to the caller as database_unreachable
     return { ready: false, reason: 'database_unreachable' }
   } finally {
     clearTimeout(timer)
