@@ -19,6 +19,7 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { resolveSnapshotTiming } from './snapshotTiming.js'
+import { attachDbFailoverHandling } from './dbFailover.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { migrateSecretsCipherToV2 } from './secretCipherMigration.js'
 import { parseCertificateTakeoverDays } from './certificateStore.js'
@@ -230,6 +231,13 @@ const pool = new Pool(dbPoolOptions(requireEnvSecret('DATABASE_URL'), dbPoolConf
 // fails the next query with its own reportable error.
 attachPoolErrorHandler(pool, (error) => {
   logPlaneEvent('error', 'postgres pool idle client error', {
+    details: { error: error instanceof Error ? error.message : String(error) },
+  })
+})
+// After a Postgres primary switch, discard connections opened to the old
+// server (it may still answer, read-only) so new ones reach the new primary.
+attachDbFailoverHandling(pool, (error) => {
+  logPlaneEvent('warn', 'postgres primary switch detected; discarding pooled connections', {
     details: { error: error instanceof Error ? error.message : String(error) },
   })
 })

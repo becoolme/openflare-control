@@ -7,6 +7,7 @@
  * These settings make callers fail fast with a retryable error instead.
  */
 import type { Pool, PoolConfig } from 'pg'
+import { DbFailoverEviction } from './dbFailover.js'
 
 /** Matches the `pg` default, so an unconfigured plane keeps its pool size. */
 export const DEFAULT_DB_POOL_MAX = 10
@@ -86,6 +87,8 @@ export function attachPoolErrorHandler(
   onError: (error: Error) => void
 ): void {
   pool.on('error', (error: Error) => {
+    // Raised on purpose to discard a connection after a primary switch.
+    if (error instanceof DbFailoverEviction) return
     try {
       onError(error)
     } catch (reportError) {

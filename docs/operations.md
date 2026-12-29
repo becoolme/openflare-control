@@ -608,6 +608,42 @@ hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
 retry both. Persistent 503s mean the pool is too small for the load or a
 request is holding a lock for too long.
 
+### Database primary switch and readiness
+
+`DATABASE_URL` should name the database by an address that follows the
+primary (a DNS name, a floating IP or a connection proxy), so that after a
+standby is promoted new connections reach the new primary. Pooled
+connections opened earlier still point at the old server:
+
+- if the old server stopped, its connections break; the plane drops them and
+  opens new ones on the next request;
+- if the old server is still up but read-only (demoted to a standby, or
+  shutting down), the first query that fails with SQLSTATE `25006`
+  (read-only transaction), `57P01`/`57P02`/`57P03` (shutdown, cannot connect
+  now) or a class `08` connection error makes the plane discard every
+  connection opened before it. Idle connections close at once; connections in
+  use close when their request releases them. The plane logs `postgres
+primary switch detected; discarding pooled connections` once per switch.
+
+Requests that were in flight during the switch can fail once;
+retries reach the new primary. No restart is needed.
+
+`GET /readyz` is the readiness probe: unauthenticated, `Cache-Control:
+no-store`, it runs `select pg_is_in_recovery()` with a 2 s timeout and answers
+
+| Status | Body                                           | Meaning                                       |
+| ------ | ---------------------------------------------- | --------------------------------------------- |
+| 200    | `{"ok":true}`                                  | the database is a writable primary            |
+| 503    | `{"ok":false,"reason":"database_in_recovery"}` | the database is a standby (not yet promoted)  |
+| 503    | `{"ok":false,"reason":"database_unreachable"}` | the query failed (server down, network, auth) |
+| 503    | `{"ok":false,"reason":"database_timeout"}`     | no answer within 2 s                          |
+
+`GET /healthz` stays a liveness check and does not query the database: a
+replica that cannot reach the database is alive but not ready. Point a load
+balancer, or a health check in front of several plane replicas, at
+`/readyz`; keep container restarts on `/healthz`, otherwise every replica
+restarts during a database switch.
+
 ## Git deployment runner service
 
 `apps/git-runner` is the pull-model executor for git deployments. It claims
