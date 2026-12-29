@@ -249,8 +249,12 @@ export function releaseImageDigestsUrl(
   if (!RELEASE_TAG_PATTERN.test(tag)) {
     throw new Error(`release image digest evidence cannot be resolved for non-release tag: ${tag}`)
   }
+  // An empty or blank template means "not configured". The node compose
+  // file passes `${OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE:-}` through,
+  // so an unset operator value reaches the container as an empty string.
+  const configured = typeof template === 'string' && template.trim() !== '' ? template : null
   const effective =
-    template ??
+    configured ??
     `https://github.com/${RELEASE_OWNER}/${RELEASE_REPO}/releases/download/{tag}/image-digests.txt`
   if ((effective.match(/\{tag\}/g) ?? []).length !== 1) {
     throw new Error('OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE must contain exactly one {tag}')

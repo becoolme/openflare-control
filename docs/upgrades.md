@@ -107,6 +107,28 @@ result through the op ACK (`DONE` with the new `trainVersion`, or
 pin, it restores the previous pin and recreates the previous release, then
 reports the rollback outcome.
 
+**Nodes whose updater runs v0.20.0.** The v0.20.0 node updater treats the
+empty `OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE` that the node compose
+file passes through as a malformed template, so every API upgrade fails in
+`preflight` with `OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE must contain
+exactly one {tag}` before anything is pulled. Updaters from later releases
+treat an empty value as unset. The updater never recreates its own container,
+so a node installed at v0.20.0 keeps that updater until the operator recreates
+it. On such a node, set the canonical template once in the node env file and
+recreate only the updater before the first plane-driven upgrade:
+
+```sh
+cd /var/lib/openflare-node
+echo 'OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE=https://github.com/becoolme/openflare-control/releases/download/{tag}/image-digests.txt' \
+  | sudo tee -a .env
+sudo docker compose -p "$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env)" --profile update \
+  --project-directory . --env-file .env -f docker-compose.yml up -d --no-deps updater
+```
+
+This keeps signature verification on: the value is the same URL the updater
+uses by default. Re-running `install-node.sh` with a newer
+`OPENFLARE_IMAGE_TAG` also replaces the updater.
+
 ### Version skew gate
 
 The control plane allows cells at its own release or up to one minor release
