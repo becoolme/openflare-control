@@ -79,9 +79,6 @@
     "components/DoUsageMetrics.vue": {
       "raw-error-text": 1
     },
-    "components/EdgeSecurity.vue": {
-      "raw-enum-text": 1
-    },
     "components/GitBuildSettings.vue": {
       "raw-error-text": 2
     },

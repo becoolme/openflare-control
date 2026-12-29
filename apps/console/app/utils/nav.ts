@@ -27,7 +27,11 @@ export interface NavGroup {
   heading?: string
   /** Catalog key for the translated group heading. */
   headingKey?:
-    'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability' | 'nav.group.extensions'
+    | 'nav.group.compute'
+    | 'nav.group.security'
+    | 'nav.group.storage'
+    | 'nav.group.observability'
+    | 'nav.group.extensions'
   items: NavItem[]
 }
 
@@ -43,7 +47,10 @@ export interface Crumb {
  */
 export const CRUMB_LABEL_KEYS: Record<string, string> = {
   security: 'crumbs.security',
-  'edge rules': 'crumbs.edgeRules',
+  firewall: 'crumbs.firewall',
+  'rate limits': 'crumbs.rateLimits',
+  'ip lists': 'crumbs.ipLists',
+  'security events': 'crumbs.securityEvents',
   Services: 'apps.catalog.stack.servicesTitle',
   alarms: 'crumbs.alarms',
   alerts: 'crumbs.alerts',
@@ -112,10 +119,7 @@ export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => stri
 // i18n-ignore: stable metadata only; navigation rendering uses nav.* catalog keys
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
-    items: [
-      { key: 'EdgeRules', label: 'Edge rules', to: '/security' },
-      { key: 'Projects', label: 'Projects', to: '/projects', feature: 'apps' },
-    ],
+    items: [{ key: 'Projects', label: 'Projects', to: '/projects', feature: 'apps' }],
   },
   {
     heading: 'Compute',
@@ -125,6 +129,17 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { key: 'Apps', label: 'Apps', to: '/apps', feature: 'apps' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows', feature: 'workflows' },
       { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', feature: 'browserRun' },
+    ],
+  },
+  {
+    heading: 'Security',
+    headingKey: 'nav.group.security',
+    items: [
+      { key: 'SecurityFirewall', label: 'Firewall rules', to: '/security/firewall' },
+      { key: 'SecurityRateLimits', label: 'Rate limiting', to: '/security/rate-limits' },
+      { key: 'SecurityIpLists', label: 'IP lists', to: '/security/ip-lists' },
+      { key: 'SecurityEvents', label: 'Security events', to: '/security/events' },
+      { key: 'SecurityAnalytics', label: 'Security analytics', to: '/security/analytics' },
     ],
   },
   {

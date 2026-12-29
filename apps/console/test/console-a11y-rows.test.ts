@@ -143,8 +143,8 @@ describe('editable lists use stable row keys', () => {
   it('declares non-index keys for every editable list from the issue', () => {
     expect(src('app/components/ContainerSpecForm.vue')).toContain(':key="rowKey(p)"')
     expect(src('app/components/D1InsertPanel.vue')).toContain(':key="rowKey(row)"')
-    expect(src('app/components/EdgeSecurity.vue')).toContain(':key="rowKey(group)"')
-    expect(src('app/components/EdgeSecurity.vue')).toContain(':key="rowKey(m)"')
+    expect(src('app/components/edge/ConditionGroups.vue')).toContain(':key="rowKey(group)"')
+    expect(src('app/components/edge/ConditionGroups.vue')).toContain(':key="rowKey(m)"')
     expect(src('app/components/GitBuildVariables.vue')).toContain(':key="rowKey(v)"')
     expect(src('app/components/WorkerVersionSettings.vue')).toContain(':key="flagKey(flag, index)"')
     const appNew = src('app/pages/apps/new.vue')
@@ -263,7 +263,7 @@ describe('editable lists use stable row keys', () => {
     )
     const wrapper = mount(EdgeSecurity, {
       attachTo: document.body,
-      props: { team: 'alpha' },
+      props: { team: 'alpha', section: 'firewall' },
       global: { components: { UiButton }, stubs: { UiBadge: true } },
     })
     await flushPromises()

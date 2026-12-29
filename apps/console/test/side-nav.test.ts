@@ -72,12 +72,22 @@ describe('ShellSideNav', () => {
     )
   })
 
-  it('names the edge policy entry Edge rules while keeping its route', () => {
+  it('groups the edge security pages under a Security heading', () => {
     const nav = mountNav()
-    const edge = nav.get('[data-k="EdgeRules"]')
-    expect(edge.text()).toBe('Edge rules')
-    expect(edge.attributes('href')).toBe('/security')
-    expect(nav.find('nav.side > a[data-k="Security"]').exists()).toBe(false)
+    expect(nav.text()).toContain('Security')
+    const links = [
+      ['SecurityFirewall', 'Firewall rules', '/security/firewall'],
+      ['SecurityRateLimits', 'Rate limiting', '/security/rate-limits'],
+      ['SecurityIpLists', 'IP lists', '/security/ip-lists'],
+      ['SecurityEvents', 'Security events', '/security/events'],
+      ['SecurityAnalytics', 'Security analytics', '/security/analytics'],
+    ]
+    for (const [key, label, href] of links) {
+      const item = nav.get(`[data-k="${key}"]`)
+      expect(item.text()).toBe(label)
+      expect(item.attributes('href')).toBe(href)
+    }
+    expect(nav.find('[data-k="EdgeRules"]').exists()).toBe(false)
   })
 
   it('opens the Settings pages in a popover from the Settings row', async () => {
