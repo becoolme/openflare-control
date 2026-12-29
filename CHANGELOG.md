@@ -1,5 +1,77 @@
 # Changelog
 
+## 2026-12-28 — 0.20.0: lost-cell recovery, remote node upgrades, extensions and disk safety
+
+0.20.0 carries 99 reviewed changes since 0.19.5. The headline changes:
+
+- **Lost-cell recovery.** Operators can evacuate a lost cell. Stateless Workers move to another cell, Durable Objects fail over behind a fence, D1 databases are taken over and volume containers are restored.
+- **Remote node upgrades.** The plane upgrades worker nodes that run the opt-in node updater, and refuses new placements on a node more than one release behind.
+- **Extensions.** Extensions install, upgrade and uninstall as hardened Compose services from the console or `ofctl ext`, with scoped credentials and plane-signed console pages.
+- **Disk safety.** Upgrades prune old release images, the installer caps journald, and the plane alerts and notifies operators when host disk usage is high.
+
+The pinned Runtime moves to OpenFlare `61321335` (becoolme/openflare#1427, released as `of-v0.1.23`), which carries workerd `of-20261227-69fd2c2` (upstream `v1.20261223.1`). Read the upgrade notes first.
+
+### Upgrade notes
+
+- **Pinned Runtime bump** (#2501, #2532, #2533). The contract now points at OpenFlare `61321335d235ffc06c0690da4f0d2a6e414535d9`. Deployments that pin the runtime by revision must move together with this release. Tenant compatibility flags are validated against workerd `1.20261223.1`.
+- **Upgrade the plane first** (#2533). This release adds an additive database migration for cell status generations and backup claim attempts. Upgrade the management plane before remote node updaters and the backup runner: an older backup runner cannot complete a job the new plane reclaimed. The all-in-one updater already applies this order.
+- **Old release images are pruned** (#2463). After a healthy upgrade, the updater removes local first-party release images older than the previous release, and repeats the same cleanup once a day. The current and previous releases stay for offline rollback. Pass `ofctl upgrade --keep-images` to skip pruning for one upgrade; `ofctl doctor` lists what the next upgrade would remove.
+- **journald is capped at 1 GiB** (#2464). The installer and every compose up write `/etc/systemd/journald.conf.d/60-openflare.conf`. On an existing install the cap applies at the next journald restart. `ofctl doctor` warns above 85% disk usage, and the built-in `disk_full` rule now fires at 85% with a new `disk_critical` rule at 95%.
+- **Per-service resource limits** (#2423). Every all-in-one service now has CPU, memory and PID limits, overridable with `OPENFLARE_<SERVICE>_{CPUS,MEMORY,PIDS_LIMIT}`. `of-host` stays uncapped for CPU and memory. Staged rollout and rollback no longer pull images. `ofctl status` warns when pre-upgrade dumps are unencrypted.
+- **Tenants may burst to 2 GiB** (#2535). The all-in-one `of-host.toml` template adds `[limits.rssBurst]`: a tenant above 512 MiB keeps running while the host has more than 512 MiB available, up to 2 GiB.
+- **Automatic rollback refuses schema changes** (#2411). When the plane schema changed between the failed target and the previous release, the updater records `ROLLBACK REFUSED`, names the pre-upgrade backup and leaves the deployment at the target.
+- **Worker nodes pin signed digests** (#2362). `install-node.sh` verifies the release's signed `image-digests.txt` and pins the four cell images by digest. Pass `--with-updater` to enable the node updater that plane-driven upgrades need (#2426).
+- **New `extensions` network** (#2356). The plane and console join an internal-only `extensions` network on the next compose up.
+
+### Runtime
+
+- Pinned workerd moves to `of-20261227-69fd2c2` (upstream `v1.20261223.1`).
+- The runtime reports D1 takeover, Durable Object failover fencing, container migration preparation, storage domain and placement generation capabilities (#2501).
+- GeoIP downloads accept the GitHub release-assets CDN, so country analytics no longer fall back to unknown on fresh installs (#2532).
+- R2 multipart writes verify the upload identity, and the release carries the runtime's cache, scheduled task and queue reliability fixes (#2533).
+
+### Features
+
+- Lost-cell recovery: evacuation operations (#2465), safe stateless Worker moves (#2409, #2489), Durable Object failover (#2467), D1 takeover (#2470), volume container restore (#2459), container migration targets (#2449) and placement generation after moves (#2471).
+- Remote worker node upgrades from the plane, with release-train skew gating (#2426).
+- Extensions: registry, principals and scoped credentials (#2388), declared features (#2392), opaque configuration (#2363), Compose lifecycle in the updater and `ofctl ext` (#2356), console proxy with a plane-signed identity (#2443), console lifecycle actions (#2466), and an example extension with the v1 contract suite (#2440, #2448).
+- A cursor-based watch endpoint over plane events (#2359).
+- A stable installation id (#2389), cell enrollment time and last desired poll (#2407, #2408), and operator-defined Worker labels (#2425).
+- Host disk and memory alerts notify operators (#2462, #2464).
+
+### Console
+
+- Search across every page and run commands from the palette (#2527).
+- Alert rule presets and rule recipients (#2529); editable notification channels and URL-kept audit filters (#2528).
+- One Git providers section with removal (#2530); settings split into sections (#2434).
+- Manage existing users (#2398); rename and delete projects and environments (#2399); edit Worker bindings and schedules (#2414); clearer deploy, files and rollback flow (#2406).
+- Cell health, last report and endpoint guidance (#2437); upgrade impact and update status (#2391).
+- Confirmation for production and destructive actions (#2410).
+- Locale-aware dates, numbers and sizes (#2424), localized status labels (#2413), a shared error state (#2397), a glossary for Chinese terms (#2412), and polish across storage, observability and admin pages (#2427, #2428, #2430, #2390, #2441, #2442).
+
+### Fixes
+
+- Cell status changes, node upgrades, backup claims and Git provider removal are guarded against delayed or retried work (#2533).
+- D1 takeovers reserve their targets and names and reconcile after interruption (#2505, #2507, #2521). Stale Durable Object failover fencing is stopped (#2516).
+- The watch endpoint orders cursors by commit and reads from one snapshot (#2439, #2495, #2515).
+- Commit status results bind to their claim, and the delivery window restarts (#2514, #2518).
+- The node updater recreates the provider in the new host network namespace and probes convergence in that namespace (#2506, #2508).
+- Traffic analytics keep partial days on minute buckets and preserve dates across time zones (#2509, #2512); cross-day log invocations stay reachable (#2513).
+- KV put expiration options are preserved and validated (#2510); storage list validation matches the cell executors (#2522).
+- Build caches fail closed on partial measurements and count directories toward eviction (#2520, #2523, #2524).
+- Backups keep capped live volumes out of orphan archives (#2517); lost-cell restore confirmation binds to capture evidence (#2503).
+- Extensions need a fresh heartbeat after an upgrade, offline rows leave the navigation cap, and unregistered credentials are revoked (#2504, #2526, #2417).
+- Cell desired polls no longer wait on the cell row lock (#2418); team feature dependencies are re-checked (#2415); the cell `storageDomain` capability is kept from the ACK (#2422).
+- KV bulk delete waits for pending file reads (#2502); API coverage stays out of release builds (#2395).
+
+### Internal
+
+- Install and upgrade docs match the installer (#2366); internal files were removed and contributor templates added (#2364).
+- A shrink-only console UX consistency guard (#2396).
+- Test isolation fixes for watch e2e, restore-volume fixtures and the cell view plan (#2436, #2511, #2519, #2525).
+- Generated base image digests refreshed (#2438); dependency updates (#2451–#2457).
+- `sync-version.mjs` now also updates the node compose test pin.
+
 ## 2026-12-24 — 0.19.5: Durable Object launch no longer holds a tenant down
 
 0.19.5 ships the runtime fixes for the 2026-12-23 outage: after a host restart with no clean-exit proof, the full integrity check of one large Durable Object class kept the whole tenant answering `503 host_starting` for minutes. The pinned Runtime moves to OpenFlare `becoolme/openflare#1350`.
