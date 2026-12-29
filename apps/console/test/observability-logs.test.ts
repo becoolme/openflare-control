@@ -188,6 +188,112 @@ describe('observability logs URL state', () => {
     expect(text).toContain('Enable request body capture')
   })
 
+  describe('opening and closing the detail panel', () => {
+    const request = logRow({ id: 'l1', tsMs: 1000, message: 'request row', invocationId: 'inv-1' })
+    const line = logRow({ id: 'l2', tsMs: 2000, message: 'console row', invocationId: 'inv-1' })
+    const other = logRow({ id: 'l3', tsMs: 3000, message: 'other row', invocationId: 'inv-2' })
+    let settleDetail: { resolve: (value: unknown) => void; reject: (error: Error) => void }
+
+    beforeEach(() => {
+      let clock = 1_700_000_000_000
+      vi.spyOn(Date, 'now').mockImplementation(() => (clock += 1000))
+      push.mockImplementation((target: { query: Record<string, unknown> }) => {
+        route.query = target.query
+        return Promise.resolve()
+      })
+      api.mockImplementation((path: string) => {
+        if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+        if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+        if (path.includes('/observability/invocations/'))
+          return new Promise((resolve, reject) => (settleDetail = { resolve, reject }))
+        if (path.includes('/observability/invocations?'))
+          return Promise.resolve({ invocations: [], nextCursor: null })
+        // The list is newest first.
+        return Promise.resolve({ logs: [other, line, request], nextCursor: null })
+      })
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    const panel = (wrapper: ReturnType<typeof mount>) =>
+      wrapper.find('[aria-label="Invocation detail"]')
+
+    it('requests only the invocation, not the list and its chart again', async () => {
+      const wrapper = mountExplorer()
+      await flush()
+      expect(calls('/observability/logs?')).toHaveLength(1)
+      await wrapper.findAll('button.log-open')[1]!.trigger('click')
+      await flush()
+      expect(calls('/observability/invocations/inv-1')).toHaveLength(1)
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flush()
+      expect(panel(wrapper).exists()).toBe(false)
+      expect(calls('/observability/logs?')).toHaveLength(1)
+      expect(calls('/logs/stats')).toHaveLength(1)
+    })
+
+    it('still moves the default one-hour window when a filter changes', async () => {
+      mountExplorer()
+      await flush()
+      route.query = { level: 'error' }
+      await flush()
+      route.query = { level: 'error', view: 'invocations' }
+      await flush()
+      const since = [...calls('/observability/logs?'), ...calls('/observability/invocations?')].map(
+        (path) => Number(new URLSearchParams(path.split('?')[1]).get('since'))
+      )
+      expect(since).toHaveLength(3)
+      expect(since[1]).toBeGreaterThan(since[0]!)
+      expect(since[2]).toBeGreaterThan(since[1]!)
+    })
+
+    it('shows the rows the list already holds while the rest loads', async () => {
+      const wrapper = mountExplorer()
+      await flush()
+      await wrapper.findAll('button.log-open')[1]!.trigger('click')
+      await flush()
+      const loading = panel(wrapper)
+      expect(loading.text()).toMatch(/request row[\s\S]*console row/)
+      expect(loading.text()).not.toContain('other row')
+      expect(loading.find('[data-skeleton]').exists()).toBe(true)
+      // Not known until the whole invocation is here.
+      expect(loading.text()).not.toContain('No request body was captured')
+
+      const earlier = logRow({ id: 'l0', tsMs: 500, message: 'older row', invocationId: 'inv-1' })
+      settleDetail.resolve({ invocationId: 'inv-1', logs: [earlier, request, line] })
+      await flush()
+      expect(panel(wrapper).text()).toMatch(/older row[\s\S]*request row[\s\S]*console row/)
+      expect(panel(wrapper).find('[data-skeleton]').exists()).toBe(false)
+      expect(panel(wrapper).text()).toContain('No request body was captured')
+    })
+
+    it('does not call an invocation running before its outcome has loaded', async () => {
+      request.status = null
+      line.status = null
+      const wrapper = mountExplorer()
+      await flush()
+      await wrapper.findAll('button.log-open')[1]!.trigger('click')
+      await flush()
+      expect(panel(wrapper).text()).not.toContain('running')
+      settleDetail.resolve({ invocationId: 'inv-1', logs: [request, line] })
+      await flush()
+      expect(panel(wrapper).text()).toContain('running')
+      request.status = 200
+      line.status = 200
+    })
+
+    it('keeps the rows it has beside the error when the rest fails to load', async () => {
+      const wrapper = mountExplorer()
+      await flush()
+      await wrapper.findAll('button.log-open')[1]!.trigger('click')
+      await flush()
+      settleDetail.reject(new Error('reader busy'))
+      await flush()
+      expect(panel(wrapper).find('[role="alert"]').text()).toContain('reader busy')
+      expect(panel(wrapper).text()).toContain('console row')
+      expect(panel(wrapper).text()).not.toContain('No request body was captured')
+    })
+  })
+
   it('exposes invocation rows through a named keyboard-operable button', async () => {
     route.query = { view: 'invocations' }
     const invocation = {
