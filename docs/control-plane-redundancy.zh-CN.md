@@ -25,8 +25,10 @@ bundle/asset 存储。这台机器丢失后，cell 会继续用最后一份已�
 而不是管理节点内置的 `local` cell。cell 节点保留自己的数据，只需要控制面在快照过期前
 以同一个 API 地址恢复。
 
-同一时间只运行一个 plane。两个 plane 各连一个数据库会造成状态分裂；两个 plane 共用
-一个数据库则需要共享的 bundle/asset 对象存储，本方案不提供。
+同一时间只运行一个 plane。两个 plane 各连一个数据库会造成状态分裂。bundle 和静态资源
+可以放在共享 bucket 里（见[对象存储](operations.md#bundle-and-asset-object-store)）；
+两台机器都设置 `PLANE_OBJECT_STORE=s3` 时，`sync --blobs` 不需要再复制它们。plane 的其他
+文件仍在本地，所以暂不支持两个 plane 共用一个数据库。
 
 ## 前提
 
@@ -163,7 +165,9 @@ cron 条目；B 的服务会保持停止，直到你重新安装或恢复它。
 
 - 单实例服务仍然是单实例：一个 plane、一个 console、一个 updater、一套定时任务。
   这些在备机上是冷的，提升后才启动。
-- 两个 plane 同时运行（双活）需要共享的 bundle/asset 对象存储，本地卷无法共享。
+- 不支持两个 plane 同时运行（双活）。bundle 和静态资源可以使用共享的
+  [对象存储](operations.md#bundle-and-asset-object-store)，但浏览器运行产物、D1 传输产物和
+  容器上传仍只保存在一个 plane 的本地。
 - 管理节点内置的 `local` cell 不复制。
 - `--primary local` 在同一台机器上运行“远端”那一侧，只用于两个 compose project
   （`--project`、`--primary-project`）之间的演练，不是冗余方案。

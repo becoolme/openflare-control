@@ -40,7 +40,7 @@ export interface AssetStore {
   deleteObject(teamId: string, digest: string): Promise<void>
 }
 
-const segmentEncode = (value: string): string => {
+export const segmentEncode = (value: string): string => {
   let out = ''
   for (const byte of Buffer.from(value, 'utf8')) {
     if (
@@ -58,9 +58,9 @@ const segmentEncode = (value: string): string => {
   return out
 }
 
-const hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+export const hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
-const segmentDecode = (value: string): string | null => {
+export const segmentDecode = (value: string): string | null => {
   try {
     return decodeURIComponent(value)
   } catch {
@@ -69,19 +69,19 @@ const segmentDecode = (value: string): string | null => {
   }
 }
 
-const canonicalFileDigest = (kind: 'manifests' | 'objects', key: string): string | null => {
+export const canonicalFileDigest = (kind: 'manifests' | 'objects', key: string): string | null => {
   if (kind === 'objects') return /^[0-9a-f]{64}$/.test(key) ? key : null
   const match = /^([0-9a-f]{64})\.json$/.exec(key)
   return match?.[1] ?? null
 }
 
-const validFileKey = (key: string): boolean =>
+export const validFileKey = (key: string): boolean =>
   key.length > 0 && key !== '.' && key !== '..' && !key.includes('/') && !key.includes('\0')
 
 const isEnoent = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   values: readonly T[],
   concurrency: number,
   fn: (value: T) => Promise<R>
@@ -99,7 +99,7 @@ async function mapBounded<T, R>(
   )
   return results
 }
-const assertDigest = (digest: string): void => {
+export const assertDigest = (digest: string): void => {
   if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('asset digest must be 64 lowercase hex')
 }
 

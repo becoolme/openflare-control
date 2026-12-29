@@ -429,7 +429,11 @@ maybe('batched worker-log exports e2e', () => {
     let failFirst = true
     const s3Transport: LogExportTransportConfig = {
       putObject: async (_dest, key, body, contentType) => {
-        puts.push({ key, body, contentType })
+        puts.push({
+          key,
+          body: typeof body === 'string' ? body : new TextDecoder().decode(body),
+          contentType,
+        })
         if (failFirst) {
           failFirst = false
           throw new Error('simulated uncertain write')
