@@ -7,7 +7,6 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { canonicalControlPlaneSnapshotV2, type SnapshotSigningContext } from 'openflare-control'
@@ -27,6 +26,7 @@ import { createContainerMigrationTargetExecutors } from './containerMigrationTar
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { secretContexts } from './secretContexts.js'
 import { databaseNow } from './testing/databaseNow.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 import {
   decodeArchive,
   NoBundles,
@@ -41,6 +41,7 @@ const DIGEST_HEX = 'c'.repeat(64)
 const DIGEST = `sha256:${DIGEST_HEX}`
 const RECIPIENT = 'age1' + 'q'.repeat(58)
 maybe('container restore elsewhere e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let store: ReturnType<typeof createPlaneStore>
@@ -549,8 +550,8 @@ maybe('container restore elsewhere e2e', () => {
     await new Promise<void>((resolve) => s3Server.listen(0, '127.0.0.1', resolve))
     s3Endpoint = `http://127.0.0.1:${(s3Server.address() as { port: number }).port}`
 
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'container_restore_elsewhere')
+    pool = isolated.pool
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('restore-elsewhere-signing-secret-000001')
     app = createApp({
@@ -617,11 +618,7 @@ maybe('container restore elsewhere e2e', () => {
   }, 60_000)
 
   afterAll(async () => {
-    // The backup destination is installation-global: leaving it behind changes
-    // destination-dependent behaviour (admission, quiesce, listings) for every
-    // e2e file that runs after this one in the same database.
-    await pool.query(`delete from plane_backup_destinations where id='backup-destination'`)
-    await pool.end()
+    await isolated?.cleanup()
     if (s3Server) {
       await new Promise<void>((resolve) => {
         s3Server.close(() => resolve())

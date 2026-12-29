@@ -4,7 +4,7 @@
  * lifecycle, artifact download path safety, retention prune semantics.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -16,6 +16,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -33,6 +34,7 @@ class NoBundles implements BundleStore {
 }
 
 maybe('backup module e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let backupDir: string
@@ -56,8 +58,8 @@ maybe('backup module e2e', () => {
 
   beforeAll(async () => {
     backupDir = await mkdtemp(join(tmpdir(), 'backup-e2e-'))
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'backup_module')
+    pool = isolated.pool
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -69,10 +71,10 @@ maybe('backup module e2e', () => {
       backupToken: RUNNER,
       backupDir,
     })
-  })
+  }, 60_000)
 
   afterAll(async () => {
-    await pool.end()
+    await isolated?.cleanup()
     await rm(backupDir, { recursive: true, force: true })
   })
 

@@ -6,7 +6,6 @@
  * metadata a cell reports for a volume backup.
  */
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
@@ -30,6 +29,7 @@ import {
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { secretContexts } from './secretContexts.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -49,6 +49,7 @@ class NoBundles implements BundleStore {
 }
 
 maybe('container migration quiesce e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let store: ReturnType<typeof createPlaneStore>
@@ -246,8 +247,8 @@ maybe('container migration quiesce e2e', () => {
   }
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'migration_quiesce')
+    pool = isolated.pool
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('migration-quiesce-signing-secret-01')
     app = createApp({
@@ -335,13 +336,7 @@ maybe('container migration quiesce e2e', () => {
   }, 60_000)
 
   afterAll(async () => {
-    // The destination list is global state that other e2e suites assert on.
-    await pool
-      .query('delete from plane_backup_destinations where id = any($1::text[])', [
-        [destinationId, disabledDestinationId],
-      ])
-      .catch(() => undefined)
-    await pool.end()
+    await isolated?.cleanup()
   })
 
   it('refuses to stop the source when stopped-volume archive is not reported', async () => {

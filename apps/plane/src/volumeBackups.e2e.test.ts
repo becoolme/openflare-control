@@ -26,6 +26,7 @@ import {
 } from './volumeBackups.js'
 import { takeHostChangeBackups } from './hostChangeBackups.js'
 import { secretContexts } from './secretContexts.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -69,6 +70,7 @@ const wireFixture = async (name: string): Promise<any> =>
   )
 
 maybe('container volume backups e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let bare: ReturnType<typeof createApp>
@@ -423,8 +425,8 @@ maybe('container volume backups e2e', () => {
     await new Promise<void>((resolve) => s3.listen(0, '127.0.0.1', resolve))
     s3Url = `http://127.0.0.1:${(s3.address() as AddressInfo).port}`
 
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'volume_backups')
+    pool = isolated.pool
     const base = {
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -461,8 +463,7 @@ maybe('container volume backups e2e', () => {
                 plane_backup_destinations, plane_cell_tokens, plane_cells, plane_publications cascade`
     )
     // Redeploying the seeded legacy PostgreSQL container issues platform-CA
-    // certificates. The CA row is shared by every file and sealed with the
-    // cipher of whichever file created it, so start from no CA here.
+    // certificates, so start each test with no CA here.
     await pool.query('truncate plane_postgres_tls_ca')
     await pool.query(
       `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
@@ -507,18 +508,7 @@ maybe('container volume backups e2e', () => {
   })
 
   afterAll(async () => {
-    // Files share one database: leave no destinations/settings behind for
-    // suites (backup.e2e) that assume an empty destination list.
-    await pool?.query(
-      `truncate plane_volume_restores, plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
-                plane_backup_destinations, plane_publications cascade`
-    )
-    // The CA this file created is sealed with this file's cipher.
-    await pool?.query('truncate plane_postgres_tls_ca')
-    await pool?.query(
-      `delete from plane_cell_ops where kind in ('CONTAINER_VOLUME_BACKUP','CONTAINER_VOLUME_RESTORE')`
-    )
-    await pool?.end()
+    await isolated?.cleanup()
     await new Promise((resolve) => s3?.close(resolve))
   })
 
@@ -2121,7 +2111,7 @@ maybe('container volume backups e2e', () => {
       )
     await insert('vbk_single_keep', 0)
     await insert('vbk_single_victim', 1)
-    const single = new Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 500 })
+    const single = new Pool({ ...isolated.poolConfig, max: 1, connectionTimeoutMillis: 500 })
     try {
       expect(await pruneVolumeBackups({ ...deps(), pool: single })).toBe(1)
     } finally {

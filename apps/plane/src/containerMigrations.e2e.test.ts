@@ -8,7 +8,6 @@
  * the state is advanced with guarded SQL updates where a test needs a later
  * state.
  */
-import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
@@ -27,6 +26,7 @@ import { containerMigrationInputHash } from './containerMigrationDriver.js'
 import { seedExistingContainerMigrationForTest } from './containerMigrationTestUtils.js'
 import type { ContainerSpec } from './containerSpec.js'
 import { secretContexts } from './secretContexts.js'
+import { createIsolatedTestSchema, type IsolatedTestSchema } from './testing/isolatedTestSchema.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -54,6 +54,7 @@ interface Fixture {
 }
 
 maybe('container migration management API e2e', () => {
+  let isolated: IsolatedTestSchema
   let pool: Pool
   let app: ReturnType<typeof createApp>
   const cipher = createSecretsCipher('migration-secrets-key-test-000001')
@@ -246,8 +247,8 @@ maybe('container migration management API e2e', () => {
   }
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    isolated = await createIsolatedTestSchema(url!, 'container_migrations')
+    pool = isolated.pool
     app = createApp({
       store: createPlaneStore(pool),
       pool,
@@ -386,13 +387,7 @@ maybe('container migration management API e2e', () => {
   }, 60_000)
 
   afterAll(async () => {
-    // The destination list is global state that other e2e suites assert on.
-    await pool
-      .query('delete from plane_backup_destinations where id = any($1::text[])', [
-        [destinationId, disabledDestinationId],
-      ])
-      .catch(() => undefined)
-    await pool.end()
+    await isolated?.cleanup()
   })
 
   it('creates a planned migration, resumes it by caller key and freezes container mutations', async () => {
