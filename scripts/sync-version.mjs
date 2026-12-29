@@ -14,7 +14,7 @@ const root = process.cwd()
 const version = JSON.parse(readFileSync('packages/control/package.json', 'utf8')).version
 const tag = `v${version}`
 
-const testFiles = ['scripts/test/all-in-one-compose.test.mjs']
+const testFiles = ['scripts/test/all-in-one-compose.test.mjs', 'scripts/test/node-compose.test.mjs']
 const versionFiles = ['packages/control/src/version.ts']
 
 const composeRe = /(\$\{OPENFLARE_IMAGE_TAG:-)v\d+\.\d+\.\d+(?:-rc\.\d+)?/g
