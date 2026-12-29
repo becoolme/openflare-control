@@ -53,6 +53,15 @@ which saves a full-page screenshot of every page and dialog, and look at the
 pages you touched before calling a UI change done. When a layout bug gets
 past the lint, add a rule that fails on it first, then fix it.
 
+Each page, dialog, open form and popover menu is linted in light and dark,
+with every text field focused in turn (rule `focus-ring`), in zh-CN (rule
+`untranslated`) and at 768px wide. `UI_LINT_VARIANTS` picks the extra passes
+(default `zh,narrow,focus,popover`). To review a change visually, save
+screenshots on main first, then run the branch with
+`UI_LINT_BASELINE=<main shots dir>`: `<out>/diff.txt` lists the pages that
+changed, and `<out>/diff/` marks the changed pixels in red. Every change
+there should be one you meant.
+
 Page skeleton:
 
 - A top-level page puts its content in `.wrap`. The layout adds no gutter, so a
@@ -85,6 +94,12 @@ Forms:
   multi-select lists.
 - A field's hint and error belong inside its `label.control-field`. An error
   uses `role="alert"`.
+- Every field shows a focus ring that is not clipped by a scrolling or
+  `overflow: hidden` parent. A field inside a wrapper (`.inp`, `.inp-grp`)
+  draws the ring on the wrapper with `:focus-within`.
+- Long names and ids wrap inside table cells. A desktop-wide table never
+  pushes row actions behind a sideways scroll; only narrow screens scroll a
+  table inside its card.
 
 Text:
 

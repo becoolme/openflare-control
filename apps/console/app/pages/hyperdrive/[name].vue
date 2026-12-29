@@ -323,7 +323,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 
       <UiBanner v-if="!hd.credentialConfigured" tone="warn" icon="warn">
         {{ t('hyperdrive.detail.noCredentialsBanner') }}
-        <UiButton size="sm" variant="secondary" style="margin-left: 8px" @click="connectionOpen = true">{{ t('hyperdrive.detail.setConnection') }}</UiButton>
+        <template #actions><UiButton size="sm" variant="secondary" @click="connectionOpen = true">{{ t('hyperdrive.detail.setConnection') }}</UiButton></template>
       </UiBanner>
 
       <div class="hd-metrics">
