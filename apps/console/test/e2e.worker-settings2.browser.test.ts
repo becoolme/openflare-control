@@ -446,8 +446,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       const box = dialog.locator('fieldset.consumer-fields')
       const row = (q: string) =>
         box.locator('div', { has: page.locator('code', { hasText: `${q}-${suffix}` }) })
-      // the label's text includes its option names, so address the first select
-      const queueSelect = box.locator('label', { hasText: /^\s*Queue/ }).locator('select')
+      const queueSelect = box.getByLabel('Queue', { exact: true })
       await queueSelect.locator(`option[value="${ids.q3}"]`).waitFor({ state: 'attached' })
 
       // Edit loads the existing settings into the form

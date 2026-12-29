@@ -5549,6 +5549,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'r2Objects.delete.folderNone': '沒有物件位於 {folder} 下。',
   'r2Objects.delete.folderCappedHint': '該資料夾包含更多物件；請再次執行刪除以處理其餘物件。',
   'r2Objects.delete.andMore': '…另外還有 {count} 個',
+  'r2Objects.delete.folderPrefixAria': '資料夾字首',
   'r2Objects.delete.permanentHint': '此操作會永久刪除這些物件，且無法復原。',
   'r2Objects.delete.permanentHintOne': '此操作會永久刪除該物件，且無法復原。',
   'r2Objects.deleteBucketBody': '刪除此儲存桶及其所有物件。此操作無法復原。',
