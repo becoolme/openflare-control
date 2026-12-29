@@ -52,8 +52,18 @@ function createSignal() {
   }
 }
 
-function waitForEvent(emitter, event) {
-  return new Promise((resolve) => emitter.once(event, resolve))
+function waitForEvent(emitter, event, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const onEvent = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      emitter.off(event, onEvent)
+      reject(new Error(`${event} event not emitted before timeout`))
+    }, timeoutMs)
+    emitter.once(event, onEvent)
+  })
 }
 
 function waitFor(predicate, signal, label, timeoutMs = 10_000) {
