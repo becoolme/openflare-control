@@ -321,6 +321,10 @@ maybe('remote node upgrade e2e', () => {
     expect(freshAfterLoss.status).toBe(409)
     expect(freshAfterLoss.body.error.code).toBe('OF_CELL_LOST')
     expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
+
+    const readmitted = await call('PUT', `${base}/status`, { status: 'ACTIVE' })
+    expect(readmitted.status, JSON.stringify(readmitted.body)).toBe(200)
+    expect(await nodeUpgradeRowCounts()).toEqual({ total: 1, pending: 1 })
   })
 
   it('enforces the ifStatus generation precondition while preserving manual upgrades', async () => {

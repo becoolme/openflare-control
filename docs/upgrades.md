@@ -81,11 +81,11 @@ as insertion; a stale observation — including an old `DRAINING` generation
 after the cell returned to `ACTIVE` and drained again — is refused with
 `409 OF_CELL_STATUS_CHANGED`. A retained `Idempotency-Key` replay returns the
 original operation before the status and capability checks, so retrying a
-lost response is safe and never enqueues a second op. It enqueues one `NODE_UPGRADE` cell op
-carrying only the target version; progress is read through the normal cell
-op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`). The console Cells
-list shows each node's `trainVersion`, its latest upgrade result and an
-"Upgrade to vX" action targeting the plane's running version.
+lost response is safe and never enqueues a second op. It enqueues one
+`NODE_UPGRADE` cell op carrying only the target version; progress is read
+through the normal cell op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`).
+The console Cells list shows each node's `trainVersion`, its latest upgrade
+result and an "Upgrade to vX" action targeting the plane's running version.
 
 The node updater pulls only `NODE_UPGRADE` ops and derives every image
 reference locally from the node compose model. It fetches that tag's
