@@ -10,7 +10,7 @@ import {
   type NotificationPayload,
   type Severity,
 } from './events.js'
-import { sendEmail, type EmailSender, type SmtpConfig } from './email.js'
+import { emailSecrets, sendEmail, type EmailConfig, type EmailSender } from './email.js'
 import { renderGotifyMessage } from './gotify.js'
 import { discordWebhookDeliveryUrl, renderDiscordMessage } from './discord.js'
 import { renderSlackMessage } from './slack.js'
@@ -30,8 +30,12 @@ import { sqlFragment } from '../sqlFragment.js'
 
 /** Runtime configuration shared by the API and the delivery loop. */
 export interface NotificationsConfig {
-  /** null/undefined: email channels are rejected and email deliveries fail. */
-  smtp?: SmtpConfig | null
+  /**
+   * Outgoing mail transport (an SMTP relay or Cloudflare Email Sending); the
+   * name follows the `smtp` settings group. null/undefined: email channels
+   * are rejected and email deliveries fail.
+   */
+  smtp?: EmailConfig | null
   network?: WebhookNetworkPolicy
   /** Test seams; production uses the real transports. */
   emailSender?: EmailSender
@@ -236,11 +240,11 @@ export async function deliver(
             )
           : undefined
       // Delivery-time pass with secrets only the plane knows (the channel's
-      // own signing secret, SMTP password) on top of the enqueue-time pass.
+      // own signing secret, mail credential) on top of the enqueue-time pass.
       const payload = redactJson(row.payload, [
         ...webhookUrlSecrets(url),
         secret,
-        config.smtp?.pass,
+        ...emailSecrets(config.smtp),
       ]) as NotificationPayload
       // Per-kind final request: most channels post their rendered JSON to the
       // sealed URL as-is; Discord rewrites the response mode, and Telegram /
@@ -290,7 +294,7 @@ export async function deliver(
         config.network ?? {}
       )
     }
-    const payload = redactJson(row.payload, [config.smtp?.pass]) as NotificationPayload
+    const payload = redactJson(row.payload, emailSecrets(config.smtp)) as NotificationPayload
     return await sendEmail(config.smtp, channel.recipients, payload, config.emailSender)
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }

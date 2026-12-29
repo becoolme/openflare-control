@@ -696,7 +696,7 @@ const runPlaneJob = <T>(
   )
 }
 
-// Notifications: SMTP is optional (email channels are refused without it);
+// Notifications: outgoing mail is optional (email channels are refused without it);
 // plain-http webhook targets are a test/dev escape hatch only.
 const notificationsConfig: NotificationsConfig = {
   smtp: smtpConfigFromEnv(process.env),
@@ -1434,7 +1434,7 @@ if (notificationsCheckMs > 0) {
 }
 console.log(
   `notifications: delivery=${notificationsIntervalMs}ms checks=${notificationsCheckMs}ms ` +
-    `smtp=${notificationsConfig.smtp ? 'configured' : 'off'}`
+    `email=${notificationsConfig.smtp ? (notificationsConfig.smtp.provider ?? 'smtp') : 'off'}`
 )
 logPlaneEvent('info', 'error export configuration', {
   details: { configured: Boolean(process.env.PLANE_ERROR_EXPORT_URL?.trim()), queue: 'bounded' },

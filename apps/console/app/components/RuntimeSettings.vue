@@ -127,9 +127,25 @@ const metricRows = computed<MetricRow[] | null>(() => {
 })
 const metricBucketLabel = (bucket: string) => tr(`runtimeSettings.metricBucket.${bucket}`, bucket)
 
+/** Outgoing-mail fields that belong to one sending method. */
+const MAIL_PROVIDER_FIELDS: Record<string, readonly string[]> = {
+  smtp: ['host', 'port', 'user', 'pass', 'secure', 'requireTls'],
+  cloudflare: ['accountId', 'apiToken'],
+}
+/** The active group's fields, without those of the mail methods not chosen. */
+const visibleFields = computed(() => {
+  const fields = selected.value?.fields ?? []
+  if (active.value !== 'smtp') return fields
+  const provider = String(draft.value.provider ?? 'smtp')
+  const hidden = new Set(
+    Object.entries(MAIL_PROVIDER_FIELDS).flatMap(([id, keys]) => (id === provider ? [] : keys))
+  )
+  return fields.filter((f) => !hidden.has(f.key))
+})
+
 const changes = computed(() => {
   const result: Record<string, Value> = {}
-  for (const f of selected.value?.fields ?? []) {
+  for (const f of visibleFields.value) {
     const value = draft.value[f.key]
     if (f.kind === 'password' && clearing.value) result[f.key] = ''
     else if (value !== undefined && value !== (f.value ?? '')) result[f.key] = value
@@ -257,7 +273,7 @@ async function save() {
         </div>
         <template v-else>
           <UiField
-            v-for="f in selected.fields"
+            v-for="f in visibleFields"
             :key="active + f.key"
             layout="row"
             :label="fieldLabel(f)"

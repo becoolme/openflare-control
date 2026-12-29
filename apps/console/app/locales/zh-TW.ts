@@ -2264,7 +2264,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '記錄保留多久。縮短保留期會在下次清理時永久刪除資料。設為 0 只保留活躍項目。',
   'runtimeSettings.groupHelp.metrics':
     '依指標來源和精度設定保留時長。較舊的資料點會在下次維護時刪除。',
-  'runtimeSettings.groupHelp.smtp': '用於郵件通知管道和邀請等帳戶郵件的 SMTP 中繼。',
+  'runtimeSettings.groupHelp.smtp':
+    '郵件通知管道和邀請等帳戶郵件的傳送方式：SMTP 中繼或 Cloudflare Email Sending API。',
   'runtimeSettings.groupHelp.sessions':
     '控制台登入工作階段的時長。對新工作階段生效，閒置逾時在續期時也會生效。',
   'runtimeSettings.option.privacy.clientIpMode.full': '完整位址',
@@ -2276,7 +2277,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.metrics.rawHours': '原始（小時）',
   'runtimeSettings.metrics.fiveMinDays': '5 分鐘（天）',
   'runtimeSettings.metrics.hourDays': '每小時（天）',
-  'runtimeSettings.help.smtp.enabled': '透過此 SMTP 服務傳送警示和通知郵件。',
+  'runtimeSettings.help.smtp.enabled': '傳送警示、通知和帳戶郵件。',
   'runtimeSettings.help.smtp.host': 'SMTP 服務主機名稱。使用控制平面可連線的主機。',
   'runtimeSettings.help.smtp.port': 'SMTP 服務連接埠。常見值為 25、465 和 587。',
   'runtimeSettings.help.smtp.from': '外寄郵件中顯示的信封和標頭寄件者。',
@@ -5122,7 +5123,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.field.retention.auditRetentionDays': '稽核事件',
   'runtimeSettings.field.retention.trafficMinuteHours': '分鐘級流量',
   'runtimeSettings.field.retention.trafficDayDays': '每日流量',
-  'runtimeSettings.field.smtp.enabled': '啟用 SMTP',
+  'runtimeSettings.field.smtp.enabled': '啟用外寄郵件',
   'runtimeSettings.field.smtp.host': '主機',
   'runtimeSettings.field.smtp.port': '連接埠',
   'runtimeSettings.field.smtp.from': '寄件者',
@@ -5130,6 +5131,18 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.field.smtp.pass': '密碼',
   'runtimeSettings.field.smtp.secure': '連線時啟用 TLS',
   'runtimeSettings.field.smtp.requireTls': '無隱含 TLS 時要求 STARTTLS',
+  'runtimeSettings.help.smtp.provider':
+    'SMTP 中繼，或透過 REST API 呼叫 Cloudflare Email Sending。使用 Cloudflare 時，寄件網域需託管在 Cloudflare DNS。',
+  'runtimeSettings.help.smtp.accountId': '擁有寄件網域的 Cloudflare 帳戶 ID，共 32 位。',
+  'runtimeSettings.help.smtp.apiToken':
+    '具有 Email Sending 權限的 API 權杖。留空則保留已儲存的權杖。',
+  'runtimeSettings.option.smtp.provider.smtp': 'SMTP 中繼',
+  'runtimeSettings.option.smtp.provider.cloudflare': 'Cloudflare Email Sending（API）',
+  'runtimeSettings.field.smtp.provider': '傳送方式',
+  'runtimeSettings.field.smtp.accountId': 'Cloudflare 帳戶 ID',
+  'runtimeSettings.field.smtp.apiToken': 'Cloudflare API 權杖',
+  'runtimeSettings.option.smtp': 'SMTP',
+  'runtimeSettings.option.cloudflare': 'Cloudflare',
   'runtimeSettings.field.sessions.idle': '閒置逾時',
   'runtimeSettings.field.sessions.absolute': '最長有效期',
   'runtimeSettings.metricBucket.worker': 'Worker',

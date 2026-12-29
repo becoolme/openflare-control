@@ -76,24 +76,31 @@ Page skeleton:
 
 Forms:
 
-- Create and edit forms (dialogs, inline panels) stack each field as
-  `label.control-field` (label text, then the control, then a `.csf-hint` or
-  error) and lay several fields out with `.pnl-grid`. Actions go last, in
-  `.dlg-acts` or `.pnl-form-acts`, right-aligned.
-- Settings forms (one value per row, saved together) use rows of label and help
-  text on the left and the control in a fixed column on the right
-  (about 200–320px), with a divider between rows. Do not place a control at a
-  percentage width next to its label.
+- Build fields with the shared components instead of hand-written labels and
+  grids. `UiField` wraps one control with its caption, hint and error; it
+  gives the control an id and wires `for`, `aria-describedby` and
+  `aria-invalid`, so do not write those ids by hand. `hide-label` keeps the
+  caption for screen readers only (compact inline forms).
+- Create and edit forms (dialogs, inline panels) use stacked `UiField`s laid
+  out in a `UiFormGrid` (`span` for a full-width field). Actions go last, in
+  `.dlg-acts` in a dialog or `UiFormActions` elsewhere, right-aligned; a
+  status or error goes in its `start` slot.
+- Settings forms (one value per row, saved together) use
+  `UiField layout="row"`: label and help text on the left, the control in a
+  fixed column on the right, a divider between rows. Do not place a control at
+  a percentage width next to its label.
+- Sections of one settings page are tabs (`UiTabList`), not a select.
 - Controls in one row share one height (32px; `UiButton size="sm"` with small
   fields). A checkbox label is centred on the field beside it.
 - Text next to a control or box keeps a gap. A hint, note or row title is at
   least 4px (measured on the glyphs) from the control or box above or below it (lint rules `label-gap`,
   `text-gap`, `no-gap`). A `.pnl` already spaces its direct children, so put
   notes and boxes at that level instead of in a wrapper with no gap.
-- Booleans in settings are `UiSwitch`; checkboxes are for consent and for
+- Booleans in settings are `UiToggle`; checkboxes are for consent and for
   multi-select lists.
-- A field's hint and error belong inside its `label.control-field`. An error
-  uses `role="alert"`.
+- A field's hint and error go in its `UiField` (`hint`, `error`), which
+  renders the error with `role="alert"`. An error not tied to one field (a
+  failed save) is a `p.ui-form-error`.
 - Every field shows a focus ring that is not clipped by a scrolling or
   `overflow: hidden` parent. A field inside a wrapper (`.inp`, `.inp-grp`)
   draws the ring on the wrapper with `:focus-within`.
