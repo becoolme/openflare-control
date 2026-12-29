@@ -1309,6 +1309,11 @@ backup rather than deleting a broader prefix.
 
 ## Disaster recovery
 
+To take over on a second machine within minutes instead of restoring a backup,
+see [Control-plane redundancy](control-plane-redundancy.md): a warm standby of
+the database and the bundle/asset stores, promoted with one command. The
+restore below is still how that standby gets its installer state.
+
 The installer state (`OPENFLARE_CONFIG_ROOT`, normally `/var/lib/openflare`) and
 the postgres named volume (`openflare-all-in-one_plane-db`) are paired. The
 database volume stores the credential chosen when postgres first initialized
