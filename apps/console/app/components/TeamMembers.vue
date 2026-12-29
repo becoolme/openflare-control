@@ -374,7 +374,6 @@ summary {
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--b2);
-  border-left: 3px solid var(--accent);
   border-radius: 10px;
   background: var(--s1);
 }
