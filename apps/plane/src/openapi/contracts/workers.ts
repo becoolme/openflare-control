@@ -16,6 +16,10 @@ import {
 import { workerEnvironmentInput } from '../../admin/environments.js'
 import { logQuery } from '../../admin/logs.js'
 import { activateVersionInput } from '../../admin/workerTrafficSplit.js'
+import {
+  createWorkerTcpRouteInput,
+  updateWorkerTcpRouteInput,
+} from '../../admin/workerTcpRoutes.js'
 import { cellOpsInput } from '../../admin/ops.js'
 import {
   createEnvironmentInput,
@@ -54,7 +58,7 @@ import {
   WorkerVersion,
   WorkerVersionState,
 } from '../schemas.js'
-import { revision, timestamp } from '../schemaSupport.js'
+import { named, revision, timestamp } from '../schemaSupport.js'
 import {
   DoFailover,
   WorkerMove,
@@ -74,6 +78,23 @@ import {
   workerIdQuery,
 } from './shared.js'
 import { z } from 'zod'
+
+const WorkerTcpRoute = named(
+  'WorkerTcpRoute',
+  z.looseObject({
+    port: z.number().int().describe('Public TCP port on the cell node.'),
+    hostname: z
+      .string()
+      .nullable()
+      .describe('Display label only; the listener does no TLS termination and no SNI routing.'),
+    allowCidrs: z.array(z.string()),
+    protocol: z.literal('tcp'),
+    createdBy: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'Inbound raw TCP route: connections to the port reach the Worker connect() handler (no edge TLS, no UDP).'
+)
 
 export const workersContracts: Record<string, OperationContract> = {
   // ------------------------------------------------- projects/environments
@@ -1142,5 +1163,33 @@ export const workersContracts: Record<string, OperationContract> = {
       waiting: z.boolean(),
       note: z.string(),
     }),
+  },
+  [`GET ${W}/tcp-routes`]: {
+    summary: 'List inbound TCP routes of a Worker',
+    description:
+      'Requires the tcpIngress feature. `portRange` is the cell range the runtime reported, null when the cell has no TCP ingress.',
+    response: z.looseObject({
+      routes: z.array(WorkerTcpRoute),
+      portRange: z.tuple([z.number().int(), z.number().int()]).nullable(),
+      maxRoutes: z.number().int(),
+    }),
+  },
+  [`POST ${W}/tcp-routes`]: {
+    summary: 'Open an inbound TCP port for a Worker',
+    description:
+      'Omit `port` to take the lowest free port in the cell range. A port is unique per cell. ' +
+      '409 OF_TCP_ROUTE_PORT_TAKEN, 400 OF_TCP_ROUTE_PORT_OUT_OF_RANGE, 409 OF_TCP_ROUTE_LIMIT, 409 OF_TCP_ROUTE_POOL_EXHAUSTED.',
+    body: createWorkerTcpRouteInput,
+    status: 201,
+    response: z.looseObject({ route: WorkerTcpRoute, revision }),
+  },
+  [`PATCH ${W}/tcp-routes/:port`]: {
+    summary: 'Change the label or source CIDR allowlist of a Worker TCP route',
+    body: updateWorkerTcpRouteInput,
+    response: z.looseObject({ route: WorkerTcpRoute, revision }),
+  },
+  [`DELETE ${W}/tcp-routes/:port`]: {
+    summary: 'Close a Worker TCP route (the port enters a 24h cooldown)',
+    response: deletedWithRevision,
   },
 }

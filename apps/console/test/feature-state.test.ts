@@ -237,6 +237,7 @@ describe('useFeatures', () => {
       'durableObjects',
       'r2PublicAccess',
       'd1TimeTravel',
+      'tcpIngress',
     ].map((id) => ({ id, status: id === 'queues' ? 'off' : 'on' }))
     consoleApiMock.mockImplementation((path: string) => {
       if (path === '/api/v1/features') {

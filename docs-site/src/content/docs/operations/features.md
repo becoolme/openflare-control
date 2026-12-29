@@ -35,6 +35,16 @@ All features below are stable and default on.
 
 The six team-scoped entries are core primitives. A small team that does not use them can hide them to keep its console uncluttered.
 
+### Labs features
+
+Labs features are off by default. Each needs an explicit override at every scope it lists: the administrator enables it for the installation, then a team opts in.
+
+| Feature | Scopes | Depends on | Needs |
+| --- | --- | --- | --- |
+| `tcpIngress` | instance, team | | a cell with a TCP ingress port range |
+
+`tcpIngress` lets a Worker accept raw TCP connections through TCP routes. See [Inbound TCP for Workers](/guides/worker-tcp-routes/). Turning it off closes the listeners of existing routes; the routes stay stored and reopen when it is turned back on.
+
 ## Extension features
 
 A registered out-of-process extension can declare optional features in its

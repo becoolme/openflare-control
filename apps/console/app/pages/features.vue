@@ -72,6 +72,7 @@ interface FeatureImpactSummary {
     publicR2Buckets?: number
     existingD1Databases?: number
     existingExtensions?: number
+    existingTcpRoutes?: number
   }
 }
 

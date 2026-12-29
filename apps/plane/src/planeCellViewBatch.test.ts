@@ -134,17 +134,19 @@ describe('buildPlaneCellView batched lookups', () => {
 
     // One outer query, the two env-key queries, D1 writers, container
     // targets, the cell-wide mTLS certificate revision lookup, then exactly
-    // one batched query per dependent table — the count does not grow with
-    // the number of workers in the cell.
-    expect(calls).toHaveLength(10)
+    // one batched query per dependent table (inbound TCP routes included) —
+    // the count does not grow with the number of workers in the cell.
+    expect(calls).toHaveLength(11)
     const mtls = calls.filter((call) => call.sql.includes('from plane_mtls_certificates'))
     expect(mtls).toHaveLength(1)
     // Keyed by the view's worker ids, so a worker arriving through a move
     // brings its team's certificates along with it.
     expect(mtls[0]!.sql).toContain('id = any($1::text[])')
     expect(mtls[0]!.params[0]).toEqual(['team:w1', 'team:w2', 'team:w3'])
-    const batched = calls.filter((call) => /plane_(hostnames|workflows|do_classes)/.test(call.sql))
-    expect(batched).toHaveLength(3)
+    const batched = calls.filter((call) =>
+      /plane_(hostnames|workflows|do_classes|worker_tcp_routes)/.test(call.sql)
+    )
+    expect(batched).toHaveLength(4)
     for (const call of batched) {
       expect(call.sql).toContain('worker_id = any($1::text[])')
       expect(call.params[0]).toEqual(['team:w1', 'team:w2', 'team:w3'])
@@ -168,7 +170,7 @@ describe('buildPlaneCellView batched lookups', () => {
 
     expect(view).toHaveLength(1)
     expect(view[0]?.hostnames).toEqual(['only.example.com'])
-    expect(calls).toHaveLength(10)
+    expect(calls).toHaveLength(11)
   })
 
   it('returns an empty view for an empty cell without issuing the batched queries', async () => {

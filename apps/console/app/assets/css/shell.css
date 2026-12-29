@@ -382,8 +382,11 @@ a {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Long names and ids wrap inside their cell rather than widening the table
+   past its card (which would push row actions behind a sideways scroll). */
 .tbl td .nm,
 .tbl td .sm {
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .h2 {

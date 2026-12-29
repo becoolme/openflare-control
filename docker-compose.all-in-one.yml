@@ -813,6 +813,8 @@ services:
       - cell-vectorize-data:/vectorize-data
       - edge-secrets:/run/edge
       - cell-data:/host-data
+      - cell-worker-tcp:/run/openflare/worker-tcp
+      - cell-worker-tcp-status:/run/openflare/worker-tcp-status
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
     restart: 'no'
@@ -855,11 +857,17 @@ services:
       # entries across host pods: set this to redis://redis:6379/0 AND
       # uncomment [cacheUpper] in the mounted of-host.toml.
       OF_CACHE_UPPER_URL: ${OF_CACHE_UPPER_URL:-}
+      # Inbound TCP for Workers. Empty = off: no socket, no capability bit.
+      # FROM-TO turns it on; the worker-tcp-ingress service (profile
+      # tcpingress) owns the public listeners. See docs/worker-tcp-ingress.md.
+      OF_TCP_INGRESS_PORTS: ${OF_TCP_INGRESS_PORTS:-}
     ports: ['${OF_BIND:-127.0.0.1}:${OF_PORT:-8080}:8080']
     volumes:
       - cell-run:/run/of
       - cell-config:/etc/of:ro
       - cell-data:/data
+      # Per-port unix sockets of Worker TCP routes plus public-tcp.json.
+      - cell-worker-tcp:/run/openflare/worker-tcp
     depends_on:
       cell-init:
         condition: service_completed_successfully
@@ -889,6 +897,37 @@ services:
       # Cold CI boots + first desired delivery can exceed one minute.
       retries: 24
       start_period: 20s
+
+  # Public listeners for Worker TCP routes (opt-in, profile tcpingress).
+  # Reads only of-host's public-tcp.json and connects only to of-host's
+  # per-port unix sockets; the socket tree is mounted read-only (connect(2)
+  # needs write permission on the socket inode, not on the mount).
+  worker-tcp-ingress:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_WORKER_TCP_INGRESS_CPUS:-0.5}'
+          memory: '${OPENFLARE_WORKER_TCP_INGRESS_MEMORY:-256M}'
+          pids: ${OPENFLARE_WORKER_TCP_INGRESS_PIDS_LIMIT:-256}
+    <<: *of-cell
+    profiles: ['tcpingress']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.20.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    volumes:
+      - cell-worker-tcp:/run/openflare/worker-tcp:ro
+      - cell-worker-tcp-status:/run/openflare/worker-tcp-status
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /usr/local/bin/of-tcp-ingress
+      - --map-dir
+      - /run/openflare/worker-tcp
+      - --status-dir
+      - /run/openflare/worker-tcp-status
 
   cell-controller:
     deploy:
@@ -1697,6 +1736,8 @@ volumes:
   backup-data:
   build-registry-data:
   edge-secrets:
+  cell-worker-tcp:
+  cell-worker-tcp-status:
 
 networks:
   # C1: control-plane persistence network. `internal` blocks egress; only

@@ -179,6 +179,10 @@
       "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
       "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
     },
+    "OF_TCP_INGRESS_PORTS": {
+      "source": "default",
+      "reason": "Absent keeps Worker TCP routes off, exactly as a fresh install without --tcp-ingress-ports; compose falls back to an empty value."
+    },
     "OF_TLS_BIND": {
       "source": "default",
       "reason": "Compose falls back to the same value a fresh install writes."
@@ -783,6 +787,18 @@
       "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_WORKER_DNS_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_WORKER_TCP_INGRESS_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_WORKER_TCP_INGRESS_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_WORKER_TCP_INGRESS_PIDS_LIMIT": {
       "source": "default",
       "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },

@@ -24,6 +24,8 @@ import {
   prepareStandaloneState,
   serializeStandaloneContainer,
   OF_MAX_STANDALONE_CONTAINERS_PER_TENANT,
+  OF_MAX_PUBLIC_TCP_ALLOW_CIDRS,
+  parseCidr,
 } from './standaloneDesired.js'
 import {
   isLowerHex,
@@ -164,6 +166,9 @@ export interface WorkerDesired {
   /** Project-environment network the worker joins (omitted for legacy
    * project-less workers and for environments without containers). */
   readonly networkId?: string
+  /** Inbound TCP routes, sorted by port. Omitted when empty so cells that
+   * predate `tcpIngress` (deny_unknown_fields) keep accepting snapshots. */
+  readonly tcpRoutes?: readonly { readonly port: number; readonly allowCidrs: readonly string[] }[]
   readonly activeVersion: {
     readonly versionId: string
     readonly artifactDigest: string
@@ -236,6 +241,35 @@ function validContainerInstance(
     (row.diskMb as number) >= 2_000 &&
     (row.diskMb as number) <= 20_000
   )
+}
+
+/** Most inbound TCP routes one worker may hold (runtime `MAX_WORKER_TCP_ROUTES`). */
+export const OF_MAX_WORKER_TCP_ROUTES = 16
+
+/** Inbound TCP routes (`tcpIngress`): bounded, well-formed and unique
+ * across the snapshot. Any problem excludes the worker (typed reason) so a
+ * corrupt row never makes the cell reject the whole publication. */
+function normalizeTcpRoutes(
+  routes: readonly { readonly port: number; readonly allowCidrs: readonly string[] }[] | undefined,
+  taken: ReadonlySet<number>
+): { port: number; allowCidrs: string[] }[] {
+  if (!routes?.length) return []
+  if (routes.length > OF_MAX_WORKER_TCP_ROUTES) throw invalid('tcpRoutes capacity')
+  const seen = new Set<number>()
+  const out = routes.map((route) => {
+    if (!Number.isInteger(route.port) || route.port < 1024 || route.port > 65535)
+      throw invalid('tcpRoutes.port')
+    if (seen.has(route.port) || taken.has(route.port)) throw invalid('duplicate tcpRoutes.port')
+    seen.add(route.port)
+    if (
+      route.allowCidrs.length < 1 ||
+      route.allowCidrs.length > OF_MAX_PUBLIC_TCP_ALLOW_CIDRS ||
+      route.allowCidrs.some((cidr) => !parseCidr(cidr))
+    )
+      throw invalid('tcpRoutes.allowCidrs')
+    return { port: route.port, allowCidrs: [...route.allowCidrs] }
+  })
+  return out.sort((a, b) => a.port - b.port)
 }
 
 function invalid(detail: string): Error {
@@ -741,6 +775,7 @@ export function buildComputeDesiredPayload(input: {
   }
   tenantIds.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   const hostnames = new Set<string>()
+  const tcpPorts = new Set<number>()
   const workerIds = new Set<string>()
 
   // T37b: one serving consumer per queue per tenant — claims recorded
@@ -1023,6 +1058,10 @@ export function buildComputeDesiredPayload(input: {
           })
         if (durableObjectClasses.length > 64) throw invalid('durableObjectClasses capacity')
 
+        // Ports are unique across the snapshot (the cell rejects a duplicate
+        // whole), so a clash excludes just this worker instead.
+        const tcpRoutes = normalizeTcpRoutes(worker.tcpRoutes, tcpPorts)
+
         const containers = normalizeOfContainers(
           worker.containers,
           new Map((worker.durableObjectClasses ?? []).map((c) => [c.className, c] as const))
@@ -1201,6 +1240,7 @@ export function buildComputeDesiredPayload(input: {
           ...(durableObjectClasses.length ? { durableObjectClasses } : {}),
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
+          ...(tcpRoutes.length ? { tcpRoutes } : {}),
           // Gradual deployments — emitted only while a split is active so
           // unsplit snapshots stay byte-identical (same wire-compat rule as
           // durableObjectClasses). The weights are validated against the
@@ -1212,6 +1252,7 @@ export function buildComputeDesiredPayload(input: {
         workerIds.add(worker.workerId)
         candidateIds.add(worker.workerId)
         workerNames.add(worker.name)
+        for (const route of tcpRoutes) tcpPorts.add(route.port)
         for (const route of routes) hostnames.add(route.hostname)
       } catch (error) {
         // One poisoned worker must not take down the whole cell's

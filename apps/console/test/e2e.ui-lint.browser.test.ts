@@ -9,9 +9,19 @@
  *
  * Fails with a report of new findings. Fix the UI, mark the element with
  * `data-lint-ignore="<rule>"`, or add an entry to test/ui-lint/allowlist.ts.
+ * Every page, dialog, inline form and popover is also linted
+ *  - in zh-CN (switched in place), which adds the `untranslated` rule,
+ *  - at a 768px viewport,
+ *  - with each field focused once (the `focus-ring` rule).
+ * UI_LINT_VARIANTS=base skips those passes for a quicker run; a comma list
+ * (zh,narrow,focus,popover) picks some of them.
+ *
  * Set UI_LINT_OUT=<dir> to also write report.txt and screenshots there.
  * Add UI_LINT_SHOTS=all to screenshot every page and dialog, not only
  * those with findings, for a visual review.
+ * Add UI_LINT_BASELINE=<dir of an earlier UI_LINT_SHOTS=all run> to compare
+ * every screenshot with it: diff.txt lists changed and new shots, most
+ * changed first, and diff/ holds a highlighted copy of each.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,11 +29,19 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, signedInContext, type Harness } from './harness.js'
 import { formatViolations, lintPage, violationKey, type Violation } from './ui-lint/index.js'
+import { diffShots } from './ui-lint/shot-diff.js'
+import { en } from '../app/locales/en.js'
 
 const run =
   Boolean(process.env.DATABASE_URL) && existsSync(join(process.cwd(), '.output/public/index.html'))
 const OUT = process.env.UI_LINT_OUT
 const ALL_SHOTS = process.env.UI_LINT_SHOTS === 'all'
+const BASELINE = process.env.UI_LINT_BASELINE
+const VARIANTS = new Set(
+  (process.env.UI_LINT_VARIANTS ?? 'zh,narrow,focus,popover').split(',').map((v) => v.trim())
+)
+const WIDE = { width: 1280, height: 860 }
+const NARROW = { width: 768, height: 1024 }
 
 /** Buttons that open a create/edit dialog or inline form. Destructive or
  * fire-and-forget actions (Delete, Deploy, Run…) are deliberately absent. */
@@ -35,7 +53,9 @@ const MAX_PAGES = 120
 describe.skipIf(!run)('ui lint crawl', () => {
   let h: Harness
   let browser: Browser
-  const sfx = Math.random().toString(16).slice(2, 8)
+  // Each boot gets its own database, so names can stay the same run to run
+  // (screenshots of two runs then only differ where the UI did).
+  const sfx = 'a1b2c3'
   const cellId = `ul-${sfx}`
   const team = `ult-${sfx}`
   const base = `/api/v1/cells/${cellId}`
@@ -64,6 +84,15 @@ describe.skipIf(!run)('ui lint crawl', () => {
     )
     const teamBase = `${base}/teams/${team}`
     await api(h.consolePort, 'POST', base + '/kv/namespaces', { teamId: team, title: 'lint-kv' })
+    // Long names: tables, titles and breadcrumbs must wrap or truncate them.
+    await api(h.consolePort, 'POST', base + '/kv/namespaces', {
+      teamId: team,
+      title: 'lint-kv-session-cache-for-the-checkout-service-in-eu-west-production',
+    })
+    await api(h.consolePort, 'POST', `${base}/workers`, {
+      teamId: team,
+      name: 'lint-checkout-service-webhook-forwarder-eu-west-prod',
+    })
     await api(h.consolePort, 'POST', base + '/d1/databases', { teamId: team, name: 'lint-d1' })
     await api(h.consolePort, 'POST', `${base}/workers`, { teamId: team, name: 'lint-w' })
     await api(h.consolePort, 'POST', `${teamBase}/workers/lint-w/deploy-source`, {
@@ -124,7 +153,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
 
   async function openPage(path: string) {
     const ctx = await signedInContext(browser, h.consolePort, {
-      viewport: { width: 1280, height: 860 },
+      viewport: WIDE,
       colorScheme: 'light',
     })
     const page = await ctx.newPage()
@@ -148,9 +177,116 @@ describe.skipIf(!run)('ui lint crawl', () => {
       }, t)
     const light = await lintPage(page, opts)
     await setTheme('dark')
-    const dark = await lintPage(page, { ...opts, where: `${opts.where} [dark]` })
+    const dark = await lintPage(page, {
+      ...opts,
+      where: `${opts.where} [dark]`,
+      config: { ...opts.config, focus: false },
+    })
     await setTheme('light')
     return [...light, ...dark]
+  }
+
+  /** Switch the UI language in place (the console follows the storage event
+   * a language change in another tab fires), so open dialogs stay open. */
+  // The console's English catalog, for telling an untranslated string from one
+  // translated before the language switch. Placeholders split it into pieces.
+  const knownEnglish = Object.values(en)
+    .join('\n')
+    .replace(/\{[^}]+\}/g, '\n')
+    .toLowerCase()
+
+  /** File name for a shot. Generated ids in the URL are dropped so the same
+   * page has the same name run to run (for the baseline diff). */
+  const shotFile = (shot: string) =>
+    shot.replace(/([?&]id=)[0-9a-f]{12,}/g, '$1').replace(/\W+/g, '_')
+
+  async function setLocale(page: Page, locale: string) {
+    await page.evaluate(
+      ([locale, known]) => {
+        ;(window as unknown as Record<string, unknown>).__uiLintEnglish = known
+        localStorage.setItem('openflare-locale', locale)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'openflare-locale', newValue: locale })
+        )
+      },
+      [locale, knownEnglish] as const
+    )
+    await page.waitForTimeout(300)
+  }
+
+  /** Lint what is on screen now (a page, dialog or open form) in every pass:
+   * both themes, field focus, zh-CN and the narrow viewport. */
+  async function lintState(
+    page: Page,
+    where: string,
+    opts: { root?: string; contrast?: boolean } = {}
+  ) {
+    const focus = VARIANTS.has('focus')
+    await record(page, await lintThemes(page, { where, ...opts, config: { focus } }), where)
+    if (VARIANTS.has('zh')) {
+      await setLocale(page, 'zh-CN')
+      const zw = `${where} [zh-CN]`
+      await record(
+        page,
+        await lintPage(page, {
+          where: zw,
+          root: opts.root,
+          contrast: false,
+          config: { locale: 'zh-CN' },
+        }),
+        zw
+      )
+      await setLocale(page, 'en')
+    }
+    if (VARIANTS.has('narrow')) {
+      await page.setViewportSize(NARROW)
+      await page.waitForTimeout(300)
+      const nw = `${where} [768px]`
+      await record(page, await lintPage(page, { where: nw, root: opts.root, contrast: false }), nw)
+      await page.setViewportSize(WIDE)
+      await page.waitForTimeout(200)
+    }
+  }
+
+  /** Open each menu, listbox or disclosure button in main once and lint what it shows. */
+  async function lintPopovers(page: Page, path: string) {
+    if (!VARIANTS.has('popover')) return
+    const triggers = page.locator(
+      'main button[aria-haspopup]:not([aria-haspopup="false"]), main [role="combobox"][aria-expanded="false"]'
+    )
+    const tried = new Set<string>()
+    for (let i = 0; i < Math.min(await triggers.count(), 12); i++) {
+      const t = triggers.nth(i)
+      if (!(await t.isVisible().catch(() => false)) || (await t.isDisabled().catch(() => true)))
+        continue
+      const name = (
+        (await t.getAttribute('aria-label').catch(() => '')) ||
+        (await t.innerText().catch(() => '')) ||
+        `#${i}`
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 40)
+      if (tried.has(name)) continue
+      tried.add(name)
+      await t.click({ timeout: 3000 }).catch(() => undefined)
+      await page.waitForTimeout(250)
+      if (new URL(page.url()).pathname !== path.split('?')[0]) {
+        await page.goto(url(path), { waitUntil: 'domcontentloaded' })
+        await settle(page)
+        continue
+      }
+      const pop = page
+        .locator('[role="menu"]:visible, [role="listbox"]:visible, .popover:visible')
+        .last()
+      const root = (await pop.isVisible().catch(() => false)) ? '[data-lint-root]' : undefined
+      if (root) await pop.evaluate((el) => el.setAttribute('data-lint-root', ''))
+      await lintState(page, `${path} menu "${name}"`, { root, contrast: !!root })
+      if (root)
+        await pop.evaluate((el) => el.removeAttribute('data-lint-root')).catch(() => undefined)
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(150)
+    }
   }
 
   async function record(page: Page, vs: Violation[], shot: string) {
@@ -166,8 +302,10 @@ describe.skipIf(!run)('ui lint crawl', () => {
     }
     if ((fresh || ALL_SHOTS) && OUT)
       await page.screenshot({
-        path: join(OUT, `${shot.replace(/\W+/g, '_')}.png`),
+        path: join(OUT, `${shotFile(shot)}.png`),
         fullPage: ALL_SHOTS,
+        animations: 'disabled',
+        caret: 'hide',
       })
   }
 
@@ -200,14 +338,13 @@ describe.skipIf(!run)('ui lint crawl', () => {
   async function lintRoute(path: string): Promise<string[]> {
     const page = await openPage(path)
     try {
-      await record(page, await lintThemes(page, { where: path }), path)
+      await lintState(page, path)
       // Collapsed panels (e.g. Settings > Step-up) hide whole forms: open them all and lint again.
       const closed = page.locator('main details:not([open])')
       if (await closed.count()) {
         await closed.evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true)))
         await settle(page)
-        const where = `${path} with panels open`
-        await record(page, await lintThemes(page, { where, contrast: false }), where)
+        await lintState(page, `${path} with panels open`, { contrast: false })
       }
       const buttons = page.locator('main button, main a.btn')
       const tried = new Set<string>()
@@ -223,8 +360,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
         if (await dlg.isVisible({ timeout: 1500 }).catch(() => false)) {
           await page.waitForTimeout(350)
           await dlg.evaluate((el) => el.setAttribute('data-lint-root', ''))
-          const where = `${path} dialog "${name}"`
-          await record(page, await lintThemes(page, { where, root: '[data-lint-root]' }), where)
+          await lintState(page, `${path} dialog "${name}"`, { root: '[data-lint-root]' })
           await page.keyboard.press('Escape')
           await page.waitForTimeout(250)
           if (await dlg.isVisible().catch(() => false)) {
@@ -237,8 +373,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
         } else {
           // Inline form expanded in place.
           await settle(page)
-          const where = `${path} after "${name}"`
-          await record(page, await lintThemes(page, { where, contrast: false }), where)
+          await lintState(page, `${path} after "${name}"`, { contrast: false })
           // The expansion can add or hide buttons before index i (e.g. "+ Condition"
           // replaces "+ New rule"); rescan from the start, `tried` skips repeats.
           i = -1
@@ -252,10 +387,10 @@ describe.skipIf(!run)('ui lint crawl', () => {
         await pal.waitFor({ timeout: 3000 })
         await page.waitForTimeout(250)
         await pal.evaluate((el) => el.setAttribute('data-lint-root', ''))
-        const where = `${path} command palette`
-        await record(page, await lintThemes(page, { where, root: '[data-lint-root]' }), where)
+        await lintState(page, `${path} command palette`, { root: '[data-lint-root]' })
         await page.keyboard.press('Escape')
       }
+      await lintPopovers(page, path)
       return await discover(page)
     } finally {
       await page.context().close()
@@ -285,7 +420,8 @@ describe.skipIf(!run)('ui lint crawl', () => {
       (errors.length ? `\n\n[crawl errors]\n  ${errors.join('\n  ')}` : '')
     if (OUT) writeFileSync(join(OUT, 'report.txt'), report)
     console.log(report)
+    if (OUT && BASELINE) console.log(await diffShots(browser, BASELINE, OUT))
     expect(visited.size).toBeGreaterThan(15)
     expect(list, report).toEqual([])
-  }, 900_000)
+  }, 1_800_000)
 })

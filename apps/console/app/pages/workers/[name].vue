@@ -41,6 +41,10 @@ const tabs = computed(() => [
   ...(features.on('analytics')
     ? [{ label: t('worker.tab.analytics'), name: 'workers-name-analytics', path: '/analytics' }]
     : []),
+  // Only when the feature is on for this team.
+  ...(features.on('tcpIngress')
+    ? [{ label: t('worker.tab.tcp'), name: 'workers-name-tcp', path: '/tcp' }]
+    : []),
   // Only when the feature is on, the active version declares `[[containers]]` and the cell runs them.
   ...(features.on('workerContainers') &&
     has('containers') &&

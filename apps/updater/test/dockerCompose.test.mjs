@@ -119,6 +119,7 @@ test('active optional profiles are preserved', () => {
   assert.deepEqual(profilesForExistingServices(['of-container-agent']), ['containers'])
   assert.deepEqual(profilesForExistingServices(['build-registry']), ['builds'])
   assert.deepEqual(profilesForExistingServices(['build-runner']), ['builds'])
+  assert.deepEqual(profilesForExistingServices(['worker-tcp-ingress']), ['tcpingress'])
 })
 
 test('update services include base and existing optional services, never updater', () => {

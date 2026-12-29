@@ -2257,6 +2257,11 @@
       "stability": "internal"
     },
     {
+      "code": "OF_MAX_WORKER_TCP_ROUTES",
+      "meaning": "Control-plane intake bound on the number of inbound TCP routes one Worker may hold; a limit constant surfaced in validation messages, not an error code.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_MAX_WORKER_ENV_ENTRIES",
       "meaning": "",
       "stability": "undecided",
@@ -2948,6 +2953,31 @@
       "code": "OF_TAKEOVER_OVERSIZED",
       "meaning": "The writer takeover endpoint rejected a request body over its size bound before accepting work.",
       "stability": "internal"
+    },
+    {
+      "code": "OF_TCP_ROUTE_LIMIT",
+      "meaning": "The Worker already has the maximum number of TCP routes (16). Delete one before adding another.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TCP_ROUTE_NOT_FOUND",
+      "meaning": "No active TCP route of this Worker uses the given port.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TCP_ROUTE_POOL_EXHAUSTED",
+      "meaning": "Every port in the TCP ingress range of the cell is in use or cooling down, so no free port could be picked.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TCP_ROUTE_PORT_OUT_OF_RANGE",
+      "meaning": "The requested TCP route port is outside the TCP ingress port range the cell reports.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TCP_ROUTE_PORT_TAKEN",
+      "meaning": "The requested port is already used, or still cooling down, by another TCP route or public container port on the cell.",
+      "stability": "contract"
     },
     {
       "code": "OF_TEAM_EXISTS",

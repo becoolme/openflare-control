@@ -42,6 +42,7 @@ INSTALLER_SERVICE_LIMITS=(
   'OF_CONTAINER_RUNNER|1.0|512M|512'
   'OF_CONTAINER_GATEWAY|0.5|256M|256'
   'OF_TCP_INGRESS|0.5|256M|256'
+  'WORKER_TCP_INGRESS|0.5|256M|256'
 )
 
 # Egress interceptor every tenant container is fronted by when Containers is
@@ -114,6 +115,12 @@ Common options:
                                 it later
   --standalone-public-tcp-ports MIN-MAX
                                 host port pool (default 20000-20999, >= 1024)
+  --tcp-ingress-ports MIN-MAX|off
+                                host port range for Worker TCP routes (labs
+                                feature tcpIngress; off by default, >= 1024,
+                                at most 8192 ports). Starts the
+                                worker-tcp-ingress listener; open the range in
+                                the host firewall / cloud security group
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
                                 (a runner-flag change first backs up every live
@@ -260,6 +267,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
     OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
+    OPENFLARE_TCP_INGRESS_PORTS
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_ALLOW_PLAINTEXT
     OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS
     OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS
@@ -347,6 +355,7 @@ installer_init_defaults() {
   INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+  OPENFLARE_TCP_INGRESS_PORTS=${OPENFLARE_TCP_INGRESS_PORTS:-}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
   OPENFLARE_GIT_RUNNER_ID=${OPENFLARE_GIT_RUNNER_ID:-all-in-one}
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=${OPENFLARE_GIT_RUNNER_COMMIT_STATUS:-1}
@@ -469,6 +478,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1 ;;
       --standalone-public-tcp-ports|--standalone-public-tcp-ports=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=1 ;;
+      --tcp-ingress-ports|--tcp-ingress-ports=*)
+        INPUT_EXPLICIT_OPENFLARE_TCP_INGRESS_PORTS=1 ;;
       --reserved-worker-labels|--reserved-worker-labels=*)
         INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
       --backup-age-recipients|--backup-age-recipients=*)
@@ -605,6 +616,9 @@ installer_apply_config_key_or_die() {
       ;;
     OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS)
       installer_set_config_input OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS "$value"
+      ;;
+    OPENFLARE_TCP_INGRESS_PORTS)
+      installer_set_config_input OPENFLARE_TCP_INGRESS_PORTS "$value"
       ;;
     OPENFLARE_CLOUDFLARE_EDGE_MODE)
       OPENFLARE_EDGE_MODE_CHOICE=$value
@@ -1027,6 +1041,14 @@ installer_parse_args() {
         ;;
       --standalone-public-tcp-ports=*)
         OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${arg#*=}
+        ;;
+      --tcp-ingress-ports)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TCP_INGRESS_PORTS=$1
+        ;;
+      --tcp-ingress-ports=*)
+        OPENFLARE_TCP_INGRESS_PORTS=${arg#*=}
         ;;
       --github-webhook-host)
         shift

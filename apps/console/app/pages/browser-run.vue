@@ -329,6 +329,7 @@ const restSnippet = `# OpenFlare control-plane binding record
           display: flex;
           justify-content: space-between;
           align-items: center;
+          gap: 8px 12px;
         "
       >
         <div>

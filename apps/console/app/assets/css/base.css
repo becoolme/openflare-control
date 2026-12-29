@@ -281,6 +281,13 @@ h1 ~ .badge {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Banner buttons sit beside the text, never inline in its last line. */
+.bn-acts {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-self: center;
+}
 .menu {
   position: absolute;
   z-index: 5;

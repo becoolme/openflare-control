@@ -64,6 +64,7 @@ const ids = [
   'durableObjects',
   'r2PublicAccess',
   'd1TimeTravel',
+  'tcpIngress',
 ]
 const initialFeatures = () => ids.map((id) => feature(id))
 

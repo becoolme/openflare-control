@@ -55,6 +55,8 @@
   "storagePurge",
   "streamingTailConsumers",
   "tailConsumers",
+  "tcpIngress",
+  "tcpIngressPorts",
   "unsafeEval",
   "vectorize",
   "vectorizePurge",

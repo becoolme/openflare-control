@@ -301,7 +301,7 @@ export const MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL = 16
  * clients never reach another tenant's database. */
 export const PUBLIC_PORT_COOLDOWN_MS = DAY_MS
 
-const allowCidrsInput = z
+export const allowCidrsInput = z
   .array(z.string().min(1).max(64))
   .min(1)
   .max(32)
@@ -486,7 +486,7 @@ export const updatePublicPortInput = z
 
 /** Public-port CIDR issues carry user-written examples; keep them instead of
  * reducing the failure to the generic field-path error. */
-function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
+export function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown) {
   const result = schema.safeParse(value)
   if (result.success) return result.data
   const issue = result.error.issues[0]
@@ -535,7 +535,7 @@ export const containerSecretBatchInput = z
   })
   .strict()
 
-function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boolean | undefined) {
+export function assertInternetConfirmed(allowCidrs: readonly string[], confirmed?: boolean) {
   if (allowCidrs.some(cidrIsAnyAddress) && confirmed !== true)
     throw new OfControlError(
       400,

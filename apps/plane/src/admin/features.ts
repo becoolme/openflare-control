@@ -2,8 +2,43 @@ import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { resolveAuditActor, requestIdOf, requestIp } from '../audit.js'
 import { featureUpdateInput } from '../featureFlags.js'
-import { type AdminDeps, isMaster, parse, readJson, requireMasterToken } from './context.js'
+import { autoPublishCell } from '../publish.js'
+import { type AdminDeps, isMaster, parse, readJson, requireMasterToken, rows } from './context.js'
 import { teamRole } from './members.js'
+
+/**
+ * Features whose effective state is rendered into cell snapshots. The cell
+ * view reads the stored overrides at publish time, so a toggle only reaches
+ * running nodes once every affected cell is republished.
+ */
+const SNAPSHOT_FEATURES: Record<string, (teamId: string | null) => [string, unknown[]]> = {
+  tcpIngress: (teamId) => [
+    `select distinct cluster_id from plane_worker_tcp_routes
+      where released_at is null and ($1::text is null or team_id = $1)
+      order by cluster_id`,
+    [teamId],
+  ],
+}
+
+/** Republish the cells a snapshot-rendered feature toggle affects. Best
+ * effort per cell: the toggle is already committed, and a cell that fails to
+ * publish now converges on its next publication. */
+async function republishForFeature(
+  deps: AdminDeps,
+  featureId: string,
+  teamId: string | null
+): Promise<void> {
+  const query = SNAPSHOT_FEATURES[featureId]
+  if (!query) return
+  const [sql, params] = query(teamId)
+  for (const row of await rows(deps, sql, params)) {
+    try {
+      await autoPublishCell(deps, String(row.cluster_id), 'CONFIG', null, teamId ?? undefined)
+    } catch (error) {
+      console.warn('feature toggle republish failed', featureId, row.cluster_id, error)
+    }
+  }
+}
 
 export function registerFeatures(app: Hono, deps: AdminDeps) {
   function service() {
@@ -48,6 +83,7 @@ export function registerFeatures(app: Hono, deps: AdminDeps) {
     // The service wrote feature.update in the same transaction as the state
     // change; the generic mutation middleware must not add a second row.
     c.set('auditRecorded', true)
+    await republishForFeature(deps, c.req.param('id'), null)
     return c.json({ data })
   })
   /** Team feature governance accepts the master/admin principal or a team
@@ -104,6 +140,7 @@ export function registerFeatures(app: Hono, deps: AdminDeps) {
     // The service wrote feature.update in the same transaction as the state
     // change; the generic mutation middleware must not add a second row.
     c.set('auditRecorded', true)
+    await republishForFeature(deps, c.req.param('id'), teamId)
     return c.json({ data })
   })
 }

@@ -73,6 +73,7 @@ export const featureImpactSummary = z.strictObject({
     existingHyperdrives: z.number().int().nonnegative().optional(),
     existingWorkflows: z.number().int().nonnegative().optional(),
     existingDurableObjectClasses: z.number().int().nonnegative().optional(),
+    existingTcpRoutes: z.number().int().nonnegative().optional(),
     publicR2Buckets: z.number().int().nonnegative().optional(),
     existingD1Databases: z.number().int().nonnegative().optional(),
     existingExtensions: z.number().int().nonnegative().optional(),
@@ -672,6 +673,18 @@ export class FeatureFlags {
         client,
         'select count(*)::int as count from plane_extensions'
       )
+    } else if (featureId === 'tcpIngress') {
+      counts.existingTcpRoutes = await this.count(
+        client,
+        `select count(*)::int as count from plane_worker_tcp_routes
+          where released_at is null and ($1::text is null or team_id=$1)`,
+        [teamId ?? null]
+      )
+      return {
+        message:
+          'Turning this off closes the public TCP listeners of existing routes. The routes stay stored and reopen when it is turned back on.',
+        counts,
+      }
     }
     return {
       message: 'Existing resources are not stopped by this override.',

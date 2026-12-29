@@ -56,11 +56,17 @@ describe('feature registry', () => {
       'durableObjects',
       'r2PublicAccess',
       'd1TimeTravel',
+      'tcpIngress',
     ])
-    for (const feature of OF_FEATURE_DEFINITIONS) {
+    const stable = OF_FEATURE_DEFINITIONS.filter((feature) => feature.id !== 'tcpIngress')
+    for (const feature of stable) {
       expect(feature.stage).toBe('stable')
       expect(feature.default).toBe(true)
     }
+    // Opt-in: off until an operator enables it and a team turns it on.
+    const tcpIngress = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'tcpIngress')
+    expect(tcpIngress).toMatchObject({ stage: 'labs', default: false })
+    expect(tcpIngress?.requires.capabilities?.all).toEqual(['tcpIngress'])
     for (const feature of OF_FEATURE_DEFINITIONS.slice(0, 9)) {
       expect(feature.scopes).toEqual(['instance'])
     }

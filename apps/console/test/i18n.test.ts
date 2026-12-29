@@ -723,3 +723,23 @@ describe('translatePlural', () => {
     )
   })
 })
+
+describe('locale sync across tabs', () => {
+  afterEach(() => useI18n().setLocale('en'))
+
+  it('follows a language change saved by another tab', () => {
+    const { locale } = useI18n()
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'zh-CN' })
+    )
+    expect(locale.value).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+  })
+
+  it('ignores other keys and unknown locales', () => {
+    const { locale } = useI18n()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'zh-CN' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'fr' }))
+    expect(locale.value).toBe('en')
+  })
+})
