@@ -475,6 +475,19 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(false)
   })
 
+  it('closes the unbind confirmation after a non-precondition failure', async () => {
+    const wrapper = mountManager({ binding: { ...binding, status: 'DISABLED' } })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    await wrapper.setProps({
+      error: 'Finish active deployments and close previews first',
+      errorStatus: 409,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-unbind"]').exists()).toBe(true)
+  })
+
   it('emits edit and disconnect for an active binding', async () => {
     const wrapper = mountManager({ binding })
     await wrapper

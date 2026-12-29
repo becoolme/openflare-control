@@ -180,12 +180,13 @@ const canDisconnect = computed(() => props.binding?.status === 'ACTIVE')
  * the first click only names what would stop deploying. The armed state is
  * keyed to the binding itself — once the parent reports a different
  * status/repository/branch (a successful disconnect or reconnect), the
- * confirmation must not lie in wait for the next binding. */
+ * disconnect confirmation must not lie in wait for the next binding. */
 const confirmDisconnect = ref(false)
 const confirmUnbind = ref(false)
 /* The revision is captured when Unbind opens the confirmation. Once the
  * server rejects it with 412, the refreshed binding supplies the next
- * captured revision while the confirmation stays open on the new data. */
+ * captured revision while the confirmation stays open on the new data. Other
+ * failures close the confirmation like any other completed attempt. */
 const unbindRevision = ref('')
 function armUnbind() {
   unbindRevision.value = props.binding?.revision ?? ''
@@ -233,13 +234,15 @@ watch(
 watch(
   () => props.errorStatus,
   (status) => {
-    if (status !== 412 || !confirmUnbind.value) return
-    if (props.binding?.status === 'DISABLED' && props.binding.revision) {
-      unbindRevision.value = props.binding.revision
-    } else {
-      confirmUnbind.value = false
-      unbindRevision.value = ''
+    if (status == null || !confirmUnbind.value) return
+    if (status === 412) {
+      if (props.binding?.status === 'DISABLED' && props.binding.revision) {
+        unbindRevision.value = props.binding.revision
+        return
+      }
     }
+    confirmUnbind.value = false
+    unbindRevision.value = ''
   }
 )
 /* Entering or leaving the edit form disarms too: a form Cancel/Save must
