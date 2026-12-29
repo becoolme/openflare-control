@@ -159,8 +159,16 @@ const INTERNAL_POLL_SQL = ((): string => {
   // Mirror the classifier's entrypoint gate: a captured non-probe
   // entrypoint means application traffic even on a probe-shaped URL, so
   // the URL/message arms only count when no entrypoint was captured.
+  // Rows are relabelled at ingest, so the precise arms below only decide
+  // legacy rows, yet they would parse meta and run every LIKE arm for each
+  // application outcome. Every arm needs one of these literals to match, so
+  // three substring probes settle ordinary rows first.
+  const probeHint =
+    `(instr(coalesce(meta, ''), '${INTERNAL_PROBE_ENTRYPOINT}') > 0 or ` +
+    `instr(lower(coalesce(url, '')), '://of-wu') > 0 or ` +
+    `instr(lower(message), '://of-wu') > 0)`
   return (
-    `(kind = '${INTERNAL_LOG_KIND}' or (kind in ('outcome', '') and ` +
+    `(kind = '${INTERNAL_LOG_KIND}' or (kind in ('outcome', '') and ${probeHint} and ` +
     `(${entrypoint} = '${INTERNAL_PROBE_ENTRYPOINT}' or ` +
     `(${entrypoint} = '' and (${urlArms.join(' or ')} or ${messageArms.join(' or ')})))))`
   )
@@ -209,9 +217,54 @@ function rowToLog(row: RawRow, day: string, clientIpMode: ClientIpMode): Written
   }
 }
 
-const SELECT = `select id, cell_id, worker_id, team_id, boot_id, seq, ts_ms, level, kind, message,
+const LOG_COLUMNS = `id, cell_id, worker_id, team_id, boot_id, seq, ts_ms, level, kind, message,
   outcome, status, code, truncated, invocation_id, "trigger", method, url, cpu_ms, wall_ms,
-  script_version, client_ip, country, asn, meta, fields from logs`
+  script_version, client_ip, country, asn, meta, fields`
+
+/**
+ * Every team present in a day file, read as one index seek per team. The time
+ * indexes lead with `team_id`, so an operator query that names no team could
+ * not use them and scanned the whole day; this clause makes the same
+ * `(team_id, …, ts_ms)` range seeks available without a schema change. It is
+ * evaluated inside the statement, so it sees the same snapshot as the rows.
+ */
+const ANY_TEAM_SQL = `team_id in (
+  with recursive teams(id) as (
+    select min(team_id) from logs
+    union all
+    select (select min(next.team_id) from logs next where next.team_id > teams.id)
+      from teams where teams.id is not null
+  )
+  select id from teams where id is not null)`
+
+/** Past this many workers, one seek per team and worker costs more than
+ * filtering the team's time range. */
+const MAX_WORKER_INDEX_SEEKS = 64
+
+/** The `from` target and extra clause that bound a read by an index range. */
+function logSource(q: Pick<LogQueryInput, 'teamIds' | 'workerIds' | 'invocationId'>): {
+  from: string
+  clause: string
+} {
+  if (q.invocationId) return { from: 'logs indexed by logs_invocation', clause: '1=1' }
+  const workers = q.workerIds?.length ?? 0
+  const index = workers > 0 && workers <= MAX_WORKER_INDEX_SEEKS ? 'logs_worker_ts' : 'logs_team_ts'
+  return {
+    from: `logs indexed by ${index}`,
+    clause: q.teamIds?.length ? '1=1' : ANY_TEAM_SQL,
+  }
+}
+
+const dayStartMs = (day: string): number => Date.parse(`${day}T00:00:00.000Z`)
+
+/**
+ * Newest-first reads walk the window in slices that start here and grow by
+ * {@link SCAN_SLICE_GROWTH}. A page of recent rows then reads a few minutes of
+ * index instead of sorting the entire window, while a selective filter still
+ * reaches the window's start in a handful of statements.
+ */
+const FIRST_SCAN_SLICE_MS = 5 * 60 * 1000
+const SCAN_SLICE_GROWTH = 4
 
 const EXPORT_SELECT = `select export_order.id as export_order_id, logs.id, logs.cell_id,
   logs.worker_id, logs.team_id, logs.boot_id, logs.seq, logs.ts_ms, logs.level, logs.kind,
@@ -323,6 +376,9 @@ function inList(
 function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
   const clauses: string[] = []
   const params: SqlValue[] = []
+  // SQLite evaluates unindexed terms in the order written, so the costly poll
+  // predicate goes last and only sees rows the cheap filters kept.
+  let pollClause = ''
   const add = (sql: string, values: SqlValue[]) => {
     if (!sql) return
     clauses.push(sql)
@@ -345,13 +401,13 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
   )
   const onlyInternal = q.kind === INTERNAL_LOG_KIND || whereKindInternal
   if (onlyInternal) {
-    add(INTERNAL_POLL_SQL, [])
+    pollClause = INTERNAL_POLL_SQL
     // A conflicting explicit kind still applies as its own filter; the
     // predicate above only widens the internal arm to legacy rows.
     if (q.kind && q.kind !== INTERNAL_LOG_KIND) add('kind = ?', [q.kind])
   } else {
     if (q.kind) add('kind = ?', [q.kind])
-    if (!q.includeInternal) add(`not ${INTERNAL_POLL_SQL}`, [])
+    if (!q.includeInternal) pollClause = `not ${INTERNAL_POLL_SQL}`
   }
   if (q.outcome) add('outcome = ?', [q.outcome])
   if (q.q) add('instr(lower(message), lower(?)) > 0', [q.q])
@@ -383,6 +439,7 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
     const compiled = compileWhere(clause)
     add(compiled.sql, compiled.params)
   }
+  if (pollClause) clauses.push(pollClause)
   return { sql: clauses.length ? clauses.join(' and ') : '1=1', params }
 }
 
@@ -405,7 +462,10 @@ function assertAggregationWindow(q: LogQueryInput, nowMs: number): void {
   }
 }
 
-function boundQueryWindow(q: LogQueryInput, nowMs: number): LogQueryInput {
+function boundQueryWindow(
+  q: LogQueryInput,
+  nowMs: number
+): LogQueryInput & { since: number; until: number } {
   const until = q.until ?? nowMs
   const since = q.since ?? until - DEFAULT_LOG_QUERY_WINDOW_MS
   if (until - since > MAX_AGGREGATION_WINDOW_MS) {
@@ -449,44 +509,80 @@ function cursorRow(
   return row ? { ...parts, tsMs: row.ts_ms } : null
 }
 
+/** Read up to `limit` rows in page order, visiting only as much of the window
+ * as that takes. `q` must already carry its `since`/`until` bounds. */
+function readOrderedRows<Row>(
+  access: LogReadAccess,
+  q: LogQueryInput & { since: number; until: number },
+  columns: string,
+  limit: number
+): Array<{ day: string; row: Row }> {
+  const direction = q.after ? 'asc' : 'desc'
+  const filter = compileFilters(q)
+  const source = logSource(q)
+  const cursor = cursorRow(access, direction === 'asc' ? q.after : q.before)
+  const out: Array<{ day: string; row: Row }> = []
+  let sliceMs = FIRST_SCAN_SLICE_MS
+  for (const day of relevantDays(access, q, direction)) {
+    const db = access.existing(day)
+    if (!db) continue
+    const clauses = [source.clause, 'ts_ms >= ?', 'ts_ms <= ?']
+    const cursorParams: SqlValue[] = []
+    let from = Math.max(q.since, dayStartMs(day))
+    let to = Math.min(q.until, dayStartMs(day) + DAY_MS - 1)
+    if (cursor && day === cursor.day) {
+      if (direction === 'asc') {
+        clauses.push('(ts_ms > ? or id > ?)')
+        from = Math.max(from, cursor.tsMs)
+      } else {
+        clauses.push('(ts_ms < ? or id < ?)')
+        to = Math.min(to, cursor.tsMs)
+      }
+      cursorParams.push(cursor.tsMs, cursor.id)
+    }
+    const statement = db.prepare(
+      `select ${columns} from ${source.from} where ${clauses.join(' and ')} and ${filter.sql}
+        order by ts_ms ${direction}, id ${direction}
+        limit ?`
+    )
+    // An invocation lookup is already a handful of rows, and an ascending
+    // read starts at its cursor; neither gains from slicing.
+    const sliced = direction === 'desc' && !q.invocationId
+    while (to >= from && out.length < limit) {
+      const low = sliced ? Math.max(from, to - sliceMs + 1) : from
+      const rows = statement.all(
+        low,
+        to,
+        ...cursorParams,
+        ...filter.params,
+        limit - out.length
+      ) as unknown as Row[]
+      for (const row of rows) out.push({ day, row })
+      to = low - 1
+      sliceMs *= SCAN_SLICE_GROWTH
+    }
+    if (out.length >= limit) break
+  }
+  return out
+}
+
 export function queryLogs(
   access: LogReadAccess,
   input: LogQueryInput,
   policy: LogReadPolicy
 ): LogPage {
   const q = boundQueryWindow(input, policy.nowMs)
-  const direction = q.after ? 'asc' : 'desc'
-  const filter = compileFilters(q)
-  if (q.matchNone) return { logs: [], hasMore: false, nextCursor: null }
-  const cursor = cursorRow(access, direction === 'asc' ? q.after : q.before)
-  const out: WrittenLogRecord[] = []
-  for (const day of relevantDays(access, q, direction)) {
-    const db = access.existing(day)
-    if (!db) continue
-    const clauses = [filter.sql]
-    const params = [...filter.params]
-    if (cursor && day === cursor.day) {
-      if (direction === 'asc') clauses.push('(ts_ms > ? or (ts_ms = ? and id > ?))')
-      else clauses.push('(ts_ms < ? or (ts_ms = ? and id < ?))')
-      params.push(cursor.tsMs, cursor.tsMs, cursor.id)
-    }
-    params.push(q.limit + 1 - out.length)
-    const rows = db
-      .prepare(
-        `${SELECT} where ${clauses.join(' and ')}
-         order by ts_ms ${direction === 'asc' ? 'asc' : 'desc'}, id ${direction === 'asc' ? 'asc' : 'desc'}
-         limit ?`
-      )
-      .all(...params) as unknown as RawRow[]
-    out.push(...rows.map((row) => rowToLog(row, day, policy.clientIpMode)))
-    if (out.length > q.limit) break
+  if (q.matchNone) {
+    compileFilters(q)
+    return { logs: [], hasMore: false, nextCursor: null }
   }
-  const hasMore = out.length > q.limit
-  const page = out.slice(0, q.limit)
+  const rows = readOrderedRows<RawRow>(access, q, LOG_COLUMNS, q.limit + 1)
+  const hasMore = rows.length > q.limit
+  const page = rows.slice(0, q.limit).map(({ day, row }) => rowToLog(row, day, policy.clientIpMode))
   return {
     logs: page,
     hasMore,
-    nextCursor: direction === 'desc' && hasMore && page.length ? page.at(-1)!.id : null,
+    nextCursor: !q.after && hasMore && page.length ? page.at(-1)!.id : null,
   }
 }
 
@@ -687,9 +783,8 @@ function aggregateInvocationCandidates(
                   count(*) over w as log_count,
                   sum(case when kind='exception' then 1 else 0 end) over w as exceptions,
                   max(case when kind='outcome' or outcome is not null then ts_ms end) over w as outcome_ts
-             from logs
-            where invocation_id is not null and ${filter.sql}
-              and invocation_id in (select value from json_each(?))
+             from logs indexed by logs_invocation
+            where invocation_id in (select value from json_each(?)) and ${filter.sql}
            window w as (partition by invocation_id, cell_id, worker_id, team_id)
          ),
          ranked as (
@@ -703,7 +798,7 @@ function aggregateInvocationCandidates(
          )
          select * from ranked where rn = 1`
       )
-      .all(...filter.params, candidateJson) as unknown as Array<Record<string, unknown>>
+      .all(candidateJson, ...filter.params) as unknown as Array<Record<string, unknown>>
     for (const row of rows) {
       const invocationId = String(row.invocation_id)
       const key = `${row.team_id}:${invocationId}`
@@ -775,29 +870,48 @@ function aggregateInvocationCandidates(
  * false positives, which is why callers refill below. */
 function invocationCandidateBatch(
   db: DatabaseSync,
+  source: { from: string; clause: string },
   filter: { sql: string; params: SqlValue[] },
   position: InvocationOrderKey | null,
-  limit: number
+  limit: number,
+  window: { sinceMs: number; newestMs: number }
 ): InvocationCandidate[] {
   const having = position ? 'having max(ts_ms) < ? or (max(ts_ms) = ? and invocation_id < ?)' : ''
-  const params: SqlValue[] = position
-    ? [...filter.params, position.ts, position.ts, position.invocationId, limit]
-    : [...filter.params, limit]
-  const rows = db
-    .prepare(
-      `select invocation_id, max(ts_ms) as finished
-         from logs
-        where invocation_id is not null and ${filter.sql}
-        group by invocation_id, cell_id, worker_id, team_id
-        ${having}
-        order by finished desc, invocation_id desc
-        limit ?`
-    )
-    .all(...params) as unknown as Array<{ invocation_id: string; finished: number }>
-  return rows.map((row) => ({
-    invocationId: String(row.invocation_id),
-    ts: Number(row.finished),
-  }))
+  const positionParams: SqlValue[] = position
+    ? [position.ts, position.ts, position.invocationId]
+    : []
+  const statement = db.prepare(
+    `select invocation_id, max(ts_ms) as finished
+       from ${source.from}
+      where ${source.clause} and ts_ms >= ? and invocation_id is not null and ${filter.sql}
+      group by invocation_id, cell_id, worker_id, team_id
+      ${having}
+      order by finished desc, invocation_id desc
+      limit ?`
+  )
+  // A call that finishes at or after `low` has its newest row there, so the
+  // rows from `low` on give the exact finish of every such call, and any call
+  // they miss is older than all of them. A full batch is therefore final;
+  // a short one widens the range until it reaches the window's start.
+  const newest = Math.min(window.newestMs, position?.ts ?? window.newestMs)
+  for (let sliceMs = FIRST_SCAN_SLICE_MS; ; sliceMs *= SCAN_SLICE_GROWTH) {
+    const low = Math.max(window.sinceMs, newest - sliceMs)
+    const rows = statement.all(
+      low,
+      ...filter.params,
+      ...positionParams,
+      limit
+    ) as unknown as Array<{
+      invocation_id: string
+      finished: number
+    }>
+    if (rows.length >= limit || low <= window.sinceMs) {
+      return rows.map((row) => ({
+        invocationId: String(row.invocation_id),
+        ts: Number(row.finished),
+      }))
+    }
+  }
 }
 
 export function invocationPageLogs(
@@ -819,6 +933,7 @@ export function invocationPageLogs(
     cursor = { ts, invocationId }
   }
   const filter = compileFilters({ ...q, invocationId: undefined })
+  const source = logSource({ ...q, invocationId: undefined })
   const direction: 'asc' | 'desc' = 'desc'
   const days = relevantDays(access, { ...q, before: undefined, after: undefined }, direction)
   const targetCount = q.limit + 1
@@ -867,7 +982,10 @@ export function invocationPageLogs(
         stream.exhausted = true
         continue
       }
-      const rows = invocationCandidateBatch(db, filter, stream.position, stream.batchSize)
+      const rows = invocationCandidateBatch(db, source, filter, stream.position, stream.batchSize, {
+        sinceMs: Math.max(q.since ?? 0, dayStartMs(stream.day)),
+        newestMs: Math.min(q.until ?? policy.nowMs, dayStartMs(stream.day) + DAY_MS - 1),
+      })
       if (rows.length < stream.batchSize) stream.exhausted = true
       stream.batchSize = refillBatchSize
       if (rows.length) stream.position = rows.at(-1)!
@@ -967,11 +1085,20 @@ export function statsLogs(
   for (const day of days) {
     const db = access.existing(day)
     if (!db) continue
+    // Counting a whole day of every team reads every row anyway; following
+    // an index to each of them is slower than one sequential pass.
+    const wholeDay =
+      !q.teamIds?.length &&
+      !q.workerIds?.length &&
+      !q.invocationId &&
+      (q.since ?? 0) <= dayStartMs(day) &&
+      (q.until ?? policy.nowMs) >= Math.min(policy.nowMs, dayStartMs(day) + DAY_MS - 1)
+    const source = wholeDay ? { from: 'logs not indexed', clause: '1=1' } : logSource(q)
     const rows = db
       .prepare(
         `select ts_ms - (ts_ms % ?) as bucket, coalesce(cast(${expr.sql} as text), '_null') as grp,
                 level, count(*) as count
-           from logs where ${filter.sql}
+           from ${source.from} where ${source.clause} and ${filter.sql}
           group by bucket, grp, level
           limit ?`
       )
@@ -1037,7 +1164,11 @@ export function fieldKeysLogs(
   // Pin `until` to the same clock reading as `since`: the default window is
   // derived from it, and two separate `now()` calls would push a maximum
   // `hours` look-back past the query window bound.
-  const rows = queryLogs(access, { ...q, since, until: q.until ?? now, limit: sample }, policy).logs
+  const window = boundQueryWindow({ ...q, since, until: q.until ?? now, limit: sample }, now)
+  if (q.matchNone) return []
+  // Only the field names matter, so read that one column instead of building
+  // up to 10,000 complete records.
+  const rows = readOrderedRows<Pick<RawRow, 'fields'>>(access, window, 'fields', sample)
   const keys = new Set<string>()
   const walk = (value: unknown, prefix: string, depth: number) => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 2) return
@@ -1048,7 +1179,7 @@ export function fieldKeysLogs(
       walk(child, path, depth + 1)
     }
   }
-  for (const row of rows) walk(row.fields, '', 1)
+  for (const { row } of rows) walk(parseJsonObject(row.fields), '', 1)
   return [...keys].sort()
 }
 
