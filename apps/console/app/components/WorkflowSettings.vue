@@ -201,102 +201,92 @@ async function save() {
   <UiDialog :open="true" :label="title" dlg-class="workflow-form" @close="!busy && emit('close')">
     <template #title>{{ title }}</template>
     <form class="dlg-body" @submit.prevent="save">
-      <fieldset class="wf-fields" :disabled="loading || busy">
-        <label class="control-field wf-wide"
-          >{{ t('workflowSettings.worker') }}
-          <input
-            v-if="editingExisting"
-            :aria-label="t('workflowSettings.worker')"
-            :value="owner"
-            readonly
-          />
-          <UiSelect v-else :aria-label="t('workflowSettings.worker')" v-model="owner" required
-            ><option disabled value="">{{
-              loading && !workers.length ? t('common.loading') : t('workflowSettings.selectWorker')
-            }}</option
-            ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
-              >{{ w.teamId }} / {{ w.name }}</option
-            ></UiSelect
-          ></label
-        >
-        <label class="control-field"
-          >{{ t('workflowSettings.workflowName') }}
-          <input
-            v-model.trim="name"
-            class="mono"
-            required
-            :disabled="editingExisting"
-            maxlength="64"
-            pattern="[A-Za-z0-9_\-]{1,64}"
-            placeholder="order-pipeline"
-        /></label>
-        <label class="control-field"
-          >{{ t('workflowSettings.bindingName') }}
-          <input v-model="binding" class="mono" required maxlength="64"
-        /></label>
-        <label class="control-field"
-          >{{ t('workflowSettings.className') }}
-          <input
-            v-model.trim="className"
-            class="mono"
-            required
-            maxlength="64"
-            pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
-            placeholder="OrderPipeline"
-        /></label>
-        <label class="control-field"
-          >{{ t('workflowSettings.classExportedBy') }}
-          <UiSelect :aria-label="t('workflowSettings.classExportedBy')" v-model="target"
-            ><option value="">{{ t('workflowSettings.thisWorker') }}</option
-            ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
-              w.name
-            }}</option></UiSelect
-          ></label
-        >
-        <details class="wf-more wf-wide"
-          ><summary>{{ t('workflowSettings.limitsAndRetention') }}</summary>
-          <div class="wf-fields wf-more-body">
-            <label class="control-field"
-              >{{ t('workflowSettings.stepLimit') }}
-              <input v-model="steps" type="number" min="1" max="100000"
-            /></label>
-            <label class="control-field"
-              >{{ t('workflowSettings.concurrencyLimit') }}
-              <input v-model="concurrency" type="number" min="1" max="4500"
-            /></label>
-            <label class="control-field"
-              >{{ t('workflows.admissionModeLabel') }}
-              <UiSelect :aria-label="t('workflows.admissionModeLabel')" v-model="admissionMode"
-                ><option value="">{{ t('workflows.admissionDefault') }}</option
-                ><option value="reject">{{ t('workflows.admissionReject') }}</option
-                ><option value="queue">{{ t('workflows.admissionQueue') }}</option></UiSelect
-              >
-            </label>
-            <label class="control-field"
-              >{{ t('workflows.queueDepthLabel') }}
-              <input
-                v-model="queueDepth"
-                type="number"
-                min="1"
-                max="100000"
-                :aria-label="t('workflows.queueDepthLabel')"
-                :disabled="admissionMode !== 'queue'"
-            /></label>
-            <label class="control-field"
-              >{{ t('workflowSettings.successRetention') }}
-              <!-- i18n-ignore: duration syntax parsed by the server -->
-              <input v-model.trim="success" placeholder="7 days" :disabled="!!target"
-            /></label>
-            <label class="control-field"
-              >{{ t('workflowSettings.failureRetention') }}
-              <!-- i18n-ignore: duration syntax parsed by the server -->
-              <input v-model.trim="failure" placeholder="30 days" :disabled="!!target"
-            /></label>
-            <p v-if="target" class="wf-retention-note wf-wide" role="note">
-              {{ t('workflowSettings.retentionNote') }}
-            </p>
-          </div>
-        </details>
+      <fieldset class="wf-fieldset" :disabled="loading || busy">
+        <UiFormGrid :cols="2">
+          <UiField span :label="t('workflowSettings.worker')">
+            <input v-if="editingExisting" :value="owner" readonly />
+            <UiSelect v-else v-model="owner" required
+              ><option disabled value="">{{
+                loading && !workers.length
+                  ? t('common.loading')
+                  : t('workflowSettings.selectWorker')
+              }}</option
+              ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
+                >{{ w.teamId }} / {{ w.name }}</option
+              ></UiSelect
+            >
+          </UiField>
+          <UiField :label="t('workflowSettings.workflowName')">
+            <input
+              v-model.trim="name"
+              class="mono"
+              required
+              :disabled="editingExisting"
+              maxlength="64"
+              pattern="[A-Za-z0-9_\-]{1,64}"
+              placeholder="order-pipeline"
+            />
+          </UiField>
+          <UiField :label="t('workflowSettings.bindingName')">
+            <input v-model="binding" class="mono" required maxlength="64" />
+          </UiField>
+          <UiField :label="t('workflowSettings.className')">
+            <input
+              v-model.trim="className"
+              class="mono"
+              required
+              maxlength="64"
+              pattern="[A-Za-z_$][A-Za-z0-9_$]{0,63}"
+              placeholder="OrderPipeline"
+            />
+          </UiField>
+          <UiField :label="t('workflowSettings.classExportedBy')">
+            <UiSelect v-model="target"
+              ><option value="">{{ t('workflowSettings.thisWorker') }}</option
+              ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
+                w.name
+              }}</option></UiSelect
+            >
+          </UiField>
+          <details class="wf-more wf-wide"
+            ><summary>{{ t('workflowSettings.limitsAndRetention') }}</summary>
+            <UiFormGrid :cols="2" class="wf-more-body">
+              <UiField :label="t('workflowSettings.stepLimit')">
+                <input v-model="steps" type="number" min="1" max="100000" />
+              </UiField>
+              <UiField :label="t('workflowSettings.concurrencyLimit')">
+                <input v-model="concurrency" type="number" min="1" max="4500" />
+              </UiField>
+              <UiField :label="t('workflows.admissionModeLabel')">
+                <UiSelect v-model="admissionMode"
+                  ><option value="">{{ t('workflows.admissionDefault') }}</option
+                  ><option value="reject">{{ t('workflows.admissionReject') }}</option
+                  ><option value="queue">{{ t('workflows.admissionQueue') }}</option></UiSelect
+                >
+              </UiField>
+              <UiField :label="t('workflows.queueDepthLabel')">
+                <input
+                  v-model="queueDepth"
+                  type="number"
+                  min="1"
+                  max="100000"
+                  :disabled="admissionMode !== 'queue'"
+                />
+              </UiField>
+              <UiField :label="t('workflowSettings.successRetention')">
+                <!-- i18n-ignore: duration syntax parsed by the server -->
+                <input v-model.trim="success" placeholder="7 days" :disabled="!!target" />
+              </UiField>
+              <UiField :label="t('workflowSettings.failureRetention')">
+                <!-- i18n-ignore: duration syntax parsed by the server -->
+                <input v-model.trim="failure" placeholder="30 days" :disabled="!!target" />
+              </UiField>
+              <p v-if="target" class="wf-retention-note wf-wide" role="note">
+                {{ t('workflowSettings.retentionNote') }}
+              </p>
+            </UiFormGrid>
+          </details>
+        </UiFormGrid>
       </fieldset>
       <p v-if="workersError" role="alert" class="wf-err"
         >{{ workersError }}
@@ -331,19 +321,11 @@ async function save() {
   color: var(--err);
   font-size: 12.5px;
 }
-.wf-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+.wf-fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
-}
-.wf-fields input,
-.wf-fields select {
-  width: 100%;
-  box-sizing: border-box;
 }
 .wf-wide {
   grid-column: 1 / -1;
@@ -362,10 +344,5 @@ async function save() {
   margin: 0;
   color: var(--t3);
   font-size: 12.5px;
-}
-@media (max-width: 520px) {
-  .wf-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

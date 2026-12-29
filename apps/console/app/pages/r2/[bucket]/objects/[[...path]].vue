@@ -1608,8 +1608,7 @@ const publicObjectLinks = computed(() => {
     <UiDialog :open="uploadOpen" width="520px" @close="uploadOpen = false">
       <template #title>{{ t('r2Objects.uploadObject') }}</template>
       <form class="dlg-body" @submit.prevent="submitUpload">
-        <label v-if="!multiUpload">
-          {{ t('r2Objects.upload.key') }}
+        <UiField v-if="!multiUpload" :label="t('r2Objects.upload.key')">
           <input
             v-model="uploadKey"
             placeholder="notes/hello.txt"
@@ -1617,15 +1616,17 @@ const publicObjectLinks = computed(() => {
             class="inp mono"
             @input="markUploadKeyCustom"
           />
-          <span v-if="prefixPath" class="dlg-hint"
-            >{{ t('r2Objects.upload.storedUnder') }}
-            <span class="mono">/{{ prefixPath }}</span></span
-          >
-          <span v-if="uploadKey && uploadKey !== trimmedKey" class="dlg-hint">{{
-            t('r2Objects.upload.trimmedHint')
-          }}</span>
-        </label>
-        <p v-else class="dlg-hint" style="margin: 0">
+          <template v-if="prefixPath || (uploadKey && uploadKey !== trimmedKey)" #hint>
+            <span v-if="prefixPath" class="r2o-hint-line"
+              >{{ t('r2Objects.upload.storedUnder') }}
+              <span class="mono">/{{ prefixPath }}</span></span
+            >
+            <span v-if="uploadKey && uploadKey !== trimmedKey" class="r2o-hint-line">{{
+              t('r2Objects.upload.trimmedHint')
+            }}</span>
+          </template>
+        </UiField>
+        <p v-else class="dlg-hint">
           <I18nText keypath="r2Objects.upload.multi">
             <template #prefix><span class="mono">/{{ prefixPath }}</span></template>
           </I18nText>
@@ -1678,39 +1679,28 @@ const publicObjectLinks = computed(() => {
             />
           </li>
         </ul>
-        <p
-          v-if="tooLarge.length"
-          class="dlg-hint"
-          role="alert"
-          style="color: var(--err); margin: 0"
-          >{{ t('r2Objects.upload.tooLargeHint') }}</p
-        >
-        <label v-if="!uploadItems.length">
-          {{ t('r2Objects.upload.textContent') }}
+        <p v-if="tooLarge.length" class="hint err" role="alert">{{
+          t('r2Objects.upload.tooLargeHint')
+        }}</p>
+        <UiField v-if="!uploadItems.length" :label="t('r2Objects.upload.textContent')">
           <textarea v-model="uploadText" rows="6" class="inp mono" />
-        </label>
-        <label v-if="!multiUpload">
-          {{ t('common.contentType') }}
+        </UiField>
+        <UiField v-if="!multiUpload" :label="t('common.contentType')">
           <input
             v-model="uploadContentType"
             class="inp mono"
             placeholder="application/octet-stream"
           />
-        </label>
-        <label>
-          {{ t('r2Objects.upload.customMetadata') }}
+        </UiField>
+        <UiField :label="t('r2Objects.upload.customMetadata')" :error="metadataError">
           <textarea
             v-model="customMetadata"
             class="inp mono"
             rows="3"
             placeholder='{"owner": "team-a"}'
-            :aria-invalid="!!metadataError"
           />
-          <span v-if="metadataError" class="dlg-hint" role="alert" style="color: var(--err)">{{
-            metadataError
-          }}</span>
-        </label>
-        <p v-if="!activeCell" class="dlg-hint" style="margin: 0">{{
+        </UiField>
+        <p v-if="!activeCell" class="dlg-hint">{{
           t('r2Objects.upload.selectCell')
         }}</p>
         <div class="dlg-acts">
@@ -1900,18 +1890,20 @@ const publicObjectLinks = computed(() => {
               >
             </I18nText>
           </p>
-          <p v-if="confirmDelete.capped" class="dlg-hint" style="margin: 0">{{
+          <p v-if="confirmDelete.capped" class="dlg-hint">{{
             t('r2Objects.delete.folderCappedHint')
           }}</p>
-          <p v-if="confirmDelete.keys.length" class="dlg-hint" style="margin: 0">{{
+          <p v-if="confirmDelete.keys.length" class="dlg-hint">{{
             t('r2Objects.delete.permanentHint')
           }}</p>
-          <label v-if="confirmDelete.keys.length">
-            <I18nText keypath="r2Objects.delete.typeFolder">
-              <template #folder
-                ><span class="mono">{{ confirmDelete.folder }}</span></template
-              >
-            </I18nText>
+          <UiField v-if="confirmDelete.keys.length">
+            <template #label>
+              <I18nText keypath="r2Objects.delete.typeFolder">
+                <template #folder
+                  ><span class="mono">{{ confirmDelete.folder }}</span></template
+                >
+              </I18nText>
+            </template>
             <input
               v-model="folderDeleteTyped"
               class="inp mono"
@@ -1920,7 +1912,7 @@ const publicObjectLinks = computed(() => {
               :aria-label="t('r2Objects.delete.folderPrefixAria')"
               @keydown.enter="submitDelete"
             />
-          </label>
+          </UiField>
         </template>
         <p
           v-else-if="confirmDelete.keys.length === 1"
@@ -1934,11 +1926,7 @@ const publicObjectLinks = computed(() => {
             t('r2Objects.delete.andMore', { count: confirmDelete.keys.length - 8 })
           }}</li>
         </ul>
-        <p
-          v-if="!confirmDelete.folder && confirmDelete.keys.length"
-          class="dlg-hint"
-          style="margin: 0"
-        >{{
+        <p v-if="!confirmDelete.folder && confirmDelete.keys.length" class="dlg-hint">{{
           plural(
             {
               one: 'r2Objects.delete.permanentHintOne',
@@ -2073,6 +2061,9 @@ const publicObjectLinks = computed(() => {
 }
 .r2o-key .row-link {
   overflow-wrap: anywhere;
+}
+.r2o-hint-line {
+  display: block;
 }
 .r2o-drop {
   display: grid;

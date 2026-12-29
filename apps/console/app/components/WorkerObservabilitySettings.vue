@@ -132,23 +132,20 @@ function cancelEnable() {
         {{ t('workerObservability.invocationLogs') }}</label
       >
     </div>
-    <label class="control-field obs-field">
-      {{ t('workerObservability.headSamplingLabel', { max: 1_000_000 }) }}
+    <UiField
+      class="obs-field"
+      :label="t('workerObservability.headSamplingLabel', { max: 1_000_000 })"
+      :error="headSamplingError"
+    >
       <input
         v-model="draft.headSamplingRatePpm"
         type="number"
         min="0"
         max="1000000"
         step="1000"
-        :aria-label="t('workerObservability.headSamplingAria')"
-        :aria-invalid="!!headSamplingError"
-        :aria-describedby="headSamplingError ? 'obs-head-sampling-error' : undefined"
         @input="commit"
       />
-      <span v-if="headSamplingError" id="obs-head-sampling-error" class="obs-error" role="alert">{{
-        headSamplingError
-      }}</span>
-    </label>
+    </UiField>
 
     <div class="obs-body">
       <label class="obs-body-toggle">
@@ -202,24 +199,21 @@ function cancelEnable() {
         </div>
       </div>
       <div class="obs-row">
-        <label class="control-field obs-field">
-          {{ t('workerObservability.maxBytesLabel', { fallback: 8192, max: 16_384 }) }}
+        <UiField
+          class="obs-field"
+          :label="t('workerObservability.maxBytesLabel', { fallback: 8192, max: 16_384 })"
+          :error="maxBytesError"
+        >
           <input
             v-model="draft.requestBodyMaxBytes"
             type="number"
             min="1"
             max="16384"
             placeholder="8192"
-            :aria-label="t('workerObservability.maxBytesAria')"
             :disabled="!draft.requestBodyCapture"
-            :aria-invalid="!!maxBytesError"
-            :aria-describedby="maxBytesError ? 'obs-body-max-error' : undefined"
             @input="commit"
           />
-          <span v-if="maxBytesError" id="obs-body-max-error" class="obs-error" role="alert">{{
-            maxBytesError
-          }}</span>
-        </label>
+        </UiField>
         <label class="obs-body-toggle">
           <input
             v-model="draft.requestBodyMaskContact"
@@ -245,12 +239,8 @@ function cancelEnable() {
   gap: 8px 18px;
   align-items: end;
 }
-.obs-field input {
-  width: 180px;
-}
-.obs-error {
-  color: var(--err);
-  font-size: 12.5px;
+.obs-field {
+  min-width: 180px;
 }
 .obs-body {
   border: 1px solid var(--b1);

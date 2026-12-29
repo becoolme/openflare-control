@@ -263,20 +263,22 @@ async function submitDelete() {
     <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
       <template #title>{{ t('hyperdrive.createConfig') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>{{ t('common.name') }} <input v-model="createName" class="inp" :placeholder="t('hyperdrive.namePlaceholder')" autofocus /></label>
-            <label>{{ t('hyperdrive.connectionString') }} <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname?sslmode=require" autocomplete="off" spellcheck="false" @paste="onOriginPaste" @blur="splitOriginCredentials" /></label>
-            <p class="dlg-hint" style="margin: 0">{{ t('hyperdrive.credentialsHint') }}</p>
-            <p v-for="issue in paramIssues" :key="issue" style="color: var(--warn); font-size: 12.5px; margin: 0">
-              {{ t('hyperdrive.paramProblem', { issue }) }}
-            </p>
+            <UiField :label="t('common.name')"><input v-model="createName" class="inp" :placeholder="t('hyperdrive.namePlaceholder')" autofocus /></UiField>
+            <UiField :label="t('hyperdrive.connectionString')">
+              <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname?sslmode=require" autocomplete="off" spellcheck="false" @paste="onOriginPaste" @blur="splitOriginCredentials" />
+              <template #hint>
+                <span class="hd-hint-line">{{ t('hyperdrive.credentialsHint') }}</span>
+                <span v-for="issue in paramIssues" :key="issue" class="hd-hint-line warn">{{ t('hyperdrive.paramProblem', { issue }) }}</span>
+              </template>
+            </UiField>
             <div class="dlg-row">
-              <label class="dlg-field">{{ t('hyperdrive.username') }} <input v-model="createUser" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" autocomplete="off" maxlength="128" /></label>
-              <label class="dlg-field">{{ t('hyperdrive.password') }}
-                <span style="display: flex; gap: 6px; align-items: center">
-                  <input v-model="createPassword" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" :type="showCreatePassword ? 'text' : 'password'" :aria-label="t('hyperdrive.password')" maxlength="1024" autocomplete="new-password" style="flex: 1; min-width: 0" />
+              <UiField :label="t('hyperdrive.username')"><input v-model="createUser" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" autocomplete="off" maxlength="128" /></UiField>
+              <UiField :label="t('hyperdrive.password')">
+                <div class="hd-secret">
+                  <input v-model="createPassword" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" :type="showCreatePassword ? 'text' : 'password'" maxlength="1024" autocomplete="new-password" />
                   <UiButton variant="secondary" type="button" :aria-label="showCreatePassword ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="showCreatePassword = !showCreatePassword">{{ showCreatePassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
-                </span>
-              </label>
+                </div>
+              </UiField>
             </div>
             <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
@@ -302,3 +304,18 @@ async function submitDelete() {
     <HyperdriveConnectionDialog v-if="connectionOpen && rowMenu.item" :cell="activeCell" :hyperdrive="rowMenu.item" @close="connectionOpen = false" @saved="onConnectionSaved" />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>
+
+<style scoped>
+.hd-hint-line {
+  display: block;
+}
+.hd-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hd-secret > .inp {
+  flex: 1;
+  min-width: 0;
+}
+</style>

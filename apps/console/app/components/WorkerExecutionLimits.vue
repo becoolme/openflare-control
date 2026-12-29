@@ -87,9 +87,13 @@ const supportLabel = (value: Limit['support']) =>
     <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiSkeleton v-else-if="!data" :lines="3" />
     <template v-else-if="editing">
-      <div class="control-row lim-fields">
-        <label v-for="l in data.limits" :key="l.key" class="control-field"
-          >{{ limitLabel(l.key) }}
+      <UiFormGrid>
+        <UiField
+          v-for="l in data.limits"
+          :key="l.key"
+          :label="limitLabel(l.key)"
+          :error="limitError(l)"
+        >
           <input
             type="number"
             required
@@ -97,15 +101,10 @@ const supportLabel = (value: Limit['support']) =>
             :min="l.min"
             :max="l.max"
             :value="config(l)"
-            :aria-invalid="!!limitError(l)"
-            :aria-describedby="limitError(l) ? `limit-${l.key}-error` : undefined"
             @input="edit(l, $event)"
           />
-          <span v-if="limitError(l)" :id="`limit-${l.key}-error`" class="lim-error" role="alert">{{
-            limitError(l)
-          }}</span>
-        </label>
-      </div>
+        </UiField>
+      </UiFormGrid>
       <div class="lim-foot"
         ><UiButton size="sm" @click="reset">{{
           t('workerExecutionLimits.useDefaults')
@@ -158,17 +157,6 @@ const supportLabel = (value: Limit['support']) =>
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-.lim-fields {
-  align-items: flex-end;
-}
-.lim-fields input {
-  width: 140px;
-}
-.lim-error {
-  max-width: 220px;
-  color: var(--err);
-  font-size: 12px;
 }
 .lim-foot {
   display: flex;

@@ -142,23 +142,23 @@ watch(
           v-model="variables"
           @update:model-value="saved = false"
       /></fieldset>
-      <div class="gbs-foot">
-        <div v-if="conflict" data-test="git-build-conflict">
-          <UiErrorInline :error="conflict" />
-        </div>
-        <UiErrorInline v-else-if="error" :error="error" :retry="reload" />
-        <span v-else-if="saved" class="pnl-note" role="status">{{
-          t('gitBuild.savedForNewBuilds')
-        }}</span>
-        <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending" @click="reload">{{
-            t('runtimeSettings.reload')
-          }}</UiButton>
-          <UiButton variant="primary" type="submit" :disabled="pending || !revision">{{
-            t('gitBuild.saveSettings')
-          }}</UiButton>
-        </div>
-      </div>
+      <UiFormActions>
+        <template v-if="conflict || error || saved" #start>
+          <div v-if="conflict" data-test="git-build-conflict">
+            <UiErrorInline :error="conflict" />
+          </div>
+          <UiErrorInline v-else-if="error" :error="error" :retry="reload" />
+          <span v-else-if="saved" class="pnl-note" role="status">{{
+            t('gitBuild.savedForNewBuilds')
+          }}</span>
+        </template>
+        <UiButton size="sm" :disabled="pending" @click="reload">{{
+          t('runtimeSettings.reload')
+        }}</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="pending || !revision">{{
+          t('gitBuild.saveSettings')
+        }}</UiButton>
+      </UiFormActions>
     </form>
     <UiDialog
       :open="confirmReloadOpen"
@@ -195,13 +195,5 @@ watch(
   margin: 0;
   padding: 0;
   border: 0;
-}
-.gbs-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--b1);
 }
 </style>

@@ -113,23 +113,22 @@ async function revoke(id: string) {
     >
     <form class="pnl-form" @submit.prevent="issue"
       ><fieldset :disabled="pending || !!secret" class="control-row tok-fields">
-        <label class="control-field"
-          >{{ t('workerApiTokens.label') }} <input v-model.trim="label" required maxlength="80"
-        /></label>
-        <label class="control-field"
-          >{{ t('workerApiTokens.expiresIn') }}
+        <UiField :label="t('workerApiTokens.label')">
+          <input v-model.trim="label" required maxlength="80" />
+        </UiField>
+        <UiField :label="t('workerApiTokens.expiresIn')">
           <UiSelect v-model.number="days"
             ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{
               t('workerApiTokens.days', { count: n })
             }}</option></UiSelect
-          ></label
-        >
+          >
+        </UiField>
         <div class="tok-scopes">
           <label v-for="[scope, title] in grants" :key="scope" class="tok-check"
             ><input v-model="selected" type="checkbox" :value="scope" /> {{ title }}</label
           >
         </div>
-        <p class="muted" style="font-size: 12.5px; margin: 0">
+        <p class="dlg-hint">
           <I18nText keypath="workerApiTokens.deployHookNote"
             ><template #endpoint
               ><span class="mono">POST …/workers/{{ worker }}/deploy-hook</span></template
@@ -142,10 +141,9 @@ async function revoke(id: string) {
       </fieldset></form
     >
     <div v-if="secret" class="pnl-secret"
-      ><label class="control-field"
-        >{{ t('workerApiTokens.newToken') }}
-        <input class="mono" readonly :value="secret" autocomplete="off"
-      /></label>
+      ><UiField :label="t('workerApiTokens.newToken')">
+        <input class="mono" readonly :value="secret" autocomplete="off" />
+      </UiField>
       <div class="pnl-acts tok-secret-acts"
         ><UiButton size="sm" @click="copy(secret)"
           ><UiIcon name="copy" :size="12" />{{ t('workerApiTokens.copy') }}</UiButton

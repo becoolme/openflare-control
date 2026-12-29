@@ -335,21 +335,21 @@ function syncPublicAccess(updated: R2BucketInfo) {
     <UiDialog :open="createOpen" :label="t('r2.createTitle')" width="min(420px, 100%)" :static="action.pending.value || testing" @close="closeCreate">
       <template #title>{{ t('r2.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-            <label>{{ t('r2.bucketName') }} <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
+            <UiField :label="t('r2.bucketName')"><input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></UiField>
 
-            <label>{{ t('r2.backend') }} <UiSelect v-model="backendType" :aria-label="t('r2.backend')"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">{{ BACKEND_NAMES['cloudflare-r2'] }}</option><option value="s3">{{ BACKEND_NAMES.s3 }}</option></UiSelect></label>
+            <UiField :label="t('r2.backend')"><UiSelect v-model="backendType"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">{{ BACKEND_NAMES['cloudflare-r2'] }}</option><option value="s3">{{ BACKEND_NAMES.s3 }}</option></UiSelect></UiField>
             <template v-if="backendType!=='default'">
               <div class="dlg-row">
-                <label class="dlg-field">{{ t('r2.remoteBucket') }} <input v-model.trim="remote.bucket" class="inp" required></label>
-                <label class="dlg-field">{{ t('r2.prefix') }} <input v-model.trim="remote.prefix" class="inp" :placeholder="t('r2.prefixPlaceholder')"></label>
+                <UiField :label="t('r2.remoteBucket')"><input v-model.trim="remote.bucket" class="inp" required></UiField>
+                <UiField :label="t('r2.prefix')"><input v-model.trim="remote.prefix" class="inp" :placeholder="t('r2.prefixPlaceholder')"></UiField>
               </div>
-              <label v-if="backendType==='s3'">{{ t('r2.awsRegion') }} <input v-model.trim="remote.region" class="inp" required></label>
+              <UiField v-if="backendType==='s3'" :label="t('r2.awsRegion')"><input v-model.trim="remote.region" class="inp" required></UiField>
               <template v-else>
-                <label>{{ t('r2.accountId') }} <input v-model.trim="remote.accountId" class="inp mono" pattern="[0-9a-f]{32}" required></label>
-                <label>{{ t('r2.jurisdiction') }} <UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></label>
+                <UiField :label="t('r2.accountId')"><input v-model.trim="remote.accountId" class="inp mono" pattern="[0-9a-f]{32}" required></UiField>
+                <UiField :label="t('r2.jurisdiction')"><UiSelect v-model="remote.jurisdiction"><option v-for="j in ['default','eu','us','fedramp']" :key="j">{{ j }}</option></UiSelect></UiField>
               </template>
-              <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" autocomplete="off" required></label>
-              <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" type="password" autocomplete="new-password" required></label>
+              <UiField :label="t('r2.accessKeyId')"><input v-model="remote.accessKeyId" class="inp mono" autocomplete="off" required></UiField>
+              <UiField :label="t('r2.secretAccessKey')"><input v-model="remote.secretAccessKey" class="inp" type="password" autocomplete="new-password" required></UiField>
               <div class="probe">
                 <label class="chk"><input v-model="writeTest" type="checkbox">{{ t('r2.testWrite') }}</label>
                 <UiButton type="button" variant="secondary" size="sm" :disabled="testing || !remote.bucket || !remote.accessKeyId || !remote.secretAccessKey" @click="testDraft">{{ t('r2.testConnection') }}</UiButton>
@@ -378,9 +378,8 @@ function syncPublicAccess(updated: R2BucketInfo) {
     <UiDialog :open="rotate" :label="t('r2.rotateCredentials')" width="min(440px, 100%)" :static="action.pending.value" @close="closeRotate">
       <template #title>{{ t('r2.rotateTitle', { name: rotate!.bucket_name }) }}</template>
       <form v-if="rotate" class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
-            <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
-            <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
-            <p class="dlg-hint">{{ t('r2.rotateHint') }}</p>
+            <UiField :label="t('r2.accessKeyId')"><input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></UiField>
+            <UiField :label="t('r2.secretAccessKey')" :hint="t('r2.rotateHint')"><input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></UiField>
             <UiErrorInline v-if="action.error.value" :error="action.errorDetail?.value ?? action.error.value" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRotate">{{ t('common.cancel') }}</UiButton>

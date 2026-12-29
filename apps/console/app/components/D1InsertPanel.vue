@@ -463,17 +463,15 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
     </div>
     <div v-if="pendingNotice" class="muted d1i-note" role="status">{{ pendingNotice }}</div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
-    <label v-if="manualSql" class="control-field"
-      >{{ t('d1Insert.manualSqlLabel') }}
+    <UiField v-if="manualSql" :label="t('d1Insert.manualSqlLabel')">
       <textarea
         :value="manualSql"
         class="inp mono"
         rows="6"
         readonly
-        :aria-label="t('d1Insert.manualSqlAria')"
         @focus="($event.target as HTMLTextAreaElement).select()"
       />
-    </label>
+    </UiField>
 
     <!-- single row -->
     <form v-if="mode === 'single'" class="d1i-form" @submit.prevent="submitSingle">

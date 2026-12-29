@@ -90,7 +90,6 @@ const pending = ref(false)
 const error = ref('')
 const ttlError = ref('')
 const ttlInputId = `${isApp.value ? 'app' : 'worker'}-preview-ttl-${useId()}`
-const ttlErrorId = `${ttlInputId}-error`
 const saved = ref(false)
 const tornDownCount = ref(0)
 const confirmSave = ref(false)
@@ -505,7 +504,7 @@ const label = (status: string) => {
     </p>
     <UiSkeleton v-else-if="pending && !settings" :lines="4" data-previews-loading />
     <template v-else>
-      <form v-if="settings" class="pnl-form" @submit.prevent="save"
+      <form v-if="settings" class="pnl-form pv-form" @submit.prevent="save"
         ><fieldset
           :disabled="pending || !settings"
           class="pv-fields"
@@ -521,9 +520,8 @@ const label = (status: string) => {
             />
             {{ t('gitPreviews.enable') }}</label
           >
-          <div v-if="!isApp" class="control-row">
-            <label class="control-field"
-              >{{ t('gitPreviews.lifetimeDays') }}
+          <UiFormGrid v-if="!isApp">
+            <UiField :label="t('gitPreviews.lifetimeDays')" :error="ttlError">
               <input
                 :id="ttlInputId"
                 v-model.number="form.ttlDays"
@@ -531,66 +529,57 @@ const label = (status: string) => {
                 min="1"
                 max="90"
                 name="ttl"
-                :aria-invalid="ttlError ? 'true' : undefined"
-                :aria-describedby="ttlError ? ttlErrorId : undefined"
                 @input="onTtlInput"
-            /></label>
-            <label class="control-field"
-              >{{ t('gitPreviews.forkApprovalLabel') }}
+              />
+            </UiField>
+            <UiField :label="t('gitPreviews.forkApprovalLabel')">
               <input
                 v-model="form.approvalLabel"
                 maxlength="100"
                 name="approvalLabel"
                 :placeholder="t('gitPreviews.approvalPlaceholder')"
                 @input="invalidateSave"
-            /></label>
-            <label class="control-field"
-              >{{ t('gitPreviews.access') }}
+              />
+            </UiField>
+            <UiField :label="t('gitPreviews.access')">
               <UiSelect
                 v-model="form.accessMode"
                 name="accessMode"
-                :aria-label="t('gitPreviews.access')"
                 @update:model-value="invalidateSave"
                 ><option value="TOKEN">{{ t('gitPreviews.accessProtected') }}</option
                 ><option value="PUBLIC">{{ t('gitPreviews.accessPublic') }}</option></UiSelect
-              ></label
-            >
-          </div>
-          <div v-else class="control-row">
-            <div class="control-field">
-              <span class="muted">{{ t('gitPreviews.lifetime') }}</span>
-              <span class="ttl-input">
-                <input
-                  :id="ttlInputId"
-                  v-model.number="form.ttlValue"
-                  type="number"
-                  min="1"
-                  :max="ttlMax"
-                  :step="form.ttlUnit === 'days' ? 0.1 : 1"
-                  name="ttl"
-                  :aria-label="t('gitPreviews.previewLifetimeAria')"
-                  :aria-invalid="ttlError ? 'true' : undefined"
-                  :aria-describedby="ttlError ? ttlErrorId : undefined"
-                  @input="onTtlInput"
-                />
-                <UiSelect
-                  :model-value="form.ttlUnit"
-                  name="ttlUnit"
-                  :aria-label="t('gitPreviews.previewLifetimeUnitAria')"
-                  @update:model-value="setTtlUnit"
-                >
-                  <option value="days">{{ t('gitPreviews.ttlUnitDays') }}</option>
-                  <option value="hours">{{ t('gitPreviews.ttlUnitHours') }}</option>
-                </UiSelect>
-              </span>
-            </div>
-            <span v-if="settings" class="pnl-note" data-ttl-display>
-              {{ t('gitPreviews.ttlDisplay', { ttl: ttlLabel(settings.ttlSeconds) }) }}
+              >
+            </UiField>
+          </UiFormGrid>
+          <UiField v-else :label="t('gitPreviews.lifetime')" :error="ttlError">
+            <span class="ttl-input">
+              <input
+                :id="ttlInputId"
+                v-model.number="form.ttlValue"
+                type="number"
+                min="1"
+                :max="ttlMax"
+                :step="form.ttlUnit === 'days' ? 0.1 : 1"
+                name="ttl"
+                :aria-label="t('gitPreviews.previewLifetimeAria')"
+                @input="onTtlInput"
+              />
+              <UiSelect
+                :model-value="form.ttlUnit"
+                name="ttlUnit"
+                :aria-label="t('gitPreviews.previewLifetimeUnitAria')"
+                @update:model-value="setTtlUnit"
+              >
+                <option value="days">{{ t('gitPreviews.ttlUnitDays') }}</option>
+                <option value="hours">{{ t('gitPreviews.ttlUnitHours') }}</option>
+              </UiSelect>
             </span>
-          </div>
-          <p v-if="ttlError" :id="ttlErrorId" role="alert" class="pv-field-error">
-            {{ ttlError }}
-          </p>
+            <template v-if="settings" #hint>
+              <span data-ttl-display>{{
+                t('gitPreviews.ttlDisplay', { ttl: ttlLabel(settings.ttlSeconds) })
+              }}</span>
+            </template>
+          </UiField>
           <label v-if="!isApp" class="pv-check"
             ><input
               v-model="form.allowResourceBindings"
@@ -613,37 +602,37 @@ const label = (status: string) => {
             <GitBuildVariables v-model="environment" @update:model-value="invalidateSave" />
           </template>
         </fieldset>
-        <div class="pv-foot">
-          <span v-if="settings?.previewDomain" class="pnl-note mono"
-            >pr-&lt;n&gt;--{{ resourceName }}.{{ settings.previewDomain }}</span
-          ><span v-else-if="settings" class="pnl-note" role="alert">{{
-            t('gitPreviews.noPreviewDomain')
-          }}</span>
-          <span v-if="isApp" class="pnl-note" data-quota-usage>
-            {{
-              t('gitPreviews.quotaUsage', {
-                live: liveSlots,
-                app: quota?.appPreviewsMax ?? '—',
-                total: quota?.previewsMax ?? '—',
-              })
-            }}
-          </span>
-          <span v-if="saved" class="pnl-note" role="status"
-            >{{ t('gitPreviews.saved')
-            }}<template v-if="tornDownCount">
-              —
-              {{ plural('gitPreviews.tornDown', tornDownCount) }}</template
-            ></span
-          >
-          <div class="pnl-acts">
-            <UiButton size="sm" :disabled="pending" @click="reloadPreviews">{{
-              t('runtimeSettings.reload')
-            }}</UiButton>
-            <UiButton variant="primary" type="submit" :disabled="pending || !settings">{{
-              t('gitPreviews.saveSettings')
-            }}</UiButton>
-          </div>
-        </div>
+        <UiFormActions>
+          <template #start>
+            <span v-if="settings?.previewDomain" class="pnl-note mono"
+              >pr-&lt;n&gt;--{{ resourceName }}.{{ settings.previewDomain }}</span
+            ><span v-else-if="settings" class="pnl-note" role="alert">{{
+              t('gitPreviews.noPreviewDomain')
+            }}</span>
+            <span v-if="isApp" class="pnl-note" data-quota-usage>
+              {{
+                t('gitPreviews.quotaUsage', {
+                  live: liveSlots,
+                  app: quota?.appPreviewsMax ?? '—',
+                  total: quota?.previewsMax ?? '—',
+                })
+              }}
+            </span>
+            <span v-if="saved" class="pnl-note" role="status"
+              >{{ t('gitPreviews.saved')
+              }}<template v-if="tornDownCount">
+                —
+                {{ plural('gitPreviews.tornDown', tornDownCount) }}</template
+              ></span
+            >
+          </template>
+          <UiButton size="sm" :disabled="pending" @click="reloadPreviews">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
+          <UiButton variant="primary" type="submit" :disabled="pending || !settings">{{
+            t('gitPreviews.saveSettings')
+          }}</UiButton>
+        </UiFormActions>
         <div
           v-if="confirmSave && saveRisk"
           class="pv-confirm"
@@ -808,24 +797,16 @@ const label = (status: string) => {
 .pv-filter {
   margin: 12px 0 4px;
 }
-.pv-foot {
+.pv-form {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding-top: 12px;
-  margin-top: 12px;
-  border-top: 1px solid var(--b1);
-}
-.pv-foot .pnl-acts {
-  margin-left: auto;
+  flex-direction: column;
+  gap: 12px;
 }
 .pv-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding-top: 10px;
   font-size: 13px;
 }
 .pv-right {

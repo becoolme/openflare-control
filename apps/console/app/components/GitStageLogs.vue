@@ -138,13 +138,8 @@ onBeforeUnmount(() => {
     ><summary>{{ t('gitStageLogs.title') }}</summary>
     <div v-if="opened" class="gsl-body"
       ><div class="pnl-form control-row"
-        ><label class="control-field"
-          >{{ t('gitStageLogs.attemptAndStage') }}
-          <UiSelect
-            :aria-label="t('gitStageLogs.attemptAndStage')"
-            :value="selected"
-            @change="load(($event.target as HTMLSelectElement).value)"
-          >
+        ><UiField :label="t('gitStageLogs.attemptAndStage')">
+          <UiSelect :value="selected" @change="load(($event.target as HTMLSelectElement).value)">
             <option value="">{{ t('gitStageLogs.selectStage') }}</option><option
               v-for="s in stages"
               :key="s.attempt + '/' + s.stage"
@@ -152,7 +147,7 @@ onBeforeUnmount(() => {
               >{{ t('gitStageLogs.attemptLabel', { attempt: s.attempt }) }} · {{ s.stage }} ·
               {{ formatBytes(s.bytes) }}</option
             ></UiSelect
-          ></label
+          ></UiField
         >
         <UiButton size="sm" :disabled="pending" @click="load()"
           ><UiIcon name="redo" :size="12" />{{ t('gitStageLogs.refreshStages') }}</UiButton

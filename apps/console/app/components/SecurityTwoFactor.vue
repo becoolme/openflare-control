@@ -432,9 +432,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
           data-test="passkey-add-form"
           @submit.prevent="addPasskey"
         >
-          <label class="control-field"
-            >{{ t('twoFactor.passkeyName')
-            }}<input
+          <UiField :label="t('twoFactor.passkeyName')">
+            <input
               v-model="nickname"
               name="passkey-nickname"
               class="inp"
@@ -442,10 +441,10 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
               maxlength="64"
               :placeholder="t('twoFactor.passkeyNamePlaceholder')"
               required
-          /></label>
-          <label class="control-field"
-            >{{ t('twoFactor.currentPassword')
-            }}<input
+            />
+          </UiField>
+          <UiField :label="t('twoFactor.currentPassword')">
+            <input
               v-model="password"
               name="passkey-password"
               type="password"
@@ -453,7 +452,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
               autocomplete="current-password"
               maxlength="256"
               required
-          /></label>
+            />
+          </UiField>
           <UiButton
             variant="primary"
             type="submit"
@@ -474,15 +474,15 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
               class="control-row mfa-item-main"
               @submit.prevent="renamePasskey"
             >
-              <label class="control-field"
-                >{{ t('twoFactor.newName')
-                }}<input
+              <UiField :label="t('twoFactor.newName')">
+                <input
                   v-model="newName"
                   name="passkey-rename"
                   class="inp"
                   maxlength="64"
                   required
-              /></label>
+                />
+              </UiField>
               <UiButton variant="primary" type="submit" :disabled="busy">{{
                 t('common.save')
               }}</UiButton><UiButton type="button" :disabled="busy" @click="renaming = null">{{
@@ -553,9 +553,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
           data-test="mfa-reauth"
           @submit.prevent="startEnrollment"
         >
-          <label class="control-field"
-            >{{ t('twoFactor.currentPassword')
-            }}<input
+          <UiField :label="t('twoFactor.currentPassword')">
+            <input
               v-model="password"
               name="mfa-password"
               type="password"
@@ -563,7 +562,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
               autocomplete="current-password"
               maxlength="256"
               required
-          /></label>
+            />
+          </UiField>
           <UiButton
             variant="primary"
             type="submit"
@@ -583,9 +583,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
             <p class="pnl-note">{{ t('twoFactor.scanHint') }}</p>
             <code class="mono mfa-secret" data-test="mfa-secret">{{ groupedSecret }}</code>
             <form class="control-row" @submit.prevent="confirmEnrollment">
-              <label class="control-field"
-                >{{ t('twoFactor.codeFromApp')
-                }}<input
+              <UiField :label="t('twoFactor.codeFromApp')">
+                <input
                   v-model="confirmCode"
                   name="mfa-confirm-code"
                   class="inp mono"
@@ -593,7 +592,8 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
                   autocomplete="one-time-code"
                   maxlength="10"
                   required
-              /></label>
+                />
+              </UiField>
               <UiButton variant="primary" type="submit" data-test="mfa-confirm" :disabled="busy">{{
                 t('twoFactor.turnOn')
               }}</UiButton><UiButton type="button" :disabled="busy" @click="cancelEnrollment">{{
@@ -629,24 +629,23 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
       data-test="mfa-gated"
       @submit.prevent="submitGated"
     >
-      <label class="control-field"
-        >{{ t('twoFactor.verifyWith')
-        }}<UiSelect v-model="method" :aria-label="t('twoFactor.verifyWith')"
+      <UiField :label="t('twoFactor.verifyWith')">
+        <UiSelect v-model="method"
           ><option v-for="m in proofMethods" :key="m" :value="m">{{
             proofLabel[m]
           }}</option></UiSelect
-        ></label
-      >
-      <label v-if="method !== 'passkey'" class="control-field"
-        >{{ t('twoFactor.code')
-        }}<input
+        >
+      </UiField>
+      <UiField v-if="method !== 'passkey'" :label="t('twoFactor.code')">
+        <input
           v-model="code"
           name="mfa-gated-code"
           class="inp mono"
           autocomplete="one-time-code"
           maxlength="64"
           required
-      /></label>
+        />
+      </UiField>
       <UiButton
         variant="primary"
         type="submit"

@@ -536,21 +536,22 @@ const displayVersion = (value: string) => value || '—'
             <UiBanner tone="warn" icon="warn" role="status" style="margin-top: 10px">
               <div style="font-size: 13px">{{ t('doPreDeploy.dialogWarning') }}</div>
             </UiBanner>
-            <label style="display: block; margin-top: 12px; font-size: 13px">
-              <I18nText keypath="doPreDeploy.typeToConfirm" :params="{ className }">
-                <template #className
-                  ><span class="mono">{{ className }}</span></template
-                >
-              </I18nText>
+            <UiField class="dop-confirm">
+              <template #label>
+                <I18nText keypath="doPreDeploy.typeToConfirm" :params="{ className }">
+                  <template #className
+                    ><span class="mono">{{ className }}</span></template
+                  >
+                </I18nText>
+              </template>
               <input
                 v-model="confirmName"
                 class="inp mono"
                 autocomplete="off"
                 spellcheck="false"
-                style="margin-top: 6px; width: 100%"
                 data-test="do-pre-deploy-confirm-name"
               />
-            </label>
+            </UiField>
           </template>
           <UiBanner
             v-if="restoreError"
@@ -600,6 +601,9 @@ const displayVersion = (value: string) => value || '—'
 </template>
 
 <style scoped>
+.dop-confirm {
+  margin-top: 12px;
+}
 .dop-card {
   padding: 0;
 }

@@ -312,8 +312,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="git-source">
     <div class="gsp-row">
-      <div class="control-field gsp-repo-field">
-        <label :for="comboId">{{ t('gitSource.authorizedRepository') }}</label>
+      <UiField class="gsp-repo-field" :label="t('gitSource.authorizedRepository')">
         <div class="gsp-combo">
           <input
             :id="comboId"
@@ -325,7 +324,6 @@ onBeforeUnmount(() => {
             spellcheck="false"
             aria-autocomplete="list"
             data-git-repository-search
-            :aria-label="t('gitSource.authorizedRepository')"
             :placeholder="t('gitSource.searchRepositories')"
             :aria-expanded="open ? 'true' : 'false'"
             :aria-controls="listId"
@@ -391,21 +389,19 @@ onBeforeUnmount(() => {
             </li>
           </ul>
         </div>
-      </div>
+      </UiField>
     </div>
     <div v-if="repositoryId" class="gsp-row">
-      <label class="control-field"
-        >{{ t('gitSource.repositoryBranch') }}
+      <UiField :label="t('gitSource.repositoryBranch')">
         <UiSelect
           v-model="branchName"
-          :aria-label="t('gitSource.repositoryBranch')"
           :aria-invalid="branchInvalid ? 'true' : undefined"
           :aria-describedby="branchInvalid && errorId ? errorId : undefined"
         >
           <option value="" disabled>{{ t('gitSource.selectBranch') }}</option>
           <option v-for="branch in branches" :key="branch.name">{{ branch.name }}</option>
         </UiSelect>
-      </label>
+      </UiField>
       <UiButton
         v-if="nextBranches"
         size="sm"

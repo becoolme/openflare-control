@@ -245,16 +245,14 @@ async function submit(apply: boolean) {
             ></I18nText
           ></span
         >
-        <label v-if="!focusClass" class="control-field"
-          >{{ t('doMigrations.operation') }}
+        <UiField v-if="!focusClass" :label="t('doMigrations.operation')">
           <UiSelect v-model="mode"
             ><option v-for="v in MODES" :key="v" :value="v">{{
               t(MODE_LABEL_KEYS[v])
             }}</option></UiSelect
-          ></label
-        >
-        <label v-if="needSource && !focusClass" class="control-field"
-          >{{ t('doMigrations.sourceClass') }}
+          >
+        </UiField>
+        <UiField v-if="needSource && !focusClass" :label="t('doMigrations.sourceClass')">
           <UiSelect v-model="source"
             ><option value="" disabled>{{
               loading && !choices.length ? t('common.loading') : t('doMigrations.selectClass')
@@ -265,11 +263,11 @@ async function submit(apply: boolean) {
               :value="c.workerId + ':' + c.className"
               >{{ c.workerId }} / {{ c.className }}</option
             ></UiSelect
-          ></label
-        >
-        <label v-if="mode !== 'Delete'" class="control-field"
-          >{{ t('doMigrations.targetClass') }} <input v-model.trim="name" maxlength="64"
-        /></label>
+          >
+        </UiField>
+        <UiField v-if="mode !== 'Delete'" :label="t('doMigrations.targetClass')">
+          <input v-model.trim="name" maxlength="64" />
+        </UiField>
         <UiButton variant="primary" :disabled="!ready" @click="submit(false)">{{
           focusClass ? t('doMigrations.previewDeletion') : t('doMigrations.previewMigration')
         }}</UiButton>

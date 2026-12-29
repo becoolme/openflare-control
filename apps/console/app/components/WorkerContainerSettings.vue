@@ -236,9 +236,8 @@ const error = computed(() => {
           >
         </div>
         <template v-if="container.schedulingPolicy === 'default'">
-          <div class="control-row ct-grid">
-            <label class="control-field">
-              {{ t('workerContainerSettings.instanceType') }}
+          <UiFormGrid>
+            <UiField :label="t('workerContainerSettings.instanceType')">
               <UiSelect
                 :value="modeFor(container, index)"
                 @change="chooseInstanceType(index, ($event.target as HTMLSelectElement).value)"
@@ -252,9 +251,11 @@ const error = computed(() => {
                 }}</option>
                 <option value="custom">{{ t('workerContainerSettings.custom') }}</option>
               </UiSelect>
-            </label>
-            <label class="control-field">
-              {{ t('workerContainerSettings.maxInstances') }}
+            </UiField>
+            <UiField
+              :label="t('workerContainerSettings.maxInstances')"
+              :error="maxInstancesError(maxDraftFor(container, index))"
+            >
               <input
                 type="number"
                 min="0"
@@ -262,97 +263,51 @@ const error = computed(() => {
                 step="1"
                 placeholder="20"
                 :value="maxDraftFor(container, index)"
-                :aria-invalid="!!maxInstancesError(maxDraftFor(container, index))"
-                :aria-describedby="
-                  maxInstancesError(maxDraftFor(container, index))
-                    ? `ct-${index}-max-error`
-                    : undefined
-                "
                 @input="editMaxInstances(index, $event)"
               />
-              <span
-                v-if="maxInstancesError(maxDraftFor(container, index))"
-                :id="`ct-${index}-max-error`"
-                class="ct-error"
-                role="alert"
-                >{{ maxInstancesError(maxDraftFor(container, index)) }}</span
-              >
-            </label>
-          </div>
-          <div v-if="modeFor(container, index) === 'custom'" class="control-row ct-grid">
-            <label class="control-field">
-              vCPU
+            </UiField>
+          </UiFormGrid>
+          <UiFormGrid v-if="modeFor(container, index) === 'custom'" class="ct-custom">
+            <UiField
+              label="vCPU"
+              :error="customFieldError(customDraftFor(container, index), 'vcpu')"
+            >
               <input
                 type="number"
                 min="0.0625"
                 max="4"
                 step="0.0625"
                 :value="customDraftFor(container, index).vcpu"
-                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'vcpu')"
-                :aria-describedby="
-                  customFieldError(customDraftFor(container, index), 'vcpu')
-                    ? `ct-${index}-vcpu-error`
-                    : undefined
-                "
                 @input="editCustom(index, 'vcpu', $event)"
               />
-              <span
-                v-if="customFieldError(customDraftFor(container, index), 'vcpu')"
-                :id="`ct-${index}-vcpu-error`"
-                class="ct-error"
-                role="alert"
-                >{{ customFieldError(customDraftFor(container, index), 'vcpu') }}</span
-              >
-            </label>
-            <label class="control-field">
-              {{ t('workerContainerSettings.memory') }}
+            </UiField>
+            <UiField
+              :label="t('workerContainerSettings.memory')"
+              :error="customFieldError(customDraftFor(container, index), 'memoryMib')"
+            >
               <input
                 type="number"
                 min="256"
                 max="12288"
                 step="1"
                 :value="customDraftFor(container, index).memoryMib"
-                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'memoryMib')"
-                :aria-describedby="
-                  customFieldError(customDraftFor(container, index), 'memoryMib')
-                    ? `ct-${index}-memory-error`
-                    : undefined
-                "
                 @input="editCustom(index, 'memoryMib', $event)"
               />
-              <span
-                v-if="customFieldError(customDraftFor(container, index), 'memoryMib')"
-                :id="`ct-${index}-memory-error`"
-                class="ct-error"
-                role="alert"
-                >{{ customFieldError(customDraftFor(container, index), 'memoryMib') }}</span
-              >
-            </label>
-            <label class="control-field">
-              {{ t('workerContainerSettings.disk') }}
+            </UiField>
+            <UiField
+              :label="t('workerContainerSettings.disk')"
+              :error="customFieldError(customDraftFor(container, index), 'diskMb')"
+            >
               <input
                 type="number"
                 min="2000"
                 max="20000"
                 step="1"
                 :value="customDraftFor(container, index).diskMb"
-                :aria-invalid="!!customFieldError(customDraftFor(container, index), 'diskMb')"
-                :aria-describedby="
-                  customFieldError(customDraftFor(container, index), 'diskMb')
-                    ? `ct-${index}-disk-error`
-                    : undefined
-                "
                 @input="editCustom(index, 'diskMb', $event)"
               />
-              <span
-                v-if="customFieldError(customDraftFor(container, index), 'diskMb')"
-                :id="`ct-${index}-disk-error`"
-                class="ct-error"
-                role="alert"
-                >{{ customFieldError(customDraftFor(container, index), 'diskMb') }}</span
-              >
-            </label>
-          </div>
+            </UiField>
+          </UiFormGrid>
           <p class="ct-note">{{ t('workerContainerSettings.resourceNote') }}</p>
         </template>
         <p v-else class="ct-note">{{ t('workerContainerSettings.durableObjectNote') }}</p>
@@ -394,11 +349,8 @@ const error = computed(() => {
   margin-bottom: 8px;
   overflow-wrap: anywhere;
 }
-.ct-grid {
-  align-items: flex-end;
-}
-.ct-grid .control-field {
-  flex: 1 1 180px;
+.ct-custom {
+  margin-top: 14px;
 }
 .ct-note {
   margin: 8px 0 0;

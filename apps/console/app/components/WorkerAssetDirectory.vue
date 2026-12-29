@@ -277,21 +277,19 @@ defineExpose({ prepare })
   <details class="fsec">
     <summary>{{ t('workerAssets.title') }}</summary>
     <fieldset :disabled="busy" class="fsec-b asset-fields control-row">
-      <label v-if="assetBindings.length" class="control-field"
-        >{{ t('workerAssets.assetBinding') }}
-        <UiSelect v-model="target" :aria-label="t('workerAssets.assetBinding')"
+      <UiField v-if="assetBindings.length" :label="t('workerAssets.assetBinding')">
+        <UiSelect v-model="target"
           ><option v-for="b in assetBindings" :key="b.name" :value="b.name">{{ b.name }}</option
           ><option value="">{{ t('workerAssets.newBinding') }}</option></UiSelect
         >
-      </label>
+      </UiField>
       <p v-if="manifestError" role="alert" class="asset-wide"
         >{{ manifestError }}
         <UiButton size="sm" @click="reload++">{{ t('common.retry') }}</UiButton></p
       >
-      <label class="control-field"
-        >{{ t('workerAssets.publicDirectory') }}
-        <input :key="inputKey" type="file" webkitdirectory multiple @change="selectDirectory"
-      /></label>
+      <UiField :label="t('workerAssets.publicDirectory')">
+        <input :key="inputKey" type="file" webkitdirectory multiple @change="selectDirectory" />
+      </UiField>
       <p v-if="error" role="alert" class="asset-wide">{{ error }}</p>
       <p v-if="excludedPaths.length" role="status" class="asset-wide muted">
         {{ excludedSummary }}
@@ -303,30 +301,13 @@ defineExpose({ prepare })
             ><li v-for="entry in entries" :key="entry.path">{{ entry.path }}</li></ul
           >
         </details>
-        <label class="control-field"
-          >{{ t('workerAssets.bindingName') }}
-          <input
-            v-model="name"
-            :aria-label="t('workerAssets.bindingName')"
-            required
-            :aria-invalid="!!bindingNameError"
-            :aria-describedby="
-              bindingNameError
-                ? 'asset-binding-name-hint asset-binding-name-error'
-                : 'asset-binding-name-hint'
-            "
-          />
-          <span id="asset-binding-name-hint" class="csf-hint">{{
-            t('workerAssets.bindingNameHint')
-          }}</span>
-          <span
-            v-if="bindingNameError"
-            id="asset-binding-name-error"
-            class="asset-error"
-            role="alert"
-            >{{ bindingNameError }}</span
-          >
-        </label>
+        <UiField
+          :label="t('workerAssets.bindingName')"
+          :hint="t('workerAssets.bindingNameHint')"
+          :error="bindingNameError || ''"
+        >
+          <input v-model="name" required />
+        </UiField>
       </template>
       <UiSkeleton
         v-if="assetBinding && !manifest && !manifestError && !entries.length"
@@ -340,8 +321,7 @@ defineExpose({ prepare })
             ><li v-for="f in manifest.files" :key="f.path">{{ f.path }}</li></ul
           ></details
         >
-        <label class="control-field"
-          >{{ t('workerAssets.htmlPaths') }}
+        <UiField :label="t('workerAssets.htmlPaths')">
           <UiSelect v-model="html"
             ><option
               v-for="v in [
@@ -353,52 +333,52 @@ defineExpose({ prepare })
               :key="v"
               >{{ v }}</option
             ></UiSelect
-          ></label
-        >
-        <label class="control-field"
-          >{{ t('workerAssets.missingPath') }}
+          >
+        </UiField>
+        <UiField :label="t('workerAssets.missingPath')">
           <UiSelect v-model="fallback"
             ><option v-for="v in ['none', '404-page', 'single-page-application']" :key="v">{{
               v
             }}</option></UiSelect
-          ></label
-        >
+          >
+        </UiField>
         <p v-if="busy" role="status" class="pnl-note asset-wide">{{
           t('workerAssets.uploadedCount', { completed, total: entries.length })
         }}</p>
       </template>
       <template v-if="entries.length || assetBinding">
-        <label class="control-field"
-          >{{ t('workerAssets.routing') }}
+        <UiField :label="t('workerAssets.routing')">
           <UiSelect v-model="routing">
             <option v-for="option in routingOptions" :key="option.value" :value="option.value">{{
               option.label
             }}</option>
           </UiSelect>
-        </label>
-        <label v-if="routing !== 'BINDING_ONLY'" class="control-field"
-          >{{ t('workerAssets.basePath') }} <input v-model="basePath" placeholder="/docs/" required
-        /></label>
-        <label v-if="routing === 'ASSETS_FIRST'" class="control-field asset-wide"
-          >{{ t('workerAssets.workerFirstPaths') }}
+        </UiField>
+        <UiField v-if="routing !== 'BINDING_ONLY'" :label="t('workerAssets.basePath')">
+          <input v-model="basePath" placeholder="/docs/" required />
+        </UiField>
+        <UiField
+          v-if="routing === 'ASSETS_FIRST'"
+          class="asset-wide"
+          :label="t('workerAssets.workerFirstPaths')"
+        >
           <textarea v-model="ruleText" rows="3" placeholder="/api/*&#10;!/api/static/*" />
-        </label>
+        </UiField>
         <details class="asset-wide asset-preview"
           ><summary>{{ t('workerAssets.previewRules') }}</summary
           ><div class="control-row">
-            <label class="control-field"
-              >{{ t('workerAssets.method') }}
+            <UiField :label="t('workerAssets.method')">
               <UiSelect v-model="method"
                 ><option
                   v-for="v in ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']"
                   :key="v"
                   >{{ v }}</option
                 ></UiSelect
-              ></label
-            >
-            <label class="control-field"
-              >{{ t('workerAssets.requestPath') }} <input v-model="previewPath" maxlength="2048"
-            /></label>
+              >
+            </UiField>
+            <UiField :label="t('workerAssets.requestPath')">
+              <input v-model="previewPath" maxlength="2048" />
+            </UiField>
             <output class="asset-decision mono" :aria-label="t('workerAssets.routingDecision')">{{
               previewText(preview)
             }}</output></div
@@ -422,10 +402,6 @@ defineExpose({ prepare })
 .asset-fields p[role='alert'] {
   color: var(--err);
   font-size: 13px;
-}
-.asset-error {
-  color: var(--err);
-  font-size: 12.5px;
 }
 .asset-fields summary {
   cursor: pointer;

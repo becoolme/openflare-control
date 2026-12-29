@@ -24,24 +24,22 @@ const optionLabel = (version: VersionInfo) => versionOptionLabel(version, t, loc
 </script>
 <template>
   <div class="version-diff">
-    <div class="control-row">
-      <label class="control-field"
-        >{{ t('workerVersionDiff.from') }}
+    <UiFormGrid>
+      <UiField :label="t('workerVersionDiff.from')">
         <UiSelect v-model="from"
           ><option v-for="v in versions" :key="v.versionId" :value="v.versionId">{{
             optionLabel(v)
           }}</option></UiSelect
-        ></label
-      >
-      <label class="control-field"
-        >{{ t('workerVersionDiff.to') }}
+        >
+      </UiField>
+      <UiField :label="t('workerVersionDiff.to')">
         <UiSelect v-model="to"
           ><option v-for="v in versions" :key="v.versionId" :value="v.versionId">{{
             optionLabel(v)
           }}</option></UiSelect
-        ></label
-      >
-    </div>
+        >
+      </UiField>
+    </UiFormGrid>
     <p v-if="!rows.length" class="pnl-empty">{{ t('workerVersionDiff.empty') }}</p>
     <div v-else class="vd-scroll">
       <table class="tbl" data-testid="version-diff-summary">

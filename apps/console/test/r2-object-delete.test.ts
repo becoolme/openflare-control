@@ -190,7 +190,13 @@ async function openFolderDelete(wrapper: Wrapper) {
   await flushPromises()
 }
 
-const folderTypedInput = (wrapper: Wrapper) => wrapper.find('input[aria-label="Folder prefix"]')
+// The typed-confirmation input is named by its field caption ("Type {folder} to confirm…").
+const folderTypedInput = (wrapper: Wrapper) => {
+  const caption = wrapper
+    .findAll('label.ui-field-label')
+    .find((l) => l.text().includes('to confirm deleting the folder'))
+  return wrapper.find(caption ? `input#${caption.attributes('for')}` : 'input#no-folder-confirm')
+}
 
 describe('R2 object delete confirmation', () => {
   it('a lost response after acceptance is unknown, clears the confirmation, and cannot replay stale keys', async () => {

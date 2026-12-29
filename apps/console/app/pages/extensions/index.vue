@@ -671,10 +671,16 @@ onBeforeUnmount(() => {
       @close="installAction.pending.value || (installOpen = false)"
     >
       <form class="dlg-body form" @submit.prevent="submitInstall">
-        <label class="field">
-          <span>{{ t('extensionsAdmin.id') }}</span>
+        <UiField
+          for="ext-id"
+          :label="t('extensionsAdmin.id')"
+          :error="installErrors.id"
+          v-slot="{ id, describedBy }"
+        >
           <UiInputBox :invalid="Boolean(installErrors.id)">
             <input
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="installForm.id"
               name="extension-id"
               type="text"
@@ -684,14 +690,18 @@ onBeforeUnmount(() => {
               :placeholder="t('extensionsAdmin.idPlaceholder')"
             />
           </UiInputBox>
-          <span v-if="installErrors.id" class="field-error" role="alert">{{
-            installErrors.id
-          }}</span>
-        </label>
-        <label class="field">
-          <span>{{ t('extensionsAdmin.image') }}</span>
+        </UiField>
+        <UiField
+          for="ext-image"
+          :label="t('extensionsAdmin.image')"
+          :hint="t('extensionsAdmin.imageHint')"
+          :error="installErrors.image"
+          v-slot="{ id, describedBy }"
+        >
           <UiInputBox :invalid="Boolean(installErrors.image)">
             <input
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="installForm.image"
               name="extension-image"
               type="text"
@@ -701,15 +711,17 @@ onBeforeUnmount(() => {
               :placeholder="t('extensionsAdmin.imagePlaceholder')"
             />
           </UiInputBox>
-          <span class="hint">{{ t('extensionsAdmin.imageHint') }}</span>
-          <span v-if="installErrors.image" class="field-error" role="alert">{{
-            installErrors.image
-          }}</span>
-        </label>
-        <label class="field">
-          <span>{{ t('extensionsAdmin.scopes') }}</span>
+        </UiField>
+        <UiField
+          for="ext-scopes"
+          :label="t('extensionsAdmin.scopes')"
+          :error="installErrors.scopes"
+          v-slot="{ id, describedBy }"
+        >
           <UiInputBox :invalid="Boolean(installErrors.scopes)">
             <input
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="installForm.scopes"
               name="extension-scopes"
               type="text"
@@ -719,14 +731,18 @@ onBeforeUnmount(() => {
               :placeholder="t('extensionsAdmin.scopesPlaceholder')"
             />
           </UiInputBox>
-          <span v-if="installErrors.scopes" class="field-error" role="alert">{{
-            installErrors.scopes
-          }}</span>
-        </label>
-        <label class="field">
-          <span>{{ t('extensionsAdmin.env') }}</span>
+        </UiField>
+        <UiField
+          for="ext-env"
+          :label="t('extensionsAdmin.env')"
+          :hint="t('extensionsAdmin.envHint')"
+          :error="installErrors.env"
+          v-slot="{ id, describedBy }"
+        >
           <UiInputBox :invalid="Boolean(installErrors.env)">
             <textarea
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="installForm.env"
               name="extension-env"
               rows="3"
@@ -735,18 +751,19 @@ onBeforeUnmount(() => {
               :placeholder="t('extensionsAdmin.envPlaceholder')"
             />
           </UiInputBox>
-          <span class="hint">{{ t('extensionsAdmin.envHint') }}</span>
-          <span v-if="installErrors.env" class="field-error" role="alert">{{
-            installErrors.env
-          }}</span>
-        </label>
+        </UiField>
         <details class="registry-auth">
           <summary>{{ t('extensionsAdmin.registryAuth') }}</summary>
           <p class="hint">{{ t('extensionsAdmin.registryHint') }}</p>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryUsername') }}</span>
+          <UiField
+            for="ext-registry-username"
+            :label="t('extensionsAdmin.registryUsername')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(installErrors.registry)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="installForm.registryUsername"
                 name="extension-registry-username"
                 type="text"
@@ -755,11 +772,16 @@ onBeforeUnmount(() => {
                 class="mono"
               />
             </UiInputBox>
-          </label>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryPassword') }}</span>
+          </UiField>
+          <UiField
+            for="ext-registry-password"
+            :label="t('extensionsAdmin.registryPassword')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(installErrors.registry)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="installForm.registryPassword"
                 name="extension-registry-password"
                 type="password"
@@ -767,11 +789,16 @@ onBeforeUnmount(() => {
                 class="mono"
               />
             </UiInputBox>
-          </label>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryServer') }}</span>
+          </UiField>
+          <UiField
+            for="ext-registry-server"
+            :label="t('extensionsAdmin.registryServer')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(installErrors.registry)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="installForm.registryServer"
                 name="extension-registry-server"
                 type="text"
@@ -781,7 +808,7 @@ onBeforeUnmount(() => {
                 :placeholder="t('extensionsAdmin.registryServerPlaceholder')"
               />
             </UiInputBox>
-          </label>
+          </UiField>
           <span v-if="installErrors.registry" class="field-error" role="alert">{{
             installErrors.registry
           }}</span>
@@ -815,10 +842,17 @@ onBeforeUnmount(() => {
       @close="upgradeAction.pending.value || (upgradeOpen = false)"
     >
       <form class="dlg-body form" @submit.prevent="submitUpgrade">
-        <label class="field">
-          <span>{{ t('extensionsAdmin.image') }}</span>
+        <UiField
+          for="ext-upgrade-image"
+          :label="t('extensionsAdmin.image')"
+          :hint="t('extensionsAdmin.imageHint')"
+          :error="upgradeError"
+          v-slot="{ id, describedBy }"
+        >
           <UiInputBox :invalid="Boolean(upgradeError)">
             <input
+              :id="id"
+              :aria-describedby="describedBy"
               v-model="upgradeImage"
               name="extension-upgrade-image"
               type="text"
@@ -829,16 +863,19 @@ onBeforeUnmount(() => {
               :placeholder="t('extensionsAdmin.imagePlaceholder')"
             />
           </UiInputBox>
-          <span class="hint">{{ t('extensionsAdmin.imageHint') }}</span>
-          <span v-if="upgradeError" class="field-error" role="alert">{{ upgradeError }}</span>
-        </label>
+        </UiField>
         <details class="registry-auth">
           <summary>{{ t('extensionsAdmin.registryAuth') }}</summary>
           <p class="hint">{{ t('extensionsAdmin.registryHint') }}</p>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryUsername') }}</span>
+          <UiField
+            for="ext-upgrade-registry-username"
+            :label="t('extensionsAdmin.registryUsername')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(upgradeRegistryError)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="upgradeRegistry.username"
                 name="extension-upgrade-registry-username"
                 type="text"
@@ -847,11 +884,16 @@ onBeforeUnmount(() => {
                 class="mono"
               />
             </UiInputBox>
-          </label>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryPassword') }}</span>
+          </UiField>
+          <UiField
+            for="ext-upgrade-registry-password"
+            :label="t('extensionsAdmin.registryPassword')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(upgradeRegistryError)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="upgradeRegistry.password"
                 name="extension-upgrade-registry-password"
                 type="password"
@@ -859,11 +901,16 @@ onBeforeUnmount(() => {
                 class="mono"
               />
             </UiInputBox>
-          </label>
-          <label class="field">
-            <span>{{ t('extensionsAdmin.registryServer') }}</span>
+          </UiField>
+          <UiField
+            for="ext-upgrade-registry-server"
+            :label="t('extensionsAdmin.registryServer')"
+            v-slot="{ id, describedBy }"
+          >
             <UiInputBox :invalid="Boolean(upgradeRegistryError)">
               <input
+                :id="id"
+                :aria-describedby="describedBy"
                 v-model="upgradeRegistry.server"
                 name="extension-upgrade-registry-server"
                 type="text"
@@ -873,7 +920,7 @@ onBeforeUnmount(() => {
                 :placeholder="t('extensionsAdmin.registryServerPlaceholder')"
               />
             </UiInputBox>
-          </label>
+          </UiField>
           <span v-if="upgradeRegistryError" class="field-error" role="alert">{{
             upgradeRegistryError
           }}</span>
@@ -1054,16 +1101,8 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 14px;
 }
-.field {
-  display: grid;
-  gap: 6px;
-}
-.field > span:first-child {
-  font-size: 13px;
-  font-weight: 600;
-}
-.field textarea,
-.field input {
+.form .inp textarea,
+.form .inp input {
   width: 100%;
   border: 0;
   outline: none;

@@ -198,26 +198,26 @@ function edited() {
           :readonly="effectiveReadonly"
           @update:model-value="edited"
       /></fieldset>
-      <div class="cbs-foot">
-        <span v-if="conflict" role="alert" data-test="build-environment-conflict">{{
-          conflict
-        }}</span>
-        <span v-else-if="error" role="alert">{{ error }}</span>
-        <span v-else-if="saved" class="pnl-note" role="status">{{
-          t('containerBuildSettings.saved')
-        }}</span>
-        <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending || !path" @click="reload">{{
-            t('runtimeSettings.reload')
-          }}</UiButton>
-          <UiButton
-            variant="primary"
-            type="submit"
-            :disabled="pending || effectiveReadonly || !revision"
-            >{{ t('containerBuildSettings.save') }}</UiButton
-          >
-        </div>
-      </div>
+      <UiFormActions>
+        <template v-if="conflict || error || saved" #start>
+          <span v-if="conflict" role="alert" data-test="build-environment-conflict">{{
+            conflict
+          }}</span>
+          <span v-else-if="error" role="alert">{{ error }}</span>
+          <span v-else-if="saved" class="pnl-note" role="status">{{
+            t('containerBuildSettings.saved')
+          }}</span>
+        </template>
+        <UiButton size="sm" :disabled="pending || !path" @click="reload">{{
+          t('runtimeSettings.reload')
+        }}</UiButton>
+        <UiButton
+          variant="primary"
+          type="submit"
+          :disabled="pending || effectiveReadonly || !revision"
+          >{{ t('containerBuildSettings.save') }}</UiButton
+        >
+      </UiFormActions>
     </form>
     <UiDialog
       :open="confirmReloadOpen"
@@ -268,16 +268,5 @@ function edited() {
   margin: 0;
   padding: 0;
   border: 0;
-}
-.cbs-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--b1);
-}
-.cbs-foot .pnl-acts {
-  margin-left: auto;
 }
 </style>

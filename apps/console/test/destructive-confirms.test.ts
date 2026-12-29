@@ -333,7 +333,8 @@ describe('destructive confirmations', () => {
     await addVar.trigger('click')
     await flushPromises()
 
-    const key = wrapper.get('input[aria-label="Variable name"]')
+    const keyCaption = wrapper.findAll('label').find((l) => l.text() === 'Variable name')!
+    const key = wrapper.get(`input[id="${keyCaption.attributes('for')}"]`)
     expect(key.attributes('aria-invalid')).toBe('true')
     const describedBy = key.attributes('aria-describedby')
     expect(describedBy).toBeTruthy()
@@ -482,7 +483,10 @@ describe('destructive confirmations', () => {
     })
     // The UiDialog stub renders its slot unconditionally, so the textarea is
     // present; its accessible name must say which target it pastes into.
-    expect(wrapper.get('textarea').attributes('aria-label')).toBe('Paste .env contents for vars')
+    const area = wrapper.get('textarea')
+    expect(wrapper.get(`label[for="${area.attributes('id')}"]`).text()).toBe(
+      'Paste .env contents for vars'
+    )
     wrapper.unmount()
   })
 
@@ -858,7 +862,7 @@ describe('destructive confirmations', () => {
     await button(wrapper, 'Keep editing').trigger('click')
     await wrapper.findAll('input')[0]!.setValue('')
     // Typing a credential makes the dialog dirty; Cancel now asks instead of closing.
-    await wrapper.get('input[aria-label="Password"]').setValue('s3cret')
+    await wrapper.get('input#hyperdrive-password').setValue('s3cret')
     await button(wrapper, 'Cancel').trigger('click')
     expect(wrapper.emitted('close')).toBeUndefined()
     expect(wrapper.text()).toContain('Discard entered connection details?')

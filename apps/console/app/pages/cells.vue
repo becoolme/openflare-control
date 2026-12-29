@@ -484,17 +484,20 @@ async function submitUpgrade() {
                 ><template #format><span class="mono">host:port</span></template></I18nText
               >
             </p>
-            <textarea
-              v-model="endpointText"
-              rows="4"
-              placeholder="10.8.0.12:8080"
-              autofocus
-              class="inp mono"
-              :aria-label="t('cellsPage.edgeEndpoints')"
-              :aria-invalid="endpointValidationError !== null"
-              :aria-describedby="endpointValidationError !== null ? 'cell-endpoints-error' : undefined"
-              @input="onEndpointInput"
-            />
+            <UiField
+              :label="t('cellsPage.edgeEndpoints')"
+              hide-label
+              :error="endpointValidationError ?? ''"
+            >
+              <textarea
+                v-model="endpointText"
+                rows="4"
+                placeholder="10.8.0.12:8080"
+                autofocus
+                class="inp mono"
+                @input="onEndpointInput"
+              />
+            </UiField>
             <div
               v-if="confirmClearEndpoints"
               role="alertdialog"
@@ -510,14 +513,7 @@ async function submitUpgrade() {
                 >{{ t('cellsPage.keepEndpoints') }}</UiButton
               >
             </div>
-            <p
-              v-if="endpointValidationError || endpointError"
-              id="cell-endpoints-error"
-              role="alert"
-              style="color: var(--err); font-size: 12.5px; margin: 0"
-            >
-              {{ endpointValidationError ?? endpointError }}
-            </p>
+            <UiErrorInline v-if="!endpointValidationError && endpointError" :error="endpointError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">{{ t('common.cancel') }}</UiButton>
               <UiButton
@@ -551,8 +547,7 @@ async function submitUpgrade() {
       <p v-else class="muted" style="font-size: 12.5px; margin: 0">
         {{ t('cellsPage.markLostFenceNever') }}
       </p>
-      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-        <span>{{ t('cellsPage.markLostReasonLabel') }}</span>
+      <UiField :label="t('cellsPage.markLostReasonLabel')">
         <textarea
           v-model="lostReason"
           class="inp"
@@ -561,7 +556,7 @@ async function submitUpgrade() {
           :disabled="action.pending.value"
           :aria-label="t('cellsPage.markLostReasonAria')"
         />
-      </label>
+      </UiField>
     </ConfirmDeleteDialog>
 
     <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">

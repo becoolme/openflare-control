@@ -98,8 +98,7 @@ async function remove(member: Member) {
     <UiSkeleton v-if="members === null && !error" :lines="4" />
     <template v-if="members !== null">
       <form class="tom-form" @submit.prevent="save">
-        <label class="control-field">
-          {{ t('workspace.teamMembership.memberLogin') }}
+        <UiField :label="t('workspace.teamMembership.memberLogin')">
           <input
             v-model.trim="login"
             required
@@ -107,15 +106,14 @@ async function remove(member: Member) {
             pattern="[a-z][a-z0-9_\-]{0,62}"
             :placeholder="t('workspace.teamMembership.loginPlaceholder')"
           />
-        </label>
-        <label class="control-field">
-          {{ t('users.invites.teamRole') }}
+        </UiField>
+        <UiField :label="t('users.invites.teamRole')">
           <UiSelect v-model="role">
             <option value="viewer">{{ t('users.teamRoles.viewer') }}</option>
             <option value="deployer">{{ t('users.teamRoles.deployer') }}</option>
             <option value="owner">{{ t('users.teamRoles.owner') }}</option>
           </UiSelect>
-        </label>
+        </UiField>
         <UiButton variant="primary" type="submit" :loading="busy" :disabled="!login">
           {{ t('workspace.teamMembership.saveRole') }}
         </UiButton>

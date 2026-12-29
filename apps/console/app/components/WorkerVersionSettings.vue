@@ -430,9 +430,18 @@ function addBinding() {
   <details ref="root" class="fsec version-settings" :open="openedFor || undefined">
     <summary>{{ t('workerVersionSettings.title') }}</summary>
     <div class="fsec-b">
-      <div class="vs-grid">
-        <label class="control-field"
-          >{{ t('workerVersionSettings.compatibilityDate') }}
+      <UiFormGrid :cols="3">
+        <UiField
+          :label="t('workerVersionSettings.compatibilityDate')"
+          :hint="
+            policy
+              ? t('workerVersionSettings.compatibilityHint', {
+                  date: policy.maxDate,
+                  version: policy.workerdVersion,
+                })
+              : ''
+          "
+        >
           <input
             type="date"
             :value="date"
@@ -441,17 +450,17 @@ function addBinding() {
             @input="
               edits = { ...edits, compatibilityDate: ($event.target as HTMLInputElement).value }
             "
-        /></label>
-        <label class="control-field"
-          >{{ t('workerVersionSettings.versionTag') }}
+          />
+        </UiField>
+        <UiField :label="t('workerVersionSettings.versionTag')">
           <input
             maxlength="128"
             :placeholder="t('workerVersionSettings.optional')"
             :value="currentValue('tag')"
             @input="edits = { ...edits, tag: ($event.target as HTMLInputElement).value }"
-        /></label>
-        <label class="control-field"
-          >{{ t('workerVersionSettings.versionMetadata') }}
+          />
+        </UiField>
+        <UiField :label="t('workerVersionSettings.versionMetadata')">
           <input
             class="mono"
             maxlength="64"
@@ -465,17 +474,10 @@ function addBinding() {
               }
             "
           />
-        </label>
-      </div>
-      <span v-if="policy" class="pnl-note vs-hint">{{
-        t('workerVersionSettings.compatibilityHint', {
-          date: policy.maxDate,
-          version: policy.workerdVersion,
-        })
-      }}</span>
+        </UiField>
+      </UiFormGrid>
       <p v-if="compatibilityError" role="alert">{{ compatibilityError }}</p>
-      <label class="control-field"
-        >{{ t('workerVersionSettings.changeNote') }}
+      <UiField :label="t('workerVersionSettings.changeNote')">
         <textarea
           maxlength="512"
           rows="2"
@@ -483,7 +485,7 @@ function addBinding() {
           :value="typeof edits.changeNote === 'string' ? edits.changeNote : ''"
           @input="edits = { ...edits, changeNote: ($event.target as HTMLTextAreaElement).value }"
         />
-      </label>
+      </UiField>
       <WorkerQueueConsumers
         :cell="cell"
         :team="team"
@@ -564,7 +566,7 @@ function addBinding() {
               <UiButton
                 size="sm"
                 type="button"
-                style="margin-left: 10px"
+                class="vs-retry"
                 :disabled="resourcesLoading"
                 @click="loadResources"
                 >{{ t('common.retry') }}</UiButton
@@ -700,40 +702,16 @@ function addBinding() {
 </template>
 
 <style scoped>
-.vs-grid {
-  display: grid;
-  grid-template-columns: minmax(150px, 0.9fr) minmax(0, 1fr) minmax(0, 1.2fr);
-  align-items: start;
-  gap: 12px;
-}
-.vs-grid input {
-  width: 100%;
-  box-sizing: border-box;
-}
-.vs-hint {
-  margin-top: -6px;
-  font-size: 12px;
-}
 .vs-field {
   min-width: 180px;
   font-weight: 400;
-}
-@media (max-width: 600px) {
-  .vs-grid {
-    grid-template-columns: 1fr;
-  }
-}
-.control-field textarea {
-  width: 100%;
-  box-sizing: border-box;
 }
 .flag-editor {
   min-width: 0;
   display: grid;
   gap: 8px;
 }
-.flag-editor select,
-.control-field select {
+.flag-editor select {
   max-width: 100%;
 }
 .binding-row {
@@ -764,6 +742,9 @@ function addBinding() {
 }
 .vs-add {
   align-items: flex-end;
+}
+.vs-retry {
+  margin-left: 10px;
 }
 .vs-wide {
   flex-basis: 100%;

@@ -652,18 +652,9 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
       </div>
     </template>
 
-    <div
-      v-if="error && !showForm"
-      role="alert"
-      style="
-        padding: 10px 16px;
-        border-top: 1px solid var(--b1);
-        color: var(--err);
-        font-size: 12.5px;
-      "
-    >
+    <div v-if="error && !showForm" role="alert" class="git-error">
       {{ error }}
-      <span v-if="errorCode" class="mono dim" style="margin-left: 6px; font-size: 11px">
+      <span v-if="errorCode" class="mono dim git-error-code">
         {{ errorCode }}
       </span>
     </div>
@@ -671,6 +662,16 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
 </template>
 
 <style scoped>
+.git-error {
+  padding: 10px 16px;
+  border-top: 1px solid var(--b1);
+  color: var(--err);
+  font-size: 12.5px;
+}
+.git-error-code {
+  margin-left: 6px;
+  font-size: 11px;
+}
 .history-filter {
   margin: 12px 0;
 }

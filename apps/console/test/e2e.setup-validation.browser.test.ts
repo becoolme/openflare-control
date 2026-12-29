@@ -47,7 +47,8 @@ describe.skipIf(!run)('console browser e2e: setup field validation', () => {
       for (const id of ['setup-password', 'setup-confirm']) {
         const input = page.locator(`#${id}`)
         await expect.poll(() => input.getAttribute('aria-invalid')).toBe('true')
-        expect(await input.getAttribute('aria-describedby')).toBe(`${id}-error`)
+        // the error comes first; a field hint, when there is one, stays described too
+        expect((await input.getAttribute('aria-describedby'))?.split(' ')[0]).toBe(`${id}-error`)
         await expect
           .poll(() => page.locator(`#${id}-error`).innerText())
           .toBe('The passwords do not match.')

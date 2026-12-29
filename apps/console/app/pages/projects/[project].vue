@@ -460,15 +460,16 @@ async function submitDeleteEnv() {
     <UiDialog :open="envOpen" :label="t('projects.newEnv')" width="420px" @close="envOpen = false">
       <template #title>{{ t('projects.newEnv') }}</template>
       <form class="dlg-body" @submit.prevent="createEnv">
-        <label class="dlg-field">{{ t('common.name') }}<input id="project-environment-name" v-model="envName" class="inp mono" placeholder="staging" :aria-label="t('projects.envNameAria')" :aria-invalid="envFieldError ? 'true' : undefined" :aria-describedby="envFieldError ? 'project-environment-name-error' : undefined" @input="envFieldError = ''" /></label>
-        <label class="dlg-field">{{ t('projects.outboundInternet') }}
+        <UiField :label="t('common.name')" :error="envFieldError">
+          <input id="project-environment-name" v-model="envName" class="inp mono" placeholder="staging" :aria-label="t('projects.envNameAria')" @input="envFieldError = ''" />
+        </UiField>
+        <UiField :label="t('projects.outboundInternet')">
           <UiSelect v-model="envEgress" :aria-label="t('projects.egressMode')">
             <option value="internet">{{ t('projects.egressAllowed') }}</option>
             <option value="none">{{ t('projects.egressBlocked') }}</option>
           </UiSelect>
-        </label>
-        <p v-if="envFieldError" id="project-environment-name-error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ envFieldError }}</p>
-        <p v-else-if="envError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ envError }}</p>
+        </UiField>
+        <p v-if="!envFieldError && envError" role="alert" class="err">{{ envError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="envOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
@@ -485,32 +486,21 @@ async function submitDeleteEnv() {
     >
       <template #title>{{ renameTitle }}</template>
       <form class="dlg-body" @submit.prevent="submitRename">
-        <label class="dlg-field">
-          {{ renameKind === 'project' ? t('projects.renameLabel') : t('projects.renameEnvLabel') }}
+        <UiField
+          :label="renameKind === 'project' ? t('projects.renameLabel') : t('projects.renameEnvLabel')"
+          :error="renameFieldError"
+        >
           <input
             id="project-rename-name"
             v-model="renameName"
             class="inp mono"
-            :aria-label="
-              renameKind === 'project' ? t('projects.nameAria') : t('projects.envNameAria')
-            "
-            :aria-invalid="renameFieldError ? 'true' : undefined"
-            :aria-describedby="renameFieldError ? 'project-rename-name-error' : undefined"
             autocomplete="off"
             spellcheck="false"
             autofocus
             @input="renameFieldError = ''"
           />
-        </label>
-        <p
-          v-if="renameFieldError"
-          id="project-rename-name-error"
-          role="alert"
-          style="color: var(--err); font-size: 12.5px; margin: 0"
-        >
-          {{ renameFieldError }}
-        </p>
-        <p v-else-if="renameError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+        </UiField>
+        <p v-if="!renameFieldError && renameError" role="alert" class="err">
           {{ renameError }}
         </p>
         <div class="dlg-acts">

@@ -249,7 +249,7 @@ describe('setup page', () => {
     expect(wrapper.find('[role="alert"]').text()).toBe('Use at least 12 characters.')
     const input = wrapper.get('#setup-password')
     expect(input.attributes('aria-invalid')).toBe('true')
-    expect(input.attributes('aria-describedby')).toBe('setup-password-error')
+    expect(input.attributes('aria-describedby')).toBe('setup-password-error setup-password-hint')
     expect(wrapper.get('#setup-confirm').attributes('aria-invalid')).toBeUndefined()
     expect(calls.some((c) => c.path === '/api/v1/setup/complete')).toBe(false)
   })
@@ -268,9 +268,12 @@ describe('setup page', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    for (const id of ['#setup-password', '#setup-confirm']) {
+    for (const [id, describedBy] of [
+      ['#setup-password', 'setup-password-error setup-password-hint'],
+      ['#setup-confirm', 'setup-confirm-error'],
+    ]) {
       expect(wrapper.get(id).attributes('aria-invalid')).toBe('true')
-      expect(wrapper.get(id).attributes('aria-describedby')).toBe(`${id.slice(1)}-error`)
+      expect(wrapper.get(id).attributes('aria-describedby')).toBe(describedBy)
     }
     expect(wrapper.get('#setup-password-error').text()).toBe('The passwords do not match.')
     expect(focusSpy).toHaveBeenCalled()
@@ -304,7 +307,7 @@ describe('setup page', () => {
 
     const input = wrapper.get('#setup-password')
     expect(input.attributes('aria-invalid')).toBe('true')
-    expect(input.attributes('aria-describedby')).toBe('setup-password-error')
+    expect(input.attributes('aria-describedby')).toBe('setup-password-error setup-password-hint')
     expect(wrapper.get('#setup-password-error').text()).toBe(
       'The password must not contain the login.'
     )

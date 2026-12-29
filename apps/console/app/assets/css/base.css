@@ -9,7 +9,8 @@
   overflow-y: hidden;
 }
 .sub a,
-.sub > span {
+.sub > span,
+.sub > button[role='tab'] {
   padding: 10px 12px;
   font-size: 13.5px;
   color: var(--t3);
@@ -17,13 +18,34 @@
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
 }
-.sub a:hover {
+.sub a:hover,
+.sub > button[role='tab']:hover:not(:disabled) {
   color: var(--t1);
 }
 .sub a.on,
-.sub > span.on {
+.sub > span.on,
+.sub > button[role='tab'].on {
   color: var(--t1);
   border-color: var(--accent);
+}
+/* UiTabList: the same strip as route tabs, rendered as buttons. */
+.sub > button[role='tab'] {
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.sub > button[role='tab']:disabled:not(.on) {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.sub > button[role='tab']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 .seg {
   display: inline-flex;

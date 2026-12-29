@@ -677,27 +677,25 @@ function inviteRoleLabel(invite: InviteInfo) {
       @close="inviteDialogOpen = false"
     >
       <form class="dlg-body" @submit.prevent="createInvite">
-        <label
-          >{{ t('users.invites.email')
-          }}<input
+        <UiField :label="t('users.invites.email')">
+          <input
             v-model.trim="inviteForm.email"
             type="email"
             class="inp"
             autocomplete="off"
             required
             maxlength="254"
-        /></label>
-        <label
-          >{{ t('users.invites.platformRole')
-          }}<UiSelect v-model="inviteForm.platformRole">
+          />
+        </UiField>
+        <UiField :label="t('users.invites.platformRole')">
+          <UiSelect v-model="inviteForm.platformRole">
             <option value="member">{{ t('users.roles.member') }}</option>
             <option value="admin">{{ t('users.roles.admin') }}</option>
-          </UiSelect></label
-        >
+          </UiSelect>
+        </UiField>
         <template v-if="inviteForm.platformRole === 'member'">
-          <label
-            >{{ t('users.invites.team')
-            }}<UiSelect v-model="inviteForm.teamId">
+          <UiField :label="t('users.invites.team')">
+            <UiSelect v-model="inviteForm.teamId">
               <option value="">{{ t('users.invites.noTeam') }}</option>
               <option v-if="loading && !teams.length" value="__loading" disabled>{{
                 t('common.loading')
@@ -705,16 +703,15 @@ function inviteRoleLabel(invite: InviteInfo) {
               <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{
                 team.name
               }}</option>
-            </UiSelect></label
-          >
-          <label v-if="inviteForm.teamId"
-            >{{ t('users.invites.teamRole')
-            }}<UiSelect v-model="inviteForm.teamRole">
+            </UiSelect>
+          </UiField>
+          <UiField v-if="inviteForm.teamId" :label="t('users.invites.teamRole')">
+            <UiSelect v-model="inviteForm.teamRole">
               <option value="viewer">{{ t('users.teamRoles.viewer') }}</option>
               <option value="deployer">{{ t('users.teamRoles.deployer') }}</option>
               <option value="owner">{{ t('users.teamRoles.owner') }}</option>
-            </UiSelect></label
-          >
+            </UiSelect>
+          </UiField>
         </template>
         <p class="muted">{{ t('users.invites.expiryNote') }}</p>
         <UiErrorInline v-if="createAction.error.value" :error="createAction.errorDetail.value ?? createAction.error.value" />
@@ -738,18 +735,13 @@ function inviteRoleLabel(invite: InviteInfo) {
     >
       <form class="dlg-body" data-test="role-dialog" @submit.prevent="submitRole">
         <p class="muted">{{ t('users.roleHint') }}</p>
-        <label
-          >{{ t('users.roleLabel')
-          }}<UiSelect
-            v-model="roleValue"
-            data-test="role-select"
-            :aria-label="t('users.roleLabel')"
-          >
+        <UiField :label="t('users.roleLabel')">
+          <UiSelect v-model="roleValue" data-test="role-select">
             <option v-for="role in PLATFORM_ROLES" :key="role" :value="role">
               {{ roleLabel(role) }}
             </option>
-          </UiSelect></label
-        >
+          </UiSelect>
+        </UiField>
         <p v-if="roleBlocked" class="users-warning users-blocked" role="alert">
           {{ t('users.lastOwnerBlocked') }}
         </p>
@@ -833,48 +825,26 @@ function inviteRoleLabel(invite: InviteInfo) {
     >
       <form class="dlg-body" data-test="details-dialog" @submit.prevent="submitDetails">
         <p class="muted">{{ t('users.detailsHint') }}</p>
-        <label
-          >{{ t('users.detailsEmail')
-          }}<input
+        <UiField :label="t('users.detailsEmail')" :error="detailsEmailError">
+          <input
             v-model="detailsForm.email"
             data-test="details-email"
             type="email"
             class="inp"
             autocomplete="off"
             maxlength="254"
-            :aria-invalid="detailsEmailError ? 'true' : undefined"
-            :aria-describedby="detailsEmailError ? 'users-details-email-error' : undefined"
-        /></label>
-        <p
-          v-if="detailsEmailError"
-          id="users-details-email-error"
-          class="users-error"
-          role="alert"
-        >
-          {{ detailsEmailError }}
-        </p>
-        <label
-          >{{ t('users.detailsDisplayName')
-          }}<input
+          />
+        </UiField>
+        <UiField :label="t('users.detailsDisplayName')" :error="detailsDisplayNameError">
+          <input
             v-model="detailsForm.displayName"
             data-test="details-display-name"
             type="text"
             class="inp"
             autocomplete="off"
             maxlength="100"
-            :aria-invalid="detailsDisplayNameError ? 'true' : undefined"
-            :aria-describedby="
-              detailsDisplayNameError ? 'users-details-display-name-error' : undefined
-            "
-        /></label>
-        <p
-          v-if="detailsDisplayNameError"
-          id="users-details-display-name-error"
-          class="users-error"
-          role="alert"
-        >
-          {{ detailsDisplayNameError }}
-        </p>
+          />
+        </UiField>
         <UiErrorInline
           v-if="detailsAction.error.value"
           :error="detailsAction.errorDetail.value ?? detailsAction.error.value"
@@ -909,9 +879,12 @@ function inviteRoleLabel(invite: InviteInfo) {
           {{ t('users.renameReserved') }}
         </p>
         <p v-else class="users-warning">{{ t('users.renameWarning') }}</p>
-        <label
-          >{{ t('users.newLogin')
-          }}<input
+        <UiField
+          :label="t('users.newLogin')"
+          :hint="renameError ? '' : t('users.newLoginHint')"
+          :error="renameError"
+        >
+          <input
             v-model="renameInput"
             data-test="rename-input"
             type="text"
@@ -921,14 +894,9 @@ function inviteRoleLabel(invite: InviteInfo) {
             spellcheck="false"
             maxlength="63"
             :placeholder="renameTarget?.login ?? ''"
-            :aria-invalid="renameError ? 'true' : undefined"
-            :aria-describedby="renameError ? 'users-rename-error' : 'users-rename-hint'"
             autofocus
-        /></label>
-        <p v-if="renameError" id="users-rename-error" class="users-error" role="alert">
-          {{ renameError }}
-        </p>
-        <p v-else id="users-rename-hint" class="muted">{{ t('users.newLoginHint') }}</p>
+          />
+        </UiField>
         <UiErrorInline
           v-if="renameAction.error.value"
           :error="renameAction.errorDetail.value ?? renameAction.error.value"
@@ -1081,11 +1049,6 @@ function inviteRoleLabel(invite: InviteInfo) {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-}
-.users-error {
-  margin: 0 0 10px;
-  color: var(--err);
-  font-size: 12.5px;
 }
 .users-empty {
   color: var(--t3);

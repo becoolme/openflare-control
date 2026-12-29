@@ -414,16 +414,18 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <UiDialog :open="deployOpen" width="420px" @close="deployOpen = false">
           <template #title>{{ t('hyperdrive.detail.deployTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitDeployWorker">
-            <label>{{ t('workers.workerName') }} <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
-            <p class="dlg-hint">
-              <I18nText keypath="hyperdrive.detail.deployHint">
-                <template #team><span class="mono">{{ hd.team_id }}</span></template>
-                <template #binding><span class="mono">env.{{ bindingName }}</span></template>
-                <!-- i18n-ignore: `select now()` is the SQL query the starter runs -->
-                <template #query><span class="mono">select now()</span></template>
-              </I18nText>
-            </p>
-            <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
+            <UiField :label="t('workers.workerName')">
+              <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus />
+              <template #hint>
+                <I18nText keypath="hyperdrive.detail.deployHint">
+                  <template #team><span class="mono">{{ hd.team_id }}</span></template>
+                  <template #binding><span class="mono">env.{{ bindingName }}</span></template>
+                  <!-- i18n-ignore: `select now()` is the SQL query the starter runs -->
+                  <template #query><span class="mono">select now()</span></template>
+                </I18nText>
+              </template>
+            </UiField>
+            <p v-if="deployError" class="hint err">{{ deployError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || !!deployBlockedReason">{{ t('worker.deploy') }}</UiButton>
@@ -433,15 +435,14 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <UiDialog :open="rotateOpen" width="420px" @close="rotateOpen = false">
           <template #title>{{ t('hyperdrive.detail.rotateTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitRotate">
-            <label>{{ t('hyperdrive.username') }} <input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" maxlength="128" required autofocus /></label>
-            <label>{{ t('hyperdrive.detail.newPassword') }}
-              <span style="display: flex; gap: 6px; align-items: center">
-                <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" :aria-label="t('hyperdrive.detail.newPassword')" autocomplete="new-password" required maxlength="1024" style="flex: 1; min-width: 0" />
+            <UiField :label="t('hyperdrive.username')"><input v-model="rotateUser" class="inp" autocomplete="off" spellcheck="false" maxlength="128" required autofocus /></UiField>
+            <UiField :label="t('hyperdrive.detail.newPassword')" :hint="t('hyperdrive.detail.rotateHint')">
+              <div class="hd-secret">
+                <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" autocomplete="new-password" required maxlength="1024" />
                 <UiButton variant="secondary" type="button" :aria-label="rotateShow ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="rotateShow = !rotateShow">{{ rotateShow ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
-              </span>
-            </label>
-            <p class="dlg-hint">{{ t('hyperdrive.detail.rotateHint') }}</p>
-            <p v-if="rotateError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ rotateError }}</p>
+              </div>
+            </UiField>
+            <p v-if="rotateError" class="hint err">{{ rotateError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="rotateOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('hyperdrive.detail.saveCredentials') }}</UiButton>
@@ -469,6 +470,15 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   </div></template>
 
 <style scoped>
+.hd-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hd-secret > .inp {
+  flex: 1;
+  min-width: 0;
+}
 .hd-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

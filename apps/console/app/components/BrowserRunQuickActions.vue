@@ -287,47 +287,35 @@ const quickResultLang = computed(() =>
     </div>
 
     <form v-else class="bra-form" @submit.prevent="runQuickAction">
-      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-        <span class="muted">{{ t('browserRun.quick.action') }}</span>
+      <UiField :label="t('browserRun.quick.action')">
         <UiSelect v-model="quickAction">
           <option value="content">content</option>
           <option value="screenshot">screenshot</option>
           <option value="pdf">pdf</option>
         </UiSelect>
-      </label>
-      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
-        <span class="muted">{{ t('browserRun.quick.url') }}</span>
+      </UiField>
+      <UiField :label="t('browserRun.quick.url')">
         <input
           v-model="quickUrl"
           class="inp"
           placeholder="https://example.com"
           :disabled="Boolean(quickHtml.trim())"
         />
-      </label>
+      </UiField>
       <UiButton variant="primary" type="submit" :disabled="running">
         <UiIcon name="zap" />{{
           running ? t('browserRun.quick.running') : t('browserRun.quick.runAction')
         }}
       </UiButton>
-      <label
-        style="
-          grid-column: 1 / -1;
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-          font-size: 13px;
-        "
-      >
-        <span class="muted">{{ t('browserRun.quick.htmlLabel') }}</span>
+      <UiField class="bra-span" :label="t('browserRun.quick.htmlLabel')">
         <textarea
           v-model="quickHtml"
           rows="3"
-          class="inp mono"
-          style="font-size: 12.5px"
+          class="inp mono bra-html"
           :placeholder="t('browserRun.quick.htmlPlaceholder')"
         ></textarea>
-      </label>
-      <div class="muted" style="grid-column: 1 / -1; font-size: 12.5px">
+      </UiField>
+      <div class="muted bra-span bra-note">
         <I18nText keypath="browserRun.quick.provisioned" :params="{ team }">
           <template #team
             ><span class="mono">{{ team }}</span></template
@@ -391,6 +379,13 @@ const quickResultLang = computed(() =>
 }
 .bra-form > * {
   min-width: 0;
+}
+.bra-span {
+  grid-column: 1 / -1;
+}
+.bra-html,
+.bra-note {
+  font-size: 12.5px;
 }
 @media (max-width: 640px) {
   .bra-form {

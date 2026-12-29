@@ -151,11 +151,11 @@ it('tracks create-form input as dirty but not context-sensitive', async () => {
     .findAll('button')
     .find((button) => button.text() === 'Add credential')!
     .trigger('click')
-  await wrapper.get('input[aria-label="Password"]').setValue('token')
+  await wrapper.get('#registry-credential-password').setValue('token')
   expect(dirtyGuardActive.value).toBe(true)
   expect(contextDirtyGuardActive.value).toBe(false)
 
-  await wrapper.get('input[aria-label="Password"]').setValue('')
+  await wrapper.get('#registry-credential-password').setValue('')
   expect(dirtyGuardActive.value).toBe(false)
   wrapper.unmount()
   expect(dirtyGuardActive.value).toBe(false)

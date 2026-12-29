@@ -25,36 +25,32 @@ const isLimit = computed(() => edit.value.action === 'limit')
 
     <section class="fsec">
       <h3 class="fsec-h">{{ tr('ruleSection') }}</h3>
-      <div class="fsec-b pnl-grid">
-        <label class="control-field"
-          >{{ tr('name')
-          }}<input v-model.trim="edit.name" required maxlength="80" :disabled="pending"
-        /></label>
-        <label v-if="!s.props.resource" class="control-field"
-          >{{ tr('scope')
-          }}<UiSelect v-model="edit.resource" :disabled="pending" @change="s.resetScope(edit)">
+      <UiFormGrid class="fsec-b">
+        <UiField :label="tr('name')">
+          <input v-model.trim="edit.name" required maxlength="80" :disabled="pending" />
+        </UiField>
+        <UiField v-if="!s.props.resource" :label="tr('scope')">
+          <UiSelect v-model="edit.resource" :disabled="pending" @change="s.resetScope(edit)">
             <option value="">{{ tr('all') }}</option>
             <option v-for="x in data?.resources" :key="x.id" :value="x.id">
               <!-- ux-lint-ignore: raw-enum-text kind is the product noun (Worker, App), as before the split -->
               {{ x.kind }} / {{ x.name }} / {{ x.cell }}
             </option>
-          </UiSelect></label
-        >
-        <label v-if="target?.hosts.length && !edit.port" class="control-field"
-          >{{ tr('host')
-          }}<UiSelect v-model="edit.host" :disabled="pending"
+          </UiSelect>
+        </UiField>
+        <UiField v-if="target?.hosts.length && !edit.port" :label="tr('host')">
+          <UiSelect v-model="edit.host" :disabled="pending"
             ><option value="">{{ tr('any') }}</option
             ><option v-for="h in target.hosts" :key="h">{{ h }}</option></UiSelect
-          ></label
-        >
-        <label v-if="target?.ports.length && !edit.host" class="control-field"
-          >{{ tr('port')
-          }}<UiSelect v-model="edit.port" :disabled="pending"
+          >
+        </UiField>
+        <UiField v-if="target?.ports.length && !edit.host" :label="tr('port')">
+          <UiSelect v-model="edit.port" :disabled="pending"
             ><option value="">{{ tr('any') }}</option
             ><option v-for="p in target.ports" :key="p">{{ p }}</option></UiSelect
-          ></label
-        >
-      </div>
+          >
+        </UiField>
+      </UiFormGrid>
     </section>
 
     <section class="fsec">
@@ -67,74 +63,67 @@ const isLimit = computed(() => edit.value.action === 'limit')
     <section class="fsec">
       <h3 class="fsec-h">{{ tr('thenSection') }}</h3>
       <div class="fsec-b">
-        <div v-if="isLimit" class="pnl-grid">
-          <label class="control-field"
-            >{{ tr('rate')
-            }}<input
+        <UiFormGrid v-if="isLimit">
+          <UiField :label="tr('rate')">
+            <input
               v-model.number="edit.rate"
               required
               type="number"
               min="1"
               max="1000000"
               :disabled="pending"
-          /></label>
-          <label class="control-field"
-            >{{ tr('period')
-            }}<input
+            />
+          </UiField>
+          <UiField :label="tr('period')">
+            <input
               v-model.number="edit.period"
               required
               type="number"
               min="1"
               max="86400"
               :disabled="pending"
-          /></label>
-          <label class="control-field"
-            >{{ tr('burst')
-            }}<input
+            />
+          </UiField>
+          <UiField :label="tr('burst')">
+            <input
               v-model.number="edit.burst"
               required
               type="number"
               min="1"
               max="1000000"
               :disabled="pending"
-          /></label>
-          <div class="control-field">
-            <label class="control-field"
-              >{{ tr('countBy')
-              }}<UiSelect v-model="edit.countBy" :aria-label="tr('countBy')" :disabled="pending"
-                ><option v-for="key in EDGE_COUNT_BY" :key="key" :value="key">{{
-                  key === 'ip' ? 'IP' : tr(key)
-                }}</option></UiSelect
-              ></label
+            />
+          </UiField>
+          <UiField
+            :label="tr('countBy')"
+            :hint="edit.countBy === 'identity' ? tr('identityHint') : ''"
+          >
+            <UiSelect v-model="edit.countBy" :disabled="pending"
+              ><option v-for="key in EDGE_COUNT_BY" :key="key" :value="key">{{
+                key === 'ip' ? 'IP' : tr(key)
+              }}</option></UiSelect
             >
-            <p v-if="edit.countBy === 'identity'" class="dlg-hint">{{ tr('identityHint') }}</p>
-          </div>
-          <label class="control-field"
-            >{{ tr('mitigation')
-            }}<input
+          </UiField>
+          <UiField :label="tr('mitigation')">
+            <input
               v-model.number="edit.mitigationSeconds"
               type="number"
               required
               min="0"
               max="86400"
               :disabled="pending"
-          /></label>
-        </div>
-        <div v-else class="pnl-grid">
-          <label class="control-field"
-            >{{ tr('action')
-            }}<UiSelect
-              v-model="edit.action"
-              :aria-label="tr('action')"
-              :disabled="pending"
-              @change="s.changeAction(edit)"
+            />
+          </UiField>
+        </UiFormGrid>
+        <UiFormGrid v-else>
+          <UiField :label="tr('action')" :hint="tr(edit.action + 'Help')">
+            <UiSelect v-model="edit.action" :disabled="pending" @change="s.changeAction(edit)"
               ><option value="block">{{ tr('block') }}</option
               ><option value="log">{{ tr('log') }}</option
               ><option value="skip">{{ tr('skip') }}</option></UiSelect
-            ></label
-          >
-          <p class="dlg-hint action-hint">{{ tr(edit.action + 'Help') }}</p>
-        </div>
+            >
+          </UiField>
+        </UiFormGrid>
         <fieldset v-if="edit.action === 'skip'" class="targets" :disabled="pending">
           <legend>{{ tr('targets') }}</legend>
           <p v-if="!candidates.length" class="dlg-hint">{{ tr('skipHint') }}</p>
@@ -151,22 +140,19 @@ const isLimit = computed(() => edit.value.action === 'limit')
 
     <section class="fsec">
       <h3 class="fsec-h">{{ tr('optionsSection') }}</h3>
-      <div class="fsec-b pnl-grid">
-        <div class="control-field">
-          <label class="control-field"
-            >{{ tr('priority')
-            }}<input
-              v-model.number="edit.priority"
-              type="number"
-              required
-              min="0"
-              max="10000"
-              :disabled="pending"
-              @change="s.pruneTargets"
-          /></label>
-          <p class="dlg-hint">{{ tr('priorityHint') }}</p>
-        </div>
-        <div class="checks span-all">
+      <UiFormGrid class="fsec-b">
+        <UiField :label="tr('priority')" :hint="tr('priorityHint')">
+          <input
+            v-model.number="edit.priority"
+            type="number"
+            required
+            min="0"
+            max="10000"
+            :disabled="pending"
+            @change="s.pruneTargets"
+          />
+        </UiField>
+        <div class="checks">
           <div v-if="edit.action !== 'log'" class="check">
             <label class="chk-inline"
               ><input v-model="edit.simulate" type="checkbox" :disabled="pending" />{{
@@ -184,16 +170,18 @@ const isLimit = computed(() => edit.value.action === 'limit')
             <p class="dlg-hint">{{ tr('enabledHint') }}</p>
           </div>
         </div>
-      </div>
+      </UiFormGrid>
     </section>
 
-    <div class="pnl-form-acts">
-      <p v-if="conflict" role="alert">{{ edgeMessage('skipConflict', { name: conflict.name }) }}</p>
+    <UiFormActions>
+      <template v-if="conflict" #start>
+        <p role="alert">{{ edgeMessage('skipConflict', { name: conflict.name }) }}</p>
+      </template>
       <UiButton type="button" :disabled="pending" @click="s.close()">{{ tr('cancel') }}</UiButton>
       <UiButton type="submit" variant="primary" :disabled="pending || invalidSkip || !!conflict">{{
         tr('save')
       }}</UiButton>
-    </div>
+    </UiFormActions>
   </form>
 </template>
 
@@ -213,10 +201,6 @@ const isLimit = computed(() => edit.value.action === 'limit')
 }
 h3.fsec-h {
   margin: 0;
-}
-.action-hint {
-  align-self: end;
-  padding-bottom: 8px;
 }
 .targets {
   display: grid;
@@ -243,6 +227,7 @@ h3.fsec-h {
   flex: none;
 }
 .checks {
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px 14px;

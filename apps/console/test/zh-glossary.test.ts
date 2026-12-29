@@ -138,6 +138,7 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'doUsage.unit.gbSeconds',
   'd1Writer.colEpoch',
   'd1Settings.colWorker',
+  'runtimeSettings.metricBucket.worker',
   'd1Settings.epoch',
   'd1Insights.sourceWorker',
   'd1Transfer.tablesPlaceholder',

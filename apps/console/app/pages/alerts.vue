@@ -543,11 +543,11 @@ const matchText = (rule: AlertRule) =>
 
     <section v-if="showForm" ref="alertForm" class="card pnl">
       <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? t('alerts.editTitle') : t('alerts.newTitle') }}</h2></header>
-      <form ref="ruleForm" class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
-        <p v-if="editingRule" class="csf-hint span-all">
+      <form ref="ruleForm" class="pnl-form rule-form" novalidate @submit.prevent="submit">
+        <p v-if="editingRule" class="csf-hint">
           {{ t('alerts.lockedHint') }}
         </p>
-        <div v-else class="presets span-all" role="group" :aria-label="t('alerts.presets')" data-test="alert-presets">
+        <div v-else class="presets" role="group" :aria-label="t('alerts.presets')" data-test="alert-presets">
           <span class="muted sm">{{ t('alerts.presets') }}</span>
           <UiButton
             v-for="p in presets"
@@ -557,151 +557,108 @@ const matchText = (rule: AlertRule) =>
             @click="applyPreset(p)"
           >{{ t(p.labelKey) }}</UiButton>
         </div>
-        <label class="control-field">{{ t('common.name') }}
-          <input
-            v-model="draft.name"
-            class="inp"
-            maxlength="80"
-            :placeholder="t('alerts.namePlaceholder')"
-            :aria-label="t('alerts.ruleName')"
-            :aria-invalid="submitted && !!fieldErrors.name"
-            :aria-describedby="submitted && fieldErrors.name ? 'alert-name-error' : undefined"
+        <UiFormGrid :cols="3">
+          <UiField :label="t('common.name')" :error="submitted ? fieldErrors.name : ''">
+            <input
+              v-model="draft.name"
+              class="inp"
+              maxlength="80"
+              :placeholder="t('alerts.namePlaceholder')"
+              :aria-label="t('alerts.ruleName')"
+            >
+          </UiField>
+          <UiField :label="t('alerts.scope')">
+            <UiSelect v-model="draft.scope" :disabled="!!editingRule" @change="scopeIsDefault = false">
+              <option value="">{{ t('alerts.platformWide') }}</option>
+              <option v-if="teamsPending && !teams.length" value="__loading" disabled>{{ t('common.loading') }}</option>
+              <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ translate('alerts.teamOption', { team: t.name || t.teamId }) }}</option>
+              <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
+              <option
+                v-if="editingRule && draft.scope && !teams.some((t) => t.teamId === draft.scope)"
+                :value="draft.scope"
+              >{{ translate('alerts.teamOption', { team: draft.scope }) }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('alerts.bucket')" :hint="draft.scope ? t('alerts.teamBucketHint') : ''">
+            <UiSelect v-model="draft.bucket" :disabled="!!editingRule">
+              <option v-for="b in (editingRule || !draft.scope ? platformBuckets : teamBuckets)" :key="b" :value="b">{{ b }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('alerts.metric')" :error="submitted ? fieldErrors.metric : ''">
+            <input
+              v-model="draft.metric"
+              class="inp mono"
+              spellcheck="false"
+              :disabled="!!editingRule"
+            >
+          </UiField>
+          <UiField
+            :label="t('alerts.denominatorOptional')"
+            :hint="t('alerts.denominatorHint')"
+            :error="submitted ? fieldErrors.denominatorMetric : ''"
           >
-          <span v-if="submitted && fieldErrors.name" id="alert-name-error" class="alert-error" role="alert">
-            {{ fieldErrors.name }}
-          </span>
-        </label>
-        <label class="control-field">{{ t('alerts.scope') }}
-          <UiSelect v-model="draft.scope" :aria-label="t('alerts.scope')" :disabled="!!editingRule" @change="scopeIsDefault = false">
-            <option value="">{{ t('alerts.platformWide') }}</option>
-            <option v-if="teamsPending && !teams.length" value="__loading" disabled>{{ t('common.loading') }}</option>
-            <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ translate('alerts.teamOption', { team: t.name || t.teamId }) }}</option>
-            <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
-            <option
-              v-if="editingRule && draft.scope && !teams.some((t) => t.teamId === draft.scope)"
-              :value="draft.scope"
-            >{{ translate('alerts.teamOption', { team: draft.scope }) }}</option>
-          </UiSelect>
-        </label>
-        <label class="control-field">{{ t('alerts.bucket') }}
-          <UiSelect v-model="draft.bucket" :aria-label="t('alerts.bucket')" :disabled="!!editingRule">
-            <option v-for="b in (editingRule || !draft.scope ? platformBuckets : teamBuckets)" :key="b" :value="b">{{ b }}</option>
-          </UiSelect>
-          <span v-if="draft.scope" class="csf-hint">{{ t('alerts.teamBucketHint') }}</span>
-        </label>
-        <label class="control-field">{{ t('alerts.metric') }}
-          <input
-            v-model="draft.metric"
-            class="inp mono"
-            :aria-label="t('alerts.metric')"
-            spellcheck="false"
-            :disabled="!!editingRule"
-            :aria-invalid="submitted && !!fieldErrors.metric"
-            :aria-describedby="submitted && fieldErrors.metric ? 'alert-metric-error' : undefined"
+            <input
+              v-model="draft.denominatorMetric"
+              class="inp mono"
+              :aria-label="t('alerts.denominatorMetric')"
+              spellcheck="false"
+              placeholder="memory_max_bytes"
+              :disabled="!!editingRule"
+            >
+          </UiField>
+          <UiField :label="t('alerts.comparison')">
+            <UiSelect v-model="draft.comparison">
+              <option value="gt">{{ t('alerts.greaterThan') }}</option>
+              <option value="lt">{{ t('alerts.lessThan') }}</option>
+            </UiSelect>
+          </UiField>
+          <UiField :label="t('alerts.threshold')" :error="submitted ? fieldErrors.threshold : ''">
+            <input
+              v-model.number="draft.threshold"
+              class="inp mono"
+              type="number"
+              step="any"
+            >
+          </UiField>
+          <UiField
+            :label="t('alerts.forMinutes')"
+            :hint="t('alerts.forHint')"
+            :error="submitted ? fieldErrors.forMinutes : ''"
           >
-          <span v-if="submitted && fieldErrors.metric" id="alert-metric-error" class="alert-error" role="alert">
-            {{ fieldErrors.metric }}
-          </span>
-        </label>
-        <label class="control-field">{{ t('alerts.denominatorOptional') }}
-          <input
-            v-model="draft.denominatorMetric"
-            class="inp mono"
-            :aria-label="t('alerts.denominatorMetric')"
-            spellcheck="false"
-            placeholder="memory_max_bytes"
-            :disabled="!!editingRule"
-            :aria-invalid="submitted && !!fieldErrors.denominatorMetric"
-            :aria-describedby="
-              submitted && fieldErrors.denominatorMetric ? 'alert-denominator-error' : undefined
-            "
-          >
-          <span
-            v-if="submitted && fieldErrors.denominatorMetric"
-            id="alert-denominator-error"
-            class="alert-error"
-            role="alert"
-          >
-            {{ fieldErrors.denominatorMetric }}
-          </span>
-          <span class="csf-hint">{{ t('alerts.denominatorHint') }}</span>
-        </label>
-        <label class="control-field">{{ t('alerts.comparison') }}
-          <UiSelect v-model="draft.comparison" :aria-label="t('alerts.comparison')">
-            <option value="gt">{{ t('alerts.greaterThan') }}</option>
-            <option value="lt">{{ t('alerts.lessThan') }}</option>
-          </UiSelect>
-        </label>
-        <label class="control-field">{{ t('alerts.threshold') }}
-          <input
-            v-model.number="draft.threshold"
-            class="inp mono"
-            type="number"
-            step="any"
-            :aria-label="t('alerts.threshold')"
-            :aria-invalid="submitted && !!fieldErrors.threshold"
-            :aria-describedby="submitted && fieldErrors.threshold ? 'alert-threshold-error' : undefined"
-          >
-          <span
-            v-if="submitted && fieldErrors.threshold"
-            id="alert-threshold-error"
-            class="alert-error"
-            role="alert"
-          >
-            {{ fieldErrors.threshold }}
-          </span>
-        </label>
-        <label class="control-field">{{ t('alerts.forMinutes') }}
-          <input
-            v-model.number="draft.forMinutes"
-            class="inp mono"
-            type="number"
-            min="1"
-            max="1440"
-            :aria-label="t('alerts.durationMinutes')"
-            :aria-invalid="submitted && !!fieldErrors.forMinutes"
-            :aria-describedby="submitted && fieldErrors.forMinutes ? 'alert-duration-error' : undefined"
-          >
-          <span
-            v-if="submitted && fieldErrors.forMinutes"
-            id="alert-duration-error"
-            class="alert-error"
-            role="alert"
-          >
-            {{ fieldErrors.forMinutes }}
-          </span>
-          <span class="csf-hint">{{ t('alerts.forHint') }}</span>
-        </label>
-        <label class="control-field">{{ t('alerts.groupByLabels') }}
-          <input v-model="draft.groupBy" class="inp mono" :aria-label="t('alerts.groupBy')" spellcheck="false" placeholder="container_id,instance">
-          <span class="csf-hint">{{ t('alerts.groupByHint') }}</span>
-        </label>
-        <label class="control-field">{{ t('alerts.matchOptional') }}
-          <input
-            v-model="draft.match"
-            class="inp mono"
-            :aria-label="t('alerts.match')"
-            spellcheck="false"
-            placeholder="k=v, k2=v2"
-            :aria-invalid="submitted && !!matchError"
-            :aria-describedby="submitted && matchError ? 'alert-match-error' : undefined"
-          >
-          <span v-if="submitted && matchError" id="alert-match-error" class="alert-error" role="alert">
-            {{ matchError }}
-          </span>
-        </label>
-        <label class="chk-inline span-all">
+            <input
+              v-model.number="draft.forMinutes"
+              class="inp mono"
+              type="number"
+              min="1"
+              max="1440"
+              :aria-label="t('alerts.durationMinutes')"
+            >
+          </UiField>
+          <UiField :label="t('alerts.groupByLabels')" :hint="t('alerts.groupByHint')">
+            <input v-model="draft.groupBy" class="inp mono" :aria-label="t('alerts.groupBy')" spellcheck="false" placeholder="container_id,instance">
+          </UiField>
+          <UiField :label="t('alerts.matchOptional')" :error="submitted ? matchError : ''">
+            <input
+              v-model="draft.match"
+              class="inp mono"
+              :aria-label="t('alerts.match')"
+              spellcheck="false"
+              placeholder="k=v, k2=v2"
+            >
+          </UiField>
+        </UiFormGrid>
+        <label class="chk-inline">
           <input v-model="draft.rate" type="checkbox" :aria-label="t('alerts.rate')">
           {{ t('alerts.rateHint') }}
         </label>
-        <ul v-if="submitted && formErrors.length" class="err-list span-all" role="alert">
+        <ul v-if="submitted && formErrors.length" class="err-list" role="alert">
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
-        <div class="pnl-form-acts span-all">
-          <UiErrorInline v-if="submitError" :error="submitError" />
+        <UiFormActions>
+          <template v-if="submitError" #start><UiErrorInline :error="submitError" /></template>
           <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? t('common.saving') : t('common.creating')) : editingRule ? t('alerts.saveChanges') : t('alerts.createRule') }}</UiButton>
-        </div>
+        </UiFormActions>
       </form>
     </section>
 
@@ -811,9 +768,9 @@ const matchText = (rule: AlertRule) =>
   white-space: normal;
   word-break: break-all;
 }
-.alert-error {
-  color: var(--err);
-  font-size: 12px;
+.rule-form {
+  display: grid;
+  gap: 14px;
 }
 .presets {
   display: flex;

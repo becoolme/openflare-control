@@ -245,13 +245,7 @@ const teamText = (key: MemberApiKey) =>
       ><h3 class="pnl-t">{{ t('apiKeys.title') }}</h3
       ><span class="pnl-sub">{{ t('apiKeys.subtitle') }}</span></header
     >
-    <p
-      v-if="error"
-      ref="feedbackEl"
-      tabindex="-1"
-      class="pnl-note"
-      role="alert"
-      style="color: var(--err)"
+    <p v-if="error" ref="feedbackEl" tabindex="-1" class="pnl-note err" role="alert"
       >{{ error }}
       <UiButton v-if="initialLoadFailed" size="sm" :disabled="busy" @click="loadAll">{{
         t('apiKeys.reload')
@@ -277,20 +271,19 @@ const teamText = (key: MemberApiKey) =>
       </div>
 
       <form class="pnl-form key-form" data-test="member-api-key-create" @submit.prevent="createKey">
-        <div class="control-row">
-          <label class="control-field"
-            >{{ t('apiKeys.label')
-            }}<input
+        <UiFormGrid>
+          <UiField :label="t('apiKeys.label')">
+            <input
               v-model="label"
               class="inp"
               name="member-api-key-label"
               maxlength="80"
               :placeholder="t('apiKeys.labelPlaceholder')"
               required
-          /></label>
-          <label class="control-field"
-            >{{ t('apiKeys.expiresInDays')
-            }}<input
+            />
+          </UiField>
+          <UiField :label="t('apiKeys.expiresInDays')" :error="expiryError">
+            <input
               v-model.number="expiryDays"
               class="inp"
               name="member-api-key-expiry-days"
@@ -298,21 +291,11 @@ const teamText = (key: MemberApiKey) =>
               min="1"
               :max="expiryMax"
               required
-              :aria-invalid="!!expiryError"
-              :aria-describedby="expiryError ? 'member-api-key-expiry-error' : undefined"
             />
-            <span
-              v-if="expiryError"
-              id="member-api-key-expiry-error"
-              class="key-error"
-              role="alert"
-              >{{ expiryError }}</span
-            ></label
-          >
-        </div>
-        <label v-if="requiresPassword" class="control-field"
-          >{{ t('apiKeys.currentCredential')
-          }}<input
+          </UiField>
+        </UiFormGrid>
+        <UiField v-if="requiresPassword" :label="t('apiKeys.currentCredential')">
+          <input
             v-model="password"
             class="inp mono"
             name="member-api-key-password"
@@ -320,7 +303,8 @@ const teamText = (key: MemberApiKey) =>
             autocomplete="current-password"
             maxlength="256"
             required
-        /></label>
+          />
+        </UiField>
         <div class="key-limits">
           <label class="check"
             ><input v-model="restrictTeams" type="checkbox" />
@@ -367,7 +351,28 @@ const teamText = (key: MemberApiKey) =>
             {{ t('apiKeys.hint.scopes') }}
           </p>
         </div>
-        <div class="control-row">
+        <UiFormActions>
+          <template #start>
+            <span
+              v-if="createHint"
+              id="member-api-key-create-hint"
+              class="pnl-note"
+              role="status"
+              >{{ createHint }}</span
+            >
+            <span class="pnl-note" v-else-if="policy">{{
+              t('apiKeys.policyLimits', {
+                maxKeys: policy.maxKeysPerMember,
+                maxDays: policy.maxExpiryDays,
+              })
+            }}</span>
+            <span class="pnl-note" v-if="policy">{{
+              t('apiKeys.policyLimits', {
+                maxKeys: policy.maxKeysPerMember,
+                maxDays: policy.maxExpiryDays,
+              })
+            }}</span>
+          </template>
           <UiButton
             variant="primary"
             type="submit"
@@ -376,22 +381,7 @@ const teamText = (key: MemberApiKey) =>
             :aria-describedby="createHint ? 'member-api-key-create-hint' : undefined"
             >{{ t('apiKeys.create') }}</UiButton
           >
-          <span v-if="createHint" id="member-api-key-create-hint" class="pnl-note" role="status">{{
-            createHint
-          }}</span>
-          <span class="pnl-note" v-else-if="policy">{{
-            t('apiKeys.policyLimits', {
-              maxKeys: policy.maxKeysPerMember,
-              maxDays: policy.maxExpiryDays,
-            })
-          }}</span>
-          <span class="pnl-note" v-if="policy">{{
-            t('apiKeys.policyLimits', {
-              maxKeys: policy.maxKeysPerMember,
-              maxDays: policy.maxExpiryDays,
-            })
-          }}</span>
-        </div>
+        </UiFormActions>
       </form>
 
       <div v-if="keys.length" style="overflow-x: auto">

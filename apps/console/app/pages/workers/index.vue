@@ -768,8 +768,7 @@ onMounted(() => {
     <UiDialog :open="overlays.isOpen('create')" :label="t('workers.createTitle')" width="440px" :static="action.pending.value" @close="closeCreateDialog">
       <template #title>{{ t('workers.createTitle') }}</template>
       <form class="dlg-body" novalidate @submit.prevent="submitCreate">
-            <label>
-              <span class="muted">{{ t('workers.workerName') }}</span>
+            <UiField :label="t('workers.workerName')" :hint="t('workers.nameHint')" :error="createNameError || createServerNameError">
               <input
                 id="worker-create-name"
                 v-model="createName"
@@ -777,42 +776,27 @@ onMounted(() => {
                 placeholder="my-worker"
                 autofocus
                 required
-                :aria-invalid="!!(createNameError || createServerNameError)"
-                :aria-describedby="
-                  createNameError || createServerNameError
-                    ? 'worker-create-name-hint worker-create-name-error'
-                    : 'worker-create-name-hint'
-                "
                 @input="createServerNameError = ''"
                 @blur="createNameTouched = createName.trim() !== ''"
               />
-              <span id="worker-create-name-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.nameHint') }}</span>
-              <span
-                v-if="createNameError || createServerNameError"
-                id="worker-create-name-error"
-                role="alert"
-                style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
-                >{{ createNameError || createServerNameError }}</span
-              >
-            </label>
-            <label>
-              <span class="muted">{{ t('workers.source') }}</span>
-              <UiSelect v-model="createTemplate" :aria-label="t('workers.source')">
+            </UiField>
+            <UiField :label="t('workers.source')">
+              <UiSelect v-model="createTemplate">
                 <option v-for="tpl in templates" :key="tpl.key" :value="tpl.key" :disabled="!!templateUnavailable(tpl)">{{ tpl.title }} — {{ templateUnavailable(tpl) ?? tpl.blurb }}</option>
                 <option value="git">{{ t('workers.githubRepository') }}</option>
               </UiSelect>
-            </label>
+            </UiField>
             <template v-if="createTemplate === 'git'">
-              <label>{{ t('workers.githubInstallation') }}
-                <UiSelect v-model="installId" :aria-label="t('workers.githubInstallation')"><option v-if="gitLoading && !gitInstallations.length" value="" disabled>{{ t('common.loading') }}</option><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></UiSelect>
-              </label>
+              <UiField :label="t('workers.githubInstallation')">
+                <UiSelect v-model="installId"><option v-if="gitLoading && !gitInstallations.length" value="" disabled>{{ t('common.loading') }}</option><option v-for="i in gitInstallations" :key="i.installationId" :value="i.installationId">{{ i.accountLogin }} · {{ i.installationId }}</option></UiSelect>
+              </UiField>
               <UiErrorInline v-if="gitLoadError" :error="gitLoadError" :retry="loadInstallations" />
               <NuxtLink v-else-if="!installId && !gitLoading" to="/settings#github">{{ t('workers.manageGithub') }}</NuxtLink>
               <GitSourcePicker v-if="installId" :installation-id="installId" @select="gitSource = $event" />
               <span v-if="gitSource" class="dlg-hint mono">{{ t('workers.commit', { sha: gitSource.commitSha.slice(0, 12) }) }}</span>
-              <label>{{ t('workers.rootDirectory') }} <input v-model="gitDirectory"></label>
-              <label>{{ t('workers.installCommand') }} <input v-model="gitInstallCommand"></label>
-              <label>{{ t('workers.buildCommand') }} <input v-model="gitBuildCommand"></label>
+              <UiField :label="t('workers.rootDirectory')"><input v-model="gitDirectory"></UiField>
+              <UiField :label="t('workers.installCommand')"><input v-model="gitInstallCommand"></UiField>
+              <UiField :label="t('workers.buildCommand')"><input v-model="gitBuildCommand"></UiField>
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
             <p v-if="!activeTeam" class="dlg-hint" role="alert">{{ t('workers.teamRequired') }}</p>
@@ -830,28 +814,17 @@ onMounted(() => {
     <UiDialog :open="overlays.isOpen('createTeam')" :label="t('workers.createTeamTitle')" width="420px" :static="teamAction.pending.value" @close="closeCreateTeamDialog">
       <template #title>{{ t('workers.createTeamTitle') }}</template>
       <form class="dlg-body" novalidate @submit.prevent="submitCreateTeam">
-        <label>
-          <span class="muted">{{ t('workers.teamName') }}</span>
+        <UiField :label="t('workers.teamName')" :error="createTeamNameError">
           <input
             id="team-create-name"
             v-model="createTeamName"
             maxlength="191"
             required
             autofocus
-            :aria-invalid="!!createTeamNameError"
-            :aria-describedby="createTeamNameError ? 'team-create-name-error' : undefined"
             @input="createTeamError = null"
           />
-          <span
-            v-if="createTeamNameError"
-            id="team-create-name-error"
-            role="alert"
-            style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
-            >{{ createTeamNameError }}</span
-          >
-        </label>
-        <label>
-          <span class="muted">{{ t('workers.teamId') }}</span>
+        </UiField>
+        <UiField :label="t('workers.teamId')" :hint="t('workers.teamIdHint')" :error="createTeamIdError">
           <input
             id="team-create-id"
             v-model="createTeamId"
@@ -861,22 +834,10 @@ onMounted(() => {
             autocapitalize="none"
             spellcheck="false"
             required
-            :aria-invalid="!!createTeamIdError"
-            :aria-describedby="
-              createTeamIdError ? 'team-create-id-hint team-create-id-error' : 'team-create-id-hint'
-            "
             @input="createTeamError = null"
           />
-          <span id="team-create-id-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.teamIdHint') }}</span>
-          <span
-            v-if="createTeamIdError"
-            id="team-create-id-error"
-            role="alert"
-            style="display: block; color: var(--err); font-size: 12.5px; margin-top: 4px"
-            >{{ createTeamIdError }}</span
-          >
-        </label>
-        <p v-if="createTeamError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createTeamError }}</p>
+        </UiField>
+        <p v-if="createTeamError" role="alert" class="err">{{ createTeamError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="teamAction.pending.value" @click="closeCreateTeamDialog">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="teamAction.pending.value">{{ teamAction.pending.value ? t('workers.creatingTeam') : t('workers.createTeam') }}</UiButton>

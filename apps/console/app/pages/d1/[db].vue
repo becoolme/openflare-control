@@ -1029,10 +1029,9 @@ watch(activeCell, () => {
     <UiDialog :open="createOpen" :label="t('d1db.createTable')" width="560px" :static="creating" @close="closeCreate">
       <template #title>{{ t('d1db.createTable') }}</template>
       <div class="dlg-body">
-        <label>
-          {{ t('d1db.tableName') }}
+        <UiField :label="t('d1db.tableName')">
           <input v-model="createName" class="inp mono" placeholder="users" />
-        </label>
+        </UiField>
         <div class="dlg-field">
           {{ t('d1db.columns') }}
           <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>{{ t('d1db.column') }}</span><span>{{ t('d1db.type') }}</span><span>{{ t('d1db.pk') }}</span><span>{{ t('d1db.notNull') }}</span><span></span></div>

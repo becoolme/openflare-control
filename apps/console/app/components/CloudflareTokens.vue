@@ -117,24 +117,26 @@ async function remove(id: string) {
           }}</UiButton>
         </div>
         <form v-if="items.length < 10" class="cf-row" @submit.prevent="save">
-          <input
-            class="inp"
-            v-model="label"
-            :placeholder="t('cf.name')"
-            :aria-label="t('cf.name')"
-            maxlength="64"
-            required
-          />
-          <input
-            class="inp"
-            v-model="token"
-            type="password"
-            :placeholder="t('cf.token')"
-            :aria-label="t('cf.token')"
-            autocomplete="new-password"
-            maxlength="512"
-            required
-          />
+          <UiField :label="t('cf.name')" hide-label>
+            <input
+              class="inp"
+              v-model="label"
+              :placeholder="t('cf.name')"
+              maxlength="64"
+              required
+            />
+          </UiField>
+          <UiField :label="t('cf.token')" hide-label>
+            <input
+              class="inp"
+              v-model="token"
+              type="password"
+              :placeholder="t('cf.token')"
+              autocomplete="new-password"
+              maxlength="512"
+              required
+            />
+          </UiField>
           <UiButton
             type="submit"
             :disabled="action.pending.value || !token.trim() || !label.trim()"
@@ -172,7 +174,7 @@ async function remove(id: string) {
   gap: 10px;
   flex-wrap: wrap;
 }
-.cf-row input {
+.cf-row > .ui-field {
   flex: 1 1 145px;
   min-width: 0;
 }

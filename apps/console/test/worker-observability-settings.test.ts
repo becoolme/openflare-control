@@ -89,17 +89,22 @@ describe('worker observability settings', () => {
     })
     await flush()
 
-    const head = wrapper.get('input[aria-label="Head sampling rate ppm"]')
+    const inputByCaption = (prefix: string) => {
+      const caption = wrapper.findAll('label').find((l) => l.text().startsWith(prefix))!
+      return wrapper.get(`input[id="${caption.attributes('for')}"]`)
+    }
+    const head = inputByCaption('Head sampling rate (ppm')
     await head.setValue('1000001')
-    expect(wrapper.get('#obs-head-sampling-error').text()).toContain('0 to 1000000')
+    expect(wrapper.get(`[id="${head.attributes('id')}-error"]`).text()).toContain('0 to 1000000')
     expect(head.attributes('aria-invalid')).toBe('true')
     expect(wrapper.emitted('validity')?.at(-1)).toEqual([false])
     expect(wrapper.emitted('change')).toBeUndefined()
 
-    const max = wrapper.get('input[aria-label="Request body max bytes"]')
+    const max = inputByCaption('Max captured body bytes')
     await max.setValue('0')
-    expect(wrapper.get('#obs-body-max-error').text()).toContain('1 to 16384')
-    expect(max.attributes('aria-describedby')).toBe('obs-body-max-error')
+    const maxErrorId = `${max.attributes('id')}-error`
+    expect(wrapper.get(`[id="${maxErrorId}"]`).text()).toContain('1 to 16384')
+    expect(max.attributes('aria-describedby')).toBe(maxErrorId)
   })
 
   it('disables the toggle when the instance kill switch is off', async () => {

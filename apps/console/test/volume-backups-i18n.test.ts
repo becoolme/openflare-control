@@ -329,7 +329,7 @@ describe('volume backups localization', () => {
     await schedule.setValue(721)
     await w.get('[data-backup-settings] form').trigger('submit')
     await flushPromises()
-    expect(w.get('#backup-schedule-hours-error').text()).toBe(
+    expect(w.get(`#${schedule.attributes('id')}-error`).text()).toBe(
       translate('zh-CN', 'backupSettings.error.scheduleHours')
     )
     expect(api.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false)

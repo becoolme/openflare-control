@@ -230,13 +230,14 @@ async function removeDomain(hostname: string) {
           </template>
         </div>
         <form class="domain-add" @submit.prevent="addDomain">
-          <input
-            v-model="newDomain"
-            class="inp"
-            :placeholder="t('r2PublicAccess.automaticHostname')"
-            :aria-label="t('r2PublicAccess.hostnameAria')"
-            :disabled="busy || action.pending.value"
-          />
+          <UiField class="domain-add-field" hide-label :label="t('r2PublicAccess.hostnameAria')">
+            <input
+              v-model="newDomain"
+              class="inp"
+              :placeholder="t('r2PublicAccess.automaticHostname')"
+              :disabled="busy || action.pending.value"
+            />
+          </UiField>
           <UiButton type="submit" variant="secondary" :disabled="busy || action.pending.value">{{
             t('r2PublicAccess.add')
           }}</UiButton>
@@ -288,8 +289,7 @@ async function removeDomain(hostname: string) {
   gap: 8px;
   margin-top: 10px;
 }
-.domain-add .inp {
+.domain-add-field {
   flex: 1;
-  min-width: 0;
 }
 </style>

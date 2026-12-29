@@ -5,6 +5,11 @@ import UiDialog from '../app/components/ui/Dialog.vue'
 import UiSegment from '../app/components/ui/Segment.vue'
 import UiSegmented from '../app/components/ui/Segmented.vue'
 import UiListState from '../app/components/ui/ListState.vue'
+import UiField from '../app/components/ui/Field.vue'
+import UiFormGrid from '../app/components/ui/FormGrid.vue'
+import UiFormActions from '../app/components/ui/FormActions.vue'
+import UiTabList from '../app/components/ui/TabList.vue'
+import UiToggle from '../app/components/ui/Toggle.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -58,6 +63,12 @@ stubs.UiDialog = UiDialog
 stubs.UiSegmented = UiSegmented
 stubs.UiSegment = UiSegment
 stubs.UiListState = UiListState
+// Form layout components wrap the controls tests fill in: render them for real.
+stubs.UiField = UiField
+stubs.UiFormGrid = UiFormGrid
+stubs.UiFormActions = UiFormActions
+stubs.UiTabList = UiTabList
+stubs.UiToggle = UiToggle
 config.global.components = { ...config.global.components, ...stubs }
 
 // Nuxt also auto-imports useFeatures. Defaults are all on: tests that care

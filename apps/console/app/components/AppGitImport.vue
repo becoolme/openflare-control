@@ -450,17 +450,15 @@ async function submit() {
     <div class="agi-block">
       <div class="agi-title">{{ t('appGitImport.repository') }}</div>
       <div class="csf-row csf-row-top agi-install-row">
-        <label class="csf-f">
-          <span class="csf-l">{{ t('gitSource.account') }}</span>
+        <UiField
+          :label="t('gitSource.account')"
+          :hint="fieldErrors.installation ? '' : t('gitSource.accountHint')"
+          :error="fieldErrors.installation"
+        >
           <UiSelect
             v-model="installationId"
-            :aria-label="t('gitSource.account')"
             data-git-installation
             :disabled="disabled || installationsLoading"
-            :aria-invalid="fieldErrors.installation ? 'true' : undefined"
-            :aria-describedby="
-              fieldErrors.installation ? 'git-import-installation-error' : undefined
-            "
             @change="fieldErrors.installation = ''"
           >
             <option value="" disabled>{{ t('gitSource.selectAccount') }}</option>
@@ -472,15 +470,7 @@ async function submit() {
               {{ accountLabel(installation) }}
             </option>
           </UiSelect>
-          <span
-            v-if="fieldErrors.installation"
-            id="git-import-installation-error"
-            class="csf-error"
-            role="alert"
-            >{{ fieldErrors.installation }}</span
-          >
-          <span v-else class="csf-hint">{{ t('gitSource.accountHint') }}</span>
-        </label>
+        </UiField>
         <div class="agi-install-actions">
           <UiButton
             v-if="nextInstallationsPage"
@@ -537,38 +527,25 @@ async function submit() {
         error-id="git-import-source-error"
         @select="onSourceSelect"
       />
-      <p v-if="fieldErrors.source" id="git-import-source-error" class="agi-error" role="alert">
+      <p v-if="fieldErrors.source" id="git-import-source-error" class="ui-form-error" role="alert">
         {{ fieldErrors.source }}
       </p>
 
-      <label class="csf-f agi-root">
-        <span class="csf-l">{{ t('appGitImport.rootDirectory') }}</span>
+      <UiField class="agi-root" :label="t('appGitImport.rootDirectory')" :error="shownRootError">
         <input
           v-model="rootDirectory"
           class="inp mono"
           placeholder="."
-          :aria-label="t('appGitImport.rootDirectory')"
           spellcheck="false"
           data-git-root
-          :aria-invalid="shownRootError ? 'true' : undefined"
-          :aria-describedby="shownRootError ? 'git-root-directory-error' : undefined"
           @input="rootServerError = ''"
         />
-        <span v-if="!shownRootError" class="csf-hint">
+        <template v-if="!shownRootError" #hint>
           <I18nText keypath="appGitImport.rootHint">
             <template #dot><span class="mono">.</span></template>
           </I18nText>
-        </span>
-      </label>
-      <p
-        v-if="shownRootError"
-        id="git-root-directory-error"
-        class="agi-error"
-        role="alert"
-        data-git-root-error
-      >
-        {{ shownRootError }}
-      </p>
+        </template>
+      </UiField>
     </div>
 
     <div v-if="selectedSource" class="agi-block" data-git-detection-section>
@@ -622,9 +599,12 @@ async function submit() {
 
     <div class="agi-block">
       <div class="agi-title">{{ t('appGitImport.app') }}</div>
-      <div class="csf-row csf-row-top">
-        <label class="csf-f">
-          <span class="csf-l">{{ t('common.name') }}</span>
+      <UiFormGrid>
+        <UiField
+          :label="t('common.name')"
+          :hint="fieldErrors.name ? '' : t('appGitImport.nameHint')"
+          :error="fieldErrors.name"
+        >
           <input
             v-model="appName"
             class="inp mono"
@@ -632,17 +612,14 @@ async function submit() {
             :aria-label="t('appGitImport.nameAria')"
             spellcheck="false"
             data-git-name
-            :aria-invalid="fieldErrors.name ? 'true' : undefined"
-            :aria-describedby="fieldErrors.name ? 'git-import-name-error' : undefined"
             @input="onNameInput"
           />
-          <span v-if="fieldErrors.name" id="git-import-name-error" class="csf-error" role="alert">{{
-            fieldErrors.name
-          }}</span>
-          <span v-else class="csf-hint">{{ t('appGitImport.nameHint') }}</span>
-        </label>
-        <label class="csf-f agi-port">
-          <span class="csf-l">{{ t('appGitImport.containerPort') }}</span>
+        </UiField>
+        <UiField
+          :label="t('appGitImport.containerPort')"
+          :hint="fieldErrors.port ? '' : t('appGitImport.portHint')"
+          :error="fieldErrors.port"
+        >
           <input
             v-model.number="port"
             class="inp mono"
@@ -651,30 +628,26 @@ async function submit() {
             max="65535"
             :aria-label="t('appGitImport.portAria')"
             data-git-port
-            :aria-invalid="fieldErrors.port ? 'true' : undefined"
-            :aria-describedby="fieldErrors.port ? 'git-import-port-error' : undefined"
             @input="onPortInput"
           />
-          <span v-if="fieldErrors.port" id="git-import-port-error" class="csf-error" role="alert">{{
-            fieldErrors.port
-          }}</span>
-          <span v-else class="csf-hint">{{ t('appGitImport.portHint') }}</span>
-        </label>
-      </div>
+        </UiField>
+      </UiFormGrid>
       <p class="csf-hint">
         {{ t('appGitImport.createHint') }}
       </p>
     </div>
 
-    <p v-if="submitError" role="alert" class="agi-error" data-git-submit-error>{{ submitError }}</p>
-    <div class="agi-actions">
+    <UiFormActions>
+      <template v-if="submitError" #start>
+        <p role="alert" class="ui-form-error" data-git-submit-error>{{ submitError }}</p>
+      </template>
       <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="submitting">{{
         t('common.cancel')
       }}</UiButton>
       <UiButton variant="primary" type="submit" :disabled="submitDisabled" data-git-submit>
         {{ submitting ? t('common.creating') : t('appGitImport.createApp') }}
       </UiButton>
-    </div>
+    </UiFormActions>
   </form>
 </template>
 
@@ -707,6 +680,9 @@ async function submit() {
 .agi-install-row {
   align-items: flex-start;
 }
+.agi-install-row > .ui-field {
+  flex: 1;
+}
 .agi-install-actions {
   display: flex;
   align-items: flex-end;
@@ -715,9 +691,6 @@ async function submit() {
 .agi-root {
   max-width: 360px;
 }
-.agi-port {
-  max-width: 160px;
-}
 .agi-detection-error {
   display: flex;
   flex-direction: column;
@@ -725,15 +698,5 @@ async function submit() {
 }
 .agi-detection-error-hint {
   font-size: 12.5px;
-}
-.agi-error {
-  margin: 0;
-  color: var(--err);
-  font-size: 13px;
-}
-.agi-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 </style>

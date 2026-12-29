@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import {
   computed,
   defineComponent,
@@ -30,6 +30,16 @@ import {
 } from '~/utils/alertRules'
 
 void nextTick
+
+/** The control a visible field caption names, through UiField's `<label for>`. */
+function field(w: VueWrapper, caption: string) {
+  const id = w
+    .findAll('label')
+    .find((l) => l.text() === caption)
+    ?.attributes('for')
+  return w.get(`[id="${id}"]`)
+}
+
 enableAutoUnmount(afterEach)
 
 const channel = (over: Partial<RecipientChannel> = {}): RecipientChannel => ({
@@ -279,7 +289,7 @@ describe('alerts page: presets', () => {
     const w = mountPage()
     await flushPromises()
     await openForm(w)
-    await w.get('select[aria-label="Scope"]').setValue('')
+    await field(w, 'Scope').setValue('')
     await w.get('[data-preset="containerMemory"]').trigger('click')
     await w.get('[data-preset="hostCpu"]').trigger('click')
     const name = w.get('input[aria-label="Rule name"]')
@@ -287,9 +297,7 @@ describe('alerts page: presets', () => {
     await name.setValue('My host rule')
     await w.get('[data-preset="workerErrors"]').trigger('click')
     expect((name.element as HTMLInputElement).value).toBe('My host rule')
-    expect((w.get('input[aria-label="Metric"]').element as HTMLInputElement).value).toBe(
-      'server_errors'
-    )
+    expect((field(w, 'Metric').element as HTMLInputElement).value).toBe('server_errors')
   })
 })
 

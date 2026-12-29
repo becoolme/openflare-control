@@ -84,10 +84,11 @@ async function submitCreate() {
     <UiDialog :open="createOpen" :label="t('projects.new')" width="420px" @close="createOpen = false">
       <template #title>{{ t('projects.new') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
-        <label class="dlg-field">{{ t('common.name') }}<input id="project-create-name" v-model="createName" class="inp mono" placeholder="my-app" :aria-label="t('projects.nameAria')" :aria-invalid="createFieldError ? 'true' : undefined" :aria-describedby="createFieldError ? 'project-create-name-error' : undefined" autofocus @input="createFieldError = ''" /></label>
-        <p class="dlg-hint"><I18nText keypath="projects.createHint"><template #env><span class="mono">production</span></template></I18nText></p>
-        <p v-if="createFieldError" id="project-create-name-error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createFieldError }}</p>
-        <p v-else-if="createError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+        <UiField :label="t('common.name')" :error="createFieldError">
+          <input id="project-create-name" v-model="createName" class="inp mono" placeholder="my-app" :aria-label="t('projects.nameAria')" autofocus @input="createFieldError = ''" />
+          <template #hint><I18nText keypath="projects.createHint"><template #env><span class="mono">production</span></template></I18nText></template>
+        </UiField>
+        <p v-if="!createFieldError && createError" role="alert" class="err">{{ createError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>

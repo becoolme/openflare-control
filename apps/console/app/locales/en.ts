@@ -2310,7 +2310,6 @@ export const en = {
   'd1Insert.copyAsSql': 'Copy as SQL',
   'd1Insert.viewRows': 'View rows',
   'd1Insert.manualSqlLabel': 'Generated SQL — copy it manually',
-  'd1Insert.manualSqlAria': 'Generated SQL to copy manually',
   'd1Insert.noColumns':
     'This table reports no insertable columns. Use the SQL console for a manual statement.',
   'd1Insert.noType': 'no type',
@@ -2385,6 +2384,29 @@ export const en = {
   'runtimeSettings.save': 'Save',
   'runtimeSettings.saved': 'Settings saved',
   'runtimeSettings.range': 'Allowed range: {min}–{max}{unit}',
+  'runtimeSettings.subtitle':
+    'Installation-wide policies. Saved values override environment defaults and apply without a restart.',
+  'runtimeSettings.unsaved': 'Unsaved changes',
+  'runtimeSettings.groupHelp.privacy': 'What request logs may record. Applies to new records only.',
+  'runtimeSettings.groupHelp.alerts':
+    'Built-in host and cell alerts. Changing a threshold resets pending alert windows.',
+  'runtimeSettings.groupHelp.retention':
+    'How long records are kept. Shortening a period can permanently delete data at the next cleanup. Zero keeps only active items.',
+  'runtimeSettings.groupHelp.metrics':
+    'Retention per metric source and resolution. Older points are removed at the next maintenance run.',
+  'runtimeSettings.groupHelp.smtp':
+    'SMTP relay for email notification channels and account emails such as invites.',
+  'runtimeSettings.groupHelp.sessions':
+    'Lifetimes of console sign-in sessions. Applies to new sessions; idle timeout also applies on renewal.',
+  'runtimeSettings.option.privacy.clientIpMode.full': 'Full address',
+  'runtimeSettings.option.privacy.clientIpMode.truncate': 'Truncated',
+  'runtimeSettings.option.privacy.clientIpMode.off': 'Not recorded',
+  'runtimeSettings.option.privacy.requestBodyMode.allow': 'Allowed',
+  'runtimeSettings.option.privacy.requestBodyMode.off': 'Not recorded',
+  'runtimeSettings.metrics.bucket': 'Source',
+  'runtimeSettings.metrics.rawHours': 'Raw (hours)',
+  'runtimeSettings.metrics.fiveMinDays': '5-minute (days)',
+  'runtimeSettings.metrics.hourDays': 'Hourly (days)',
   'runtimeSettings.help.smtp.enabled':
     'Send alert and notification email through this SMTP server.',
   'runtimeSettings.help.smtp.host':
@@ -2412,8 +2434,6 @@ export const en = {
   'runtimeSettings.help.retention.time': 'How long this data is kept before cleanup deletes it.',
   'runtimeSettings.help.retention.count':
     'How many recent entries are kept before cleanup deletes older ones.',
-  'runtimeSettings.help.metrics.retention':
-    'How long this metrics resolution is kept before cleanup deletes it.',
   'runtimeSettings.help.sessions.idle': 'End a console session after this much inactivity.',
   'runtimeSettings.help.sessions.absolute':
     'End a console session after this much total time, even while active.',
@@ -5237,7 +5257,6 @@ export const en = {
   'workerObservability.logCollection': 'Log collection',
   'workerObservability.invocationLogs': 'Invocation logs',
   'workerObservability.headSamplingLabel': 'Head sampling rate (ppm, 0–{max})',
-  'workerObservability.headSamplingAria': 'Head sampling rate ppm',
   'workerObservability.captureAria': 'Request body capture',
   'workerObservability.captureLabel': 'Record masked request bodies in logs',
   'workerObservability.captureNote':
@@ -5248,7 +5267,6 @@ export const en = {
     'Enable request body capture for this Worker? Masked request bodies will be stored in the logs for {retention}. Sensitive values are replaced with {redacted} before storage, but the rest of each body is stored as it was sent.',
   'workerObservability.enableCapture': 'Enable capture',
   'workerObservability.maxBytesLabel': 'Max captured body bytes (blank = {fallback}, up to {max})',
-  'workerObservability.maxBytesAria': 'Request body max bytes',
   'workerObservability.maskContact': 'Partially mask emails and phone numbers',
   'workerVersionSettings.title': 'Version settings',
   'workerVersionSettings.field.crons': 'Cron triggers',
@@ -5892,9 +5910,9 @@ export const en = {
   'r2Objects.delete.folderCappedHint':
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
+  'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
   'r2Objects.delete.permanentHintOne': 'This permanently deletes the object; it cannot be undone.',
-  'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',
   'r2Objects.bucketNameAria': 'Bucket name',
   'r2Objects.opDidNotComplete': 'op did not complete',
@@ -7171,7 +7189,6 @@ export const en = {
   'extensionConfig.hint':
     'Files are stored as opaque bytes, encrypted at rest. The console never displays a stored value; uploading a file replaces it. The maximum size is 64 KiB.',
   'extensionConfig.key': 'Configuration key',
-  'extensionConfig.keyAria': 'Configuration key',
   'extensionConfig.file': 'Configuration file',
   'extensionConfig.fileAria': 'Configuration file to upload',
   'extensionConfig.fileSummary': '{name} ({size} bytes)',

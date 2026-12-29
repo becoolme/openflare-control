@@ -118,7 +118,7 @@ function dismiss() {
           ></I18nText
         ></p
       >
-      <p class="dlg-hint" style="margin: 0">{{
+      <p class="dlg-hint">{{
         current.mode === 'always' ? t('stepUpDialog.always') : t('stepUpDialog.grace')
       }}</p>
       <UiSegmented v-if="methods.length > 1" role="group" :aria-label="t('twoFactor.verifyWith')">
@@ -131,12 +131,13 @@ function dismiss() {
           >{{ methodLabel[m] }}</UiSegment
         >
       </UiSegmented>
-      <p v-if="method === 'passkey'" class="muted" style="margin: 0; font-size: 13px">{{
-        t('stepUpDialog.passkeyHint')
-      }}</p>
-      <label v-else class="dlg-field"
-        >{{ method === 'totp' ? t('stepUpDialog.totpCode') : t('signIn.recoveryCode')
-        }}<input
+      <p v-if="method === 'passkey'" class="muted">{{ t('stepUpDialog.passkeyHint') }}</p>
+      <UiField
+        v-else
+        :label="method === 'totp' ? t('stepUpDialog.totpCode') : t('signIn.recoveryCode')"
+        :hint="method === 'recovery' ? t('stepUpDialog.recoveryHint') : ''"
+      >
+        <input
           v-model="code"
           name="step-up-code"
           class="inp mono"
@@ -146,20 +147,10 @@ function dismiss() {
           required
           autofocus
           data-test="step-up-code"
-      /></label>
-      <p v-if="method === 'recovery'" class="dlg-hint" style="margin: 0">{{
-        t('stepUpDialog.recoveryHint')
-      }}</p>
-      <p
-        v-if="error"
-        role="alert"
-        data-test="step-up-error"
-        style="color: var(--err); font-size: 12.5px; margin: 0"
-        >{{ error }}</p
-      >
-      <p v-if="waiting" class="dlg-hint" style="margin: 0">{{
-        plural('stepUpDialog.waiting', waiting)
-      }}</p>
+        />
+      </UiField>
+      <p v-if="error" role="alert" data-test="step-up-error" class="err">{{ error }}</p>
+      <p v-if="waiting" class="dlg-hint">{{ plural('stepUpDialog.waiting', waiting) }}</p>
       <div class="dlg-acts">
         <UiButton
           variant="secondary"

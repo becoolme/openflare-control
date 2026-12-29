@@ -961,15 +961,15 @@ watch(
     <UiDialog :open="bulkMode" :label="bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle')" width="520px" :static="bulkAction.pending.value" @close="closeBulk">
       <template #title>{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
-        <label>{{ bulkMode === 'write' ? t('kvDetail.bulk.entriesJson') : t('kvDetail.bulk.keysToDeleteJson') }}
+        <UiField :label="bulkMode === 'write' ? t('kvDetail.bulk.entriesJson') : t('kvDetail.bulk.keysToDeleteJson')">
           <textarea v-model="bulkText" class="inp mono" rows="8" required :disabled="bulkReading" :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" @input="onBulkTextInput" />
-        </label>
+        </UiField>
         <div style="display: flex; gap: 8px; align-items: center">
           <input ref="bulkFile" type="file" accept=".json,application/json" hidden @change="chooseBulkFile" />
           <UiButton variant="secondary" type="button" size="sm" :disabled="bulkAction.pending.value" @click="bulkFile?.click()">{{ t('kvDetail.bulk.loadFile') }}</UiButton>
           <span class="dlg-hint">{{ t('kvDetail.bulk.limit', { count: BULK_LIMIT }) }}</span>
         </div>
-        <p v-if="bulkError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ bulkError }}</p>
+        <p v-if="bulkError" class="hint err">{{ bulkError }}</p>
         <div
           v-if="confirmBulkDelete && bulkMode === 'delete'"
           role="alertdialog"
@@ -995,15 +995,18 @@ watch(
     <UiDialog :open="editorOpen" :label="editMode === 'edit' ? t('kvDetail.editor.editTitle') : t('kvDetail.editor.addTitle')" width="480px" :static="writeAction.pending.value" @close="closeEditor">
       <template #title>{{ editMode === 'edit' ? t('kvDetail.editor.editTitle') : t('kvDetail.editor.addTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitEditor">
-        <label>{{ t('kvDetail.editor.key') }} <input v-model="addKey" required :placeholder="t('kvDetail.editor.keyPlaceholder')" autofocus class="inp mono" :readonly="editMode === 'edit'" /></label>
-        <p v-if="keyExists" class="dlg-hint" role="status" style="margin: 0; color: var(--warn, var(--t2))">{{ t('kvDetail.editor.existsWarning') }}</p>
-        <p v-else-if="editMode === 'edit'" class="dlg-hint" style="margin: 0">{{ t('kvDetail.editor.replaceWarning') }}</p>
-        <label>{{ t('kvDetail.editor.value') }} <textarea v-model="addValue" :placeholder="t('kvDetail.editor.valuePlaceholder')" rows="6" class="inp mono" /></label>
-        <label>{{ t('kvDetail.editor.ttl') }} <input v-model="ttl" type="number" min="60" step="1" class="inp" :placeholder="t('kvDetail.editor.noExpiry')" @input="ttl && (expiresAt = '')"></label>
-        <label>{{ t('kvDetail.editor.expiresAt') }} <input v-model="expiresAt" type="datetime-local" class="inp" :aria-label="t('kvDetail.editor.expiresAt')" @input="expiresAt && (ttl = '')"></label>
-        <p class="dlg-hint" style="margin: -4px 0 0">{{ t('kvDetail.editor.expirationHint') }}</p>
-        <label>{{ t('kvDetail.editor.metadataJson') }} <textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></label>
-        <p v-if="editorError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ editorError }}</p>
+        <UiField :label="t('kvDetail.editor.key')">
+          <input v-model="addKey" required :placeholder="t('kvDetail.editor.keyPlaceholder')" autofocus class="inp mono" :readonly="editMode === 'edit'" />
+          <template v-if="keyExists || editMode === 'edit'" #hint>
+            <span v-if="keyExists" class="warn" role="status">{{ t('kvDetail.editor.existsWarning') }}</span>
+            <template v-else>{{ t('kvDetail.editor.replaceWarning') }}</template>
+          </template>
+        </UiField>
+        <UiField :label="t('kvDetail.editor.value')"><textarea v-model="addValue" :placeholder="t('kvDetail.editor.valuePlaceholder')" rows="6" class="inp mono" /></UiField>
+        <UiField :label="t('kvDetail.editor.ttl')"><input v-model="ttl" type="number" min="60" step="1" class="inp" :placeholder="t('kvDetail.editor.noExpiry')" @input="ttl && (expiresAt = '')"></UiField>
+        <UiField :label="t('kvDetail.editor.expiresAt')" :hint="t('kvDetail.editor.expirationHint')"><input v-model="expiresAt" type="datetime-local" class="inp" @input="expiresAt && (ttl = '')"></UiField>
+        <UiField :label="t('kvDetail.editor.metadataJson')"><textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></UiField>
+        <p v-if="editorError" class="hint err">{{ editorError }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="writeAction.pending.value" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">{{ t('kvDetail.editor.writeKey') }}</UiButton>

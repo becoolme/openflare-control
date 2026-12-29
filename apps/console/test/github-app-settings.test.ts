@@ -100,12 +100,12 @@ describe('GitHub App settings card', () => {
     await form.trigger('submit')
     await flushPromises()
 
-    expect(wrapper.get('#github-connect-appid-error').text()).toContain('App ID')
-    expect(wrapper.get('#github-connect-privatekey-error').text()).toContain('private key')
-    expect(wrapper.get('#github-connect-webhook-error').text()).toContain('at least 16')
+    expect(wrapper.get('#github-connect-appId-error').text()).toContain('App ID')
+    expect(wrapper.get('#github-connect-privateKeyPem-error').text()).toContain('private key')
+    expect(wrapper.get('#github-connect-webhookSecret-error').text()).toContain('at least 16')
     expect(wrapper.get('#github-connect-appId').attributes('aria-invalid')).toBe('true')
     expect(wrapper.get('#github-connect-appId').attributes('aria-describedby')).toBe(
-      'github-connect-appid-error'
+      'github-connect-appId-error'
     )
     expect(wrapper.emitted('refresh')).toBeUndefined()
   })

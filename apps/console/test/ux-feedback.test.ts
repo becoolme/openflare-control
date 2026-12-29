@@ -175,7 +175,9 @@ describe('ux feedback: components', () => {
   it('explains why the settings group switcher is disabled while dirty', () => {
     const s = src('app/components/RuntimeSettings.vue')
     expect(src('app/locales/en.ts')).toContain('Save or discard changes first')
-    expect(s).toContain(':title="dirty ? t(\'runtimeSettings.saveOrDiscard\') : undefined"')
+    expect(s).toContain(
+      "title: locked && dirty.value ? t('runtimeSettings.saveOrDiscard') : undefined"
+    )
   })
 
   it('keeps the last chart on a failed history refresh, with a retry', () => {

@@ -67,9 +67,12 @@ async function submit() {
     </template>
     <form v-else class="account-form" data-test="reset-form" @submit.prevent="submit">
       <p class="muted account-hint">{{ t('reset.hint') }}</p>
-      <label class="control-field"
-        >{{ t('account.newPassword')
-        }}<input
+      <UiField
+        :label="t('account.newPassword')"
+        :hint="t('account.passwordHint', { min: PASSWORD_MIN_LENGTH })"
+        :error="fieldErrors.password"
+      >
+        <input
           id="reset-password-input"
           v-model="password"
           name="password"
@@ -78,17 +81,11 @@ async function submit() {
           autocomplete="new-password"
           required
           maxlength="1024"
-          :aria-invalid="fieldErrors.password ? 'true' : undefined"
-          :aria-describedby="fieldErrors.password ? 'reset-password-error' : undefined"
           @input="fieldErrors.password = ''"
-      /></label>
-      <p v-if="fieldErrors.password" id="reset-password-error" role="alert" class="account-error">
-        {{ fieldErrors.password }}
-      </p>
-      <p class="hint">{{ t('account.passwordHint', { min: PASSWORD_MIN_LENGTH }) }}</p>
-      <label class="control-field"
-        >{{ t('account.confirmPassword')
-        }}<input
+        />
+      </UiField>
+      <UiField :label="t('account.confirmPassword')" :error="fieldErrors.confirm">
+        <input
           id="reset-confirm-input"
           v-model="confirm"
           name="confirm"
@@ -97,13 +94,9 @@ async function submit() {
           autocomplete="new-password"
           required
           maxlength="1024"
-          :aria-invalid="fieldErrors.confirm ? 'true' : undefined"
-          :aria-describedby="fieldErrors.confirm ? 'reset-confirm-error' : undefined"
           @input="fieldErrors.confirm = ''"
-      /></label>
-      <p v-if="fieldErrors.confirm" id="reset-confirm-error" role="alert" class="account-error">
-        {{ fieldErrors.confirm }}
-      </p>
+        />
+      </UiField>
       <p v-if="error" role="alert" class="account-error">{{ error }}</p>
       <UiButton variant="primary" type="submit" :disabled="pending">{{
         pending ? t('reset.saving') : t('reset.save')

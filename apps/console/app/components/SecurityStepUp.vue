@@ -371,41 +371,34 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
       </div>
 
       <form class="pnl-form su-settings" @submit.prevent="save">
-        <label class="control-field"
-          >{{ t('stepUpPolicy.graceMinutes')
-          }}<input
-            v-model.number="draft.graceMinutes"
-            name="step-up-grace"
-            class="inp"
-            type="number"
-            min="1"
-            max="60"
-            step="1"
-            required
-            data-test="step-up-grace"
-            :aria-invalid="!graceValid"
-            :aria-describedby="
-              graceValid ? 'step-up-grace-hint' : 'step-up-grace-hint step-up-grace-error'
-            "
-          />
-          <span id="step-up-grace-hint" class="csf-hint">{{ t('stepUpPolicy.graceHint') }}</span>
-          <span v-if="!graceValid" id="step-up-grace-error" class="su-error" role="alert">{{
-            t('stepUpPolicy.graceError')
-          }}</span></label
-        >
-        <label class="control-field"
-          >{{ t('stepUpPolicy.requireFactor')
-          }}<UiSelect
-            v-model="draft.requireEnrollment"
-            :aria-label="t('stepUpPolicy.requireFactor')"
-            data-test="step-up-require-enrollment"
-            ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off">{{
-              t('stepUpPolicy.require.off')
-            }}</option
-            ><option value="admin">{{ t('stepUpPolicy.require.admin') }}</option
-            ><option value="everyone">{{ t('stepUpPolicy.require.everyone') }}</option></UiSelect
-          ></label
-        >
+        <UiFormGrid>
+          <UiField
+            :label="t('stepUpPolicy.graceMinutes')"
+            :hint="t('stepUpPolicy.graceHint')"
+            :error="graceValid ? '' : t('stepUpPolicy.graceError')"
+          >
+            <input
+              v-model.number="draft.graceMinutes"
+              name="step-up-grace"
+              class="inp"
+              type="number"
+              min="1"
+              max="60"
+              step="1"
+              required
+              data-test="step-up-grace"
+            />
+          </UiField>
+          <UiField :label="t('stepUpPolicy.requireFactor')">
+            <UiSelect v-model="draft.requireEnrollment" data-test="step-up-require-enrollment"
+              ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off">{{
+                t('stepUpPolicy.require.off')
+              }}</option
+              ><option value="admin">{{ t('stepUpPolicy.require.admin') }}</option
+              ><option value="everyone">{{ t('stepUpPolicy.require.everyone') }}</option></UiSelect
+            >
+          </UiField>
+        </UiFormGrid>
         <label class="su-check"
           ><input
             v-model="draft.signInRequired"
@@ -476,15 +469,17 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
         </ul>
       </details>
 
-      <div class="pnl-acts su-foot">
-        <span v-if="policy.updatedAt" class="pnl-note">{{
-          policy.updatedBy
-            ? t('stepUpPolicy.lastChangedBy', {
-                time: since(policy.updatedAt),
-                who: policy.updatedBy,
-              })
-            : t('stepUpPolicy.lastChanged', { time: since(policy.updatedAt) })
-        }}</span>
+      <UiFormActions>
+        <template v-if="policy.updatedAt" #start
+          ><span class="pnl-note">{{
+            policy.updatedBy
+              ? t('stepUpPolicy.lastChangedBy', {
+                  time: since(policy.updatedAt),
+                  who: policy.updatedBy,
+                })
+              : t('stepUpPolicy.lastChanged', { time: since(policy.updatedAt) })
+          }}</span></template
+        >
         <UiButton type="button" :disabled="busy || !changes" @click="discard">{{
           t('common.discard')
         }}</UiButton>
@@ -496,7 +491,7 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
           @click="save"
           >{{ t('stepUpPolicy.saveChanges') }}</UiButton
         >
-      </div>
+      </UiFormActions>
     </template>
   </details>
 </template>
@@ -508,20 +503,13 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
   align-items: center;
   gap: 8px 12px;
 }
-.su-error {
-  color: var(--err);
-  font-size: 12.5px;
-}
-/* Fields line up by their top edge, so a hint under one field does not push
-   its neighbour down; the switches each get a line of their own below. */
+/* The fields sit in a grid; the checkboxes each get a line of their own below. */
 .su-settings {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px 16px;
+  flex-direction: column;
+  gap: 12px;
 }
 .su-check {
-  flex-basis: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -575,9 +563,5 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
 }
 .su-mode {
   flex: 0 0 150px;
-}
-.su-foot {
-  margin-left: 0;
-  justify-content: flex-end;
 }
 </style>

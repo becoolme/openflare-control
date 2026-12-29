@@ -322,7 +322,9 @@ describe('cells endpoint clearing', () => {
     expect(wrapper.text()).toContain('Line 1 is not a valid endpoint')
     const invalidTextarea = wrapper.get('textarea')
     expect(invalidTextarea.attributes('aria-invalid')).toBe('true')
-    expect(invalidTextarea.attributes('aria-describedby')).toBe('cell-endpoints-error')
+    expect(invalidTextarea.attributes('aria-describedby')).toBe(
+      `${invalidTextarea.attributes('id')}-error`
+    )
 
     api.mockResolvedValue({})
     await wrapper.get('textarea').setValue('10.0.0.9:8080')

@@ -373,45 +373,35 @@ async function remove() {
     <UiDialog :open="!!editing" :label="editingProduct" width="460px" :static="action.pending.value" @close="close()">
       <template #title>{{ editingExisting ? (rotates ? t('bindingResources.rotate') : t('common.edit')) : t('bindingResources.add') }} · {{ editingProduct }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
-          <label v-if="editingProduct === 'Secrets Store'">{{ t('bindingResources.store') }} <input v-model="store" class="inp" :readonly="editingExisting" required></label>
-          <label>{{ t('common.name') }} <input v-model="name" class="inp" :readonly="editingExisting && (editingProduct === 'Secrets Store' || editingProduct === 'Flagship')" required></label>
+          <UiField v-if="editingProduct === 'Secrets Store'" :label="t('bindingResources.store')"><input v-model="store" class="inp" :readonly="editingExisting" required></UiField>
+          <UiField :label="t('common.name')"><input v-model="name" class="inp" :readonly="editingExisting && (editingProduct === 'Secrets Store' || editingProduct === 'Flagship')" required></UiField>
           <template v-if="editingProduct === 'Vectorize'">
             <div class="dlg-row">
-              <label class="dlg-field">{{ t('bindingResources.dimensions') }} <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
-              <label class="dlg-field">{{ t('bindingResources.metric') }} <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
+              <UiField :label="t('bindingResources.dimensions')"><input v-model.number="dimensions" type="number" min="1" max="1536" required></UiField>
+              <UiField :label="t('bindingResources.metric')"><UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></UiField>
             </div>
           </template>
           <SecretReferences v-if="editingProduct === 'Secrets Store' && editingExisting" :cell="activeCell" :store="store" :secret="name" :team="activeTeam" @loaded="loadedReferences" />
-          <label v-if="editingProduct === 'Secrets Store'">{{ t('bindingResources.value') }}
+          <UiField v-if="editingProduct === 'Secrets Store'" :label="t('bindingResources.value')" :error="secretError">
             <input
               id="binding-secret-value"
               v-model="secret"
-              :aria-label="t('bindingResources.value')"
               type="password"
               autocomplete="new-password"
               class="inp"
-              :aria-invalid="!!secretError"
               @input="secretTouched = true"
-              :aria-describedby="secretError ? 'binding-secret-value-error' : undefined"
             >
-            <span
-              v-if="secretError"
-              id="binding-secret-value-error"
-              class="resource-error"
-              role="alert"
-              >{{ secretError }}</span
-            >
-          </label>
+          </UiField>
           <template v-if="editingProduct === 'mTLS'">
-            <label>{{ t('bindingResources.mtlsChainPem') }}
+            <UiField :label="t('bindingResources.mtlsChainPem')">
               <textarea v-model="certificatePem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
-            </label>
-            <label>{{ t('bindingResources.mtlsPrivateKeyPem') }}
+            </UiField>
+            <UiField :label="t('bindingResources.mtlsPrivateKeyPem')">
               <textarea v-model="privateKeyPem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
-            </label>
-            <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
+            </UiField>
+            <p class="dlg-hint">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
           </template>
-          <label v-if="editingProduct === 'Flagship'">{{ t('bindingResources.configuration') }} <textarea v-model="config" rows="8" class="inp mono" required /></label>
+          <UiField v-if="editingProduct === 'Flagship'" :label="t('bindingResources.configuration')"><textarea v-model="config" rows="8" class="inp mono" required /></UiField>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">{{ t('common.cancel') }}</UiButton>

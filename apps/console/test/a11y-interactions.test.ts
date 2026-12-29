@@ -633,7 +633,8 @@ describe('R2PublicAccessDialog accessible names', () => {
     })
     await flushPromises()
     const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!
-    expect(dialog.querySelector('.domain-add input')?.getAttribute('aria-label')).toBe(
+    const domainInput = dialog.querySelector<HTMLInputElement>('.domain-add input')!
+    expect(dialog.querySelector(`label[for="${domainInput.id}"]`)?.textContent).toBe(
       'Domain hostname (leave blank for automatic)'
     )
     const removals = [...dialog.querySelectorAll<HTMLElement>('.domain-row button')]
