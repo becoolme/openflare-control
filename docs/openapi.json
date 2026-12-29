@@ -38983,7 +38983,7 @@
       "delete": {
         "operationId": "delete_cells_by_cellId_teams_by_teamId_workers_by_name_git_deploy_binding",
         "summary": "Remove a paused Worker repository binding",
-        "description": "Pass the binding ID in If-Match. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.",
+        "description": "Pass the binding `revision` in If-Match; a stale revision is rejected with 412 so a confirmation cannot delete a binding whose repository, status or build environment changed after it was captured. Active jobs and open previews block removal. The build environment is removed and deployment history is preserved.",
         "tags": [
           "cells",
           "teams",
@@ -81338,6 +81338,9 @@
           "hasBuildEnvironment": {
             "type": "boolean"
           },
+          "revision": {
+            "type": "string"
+          },
           "bindingId": {
             "type": "string"
           },
@@ -81502,6 +81505,7 @@
           }
         },
         "required": [
+          "revision",
           "bindingId",
           "provider",
           "installationId",

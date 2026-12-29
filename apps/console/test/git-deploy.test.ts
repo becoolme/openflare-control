@@ -42,6 +42,7 @@ const installation: GitInstallationInfo = {
 }
 
 const binding: GitRepositoryBindingInfo = {
+  revision: 'rev-1',
   bindingId: 'gb1234567890123456789012',
   installationId: installation.installationId,
   teamId: 'team',
@@ -423,7 +424,68 @@ describe('WorkerGitDeploy', () => {
     expect(wrapper.emitted('unbind')).toBeUndefined()
     expect(wrapper.text()).toContain('delete its build variables')
     await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
-    expect(wrapper.emitted('unbind')).toHaveLength(1)
+    expect(wrapper.emitted('unbind')).toEqual([['rev-1']])
+  })
+
+  it('captures the binding revision when unbind confirmation opens', async () => {
+    const disabled = { ...binding, status: 'DISABLED' as const }
+    const wrapper = mountManager({ binding: disabled })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    // A background refresh while the confirmation is armed must not silently
+    // retarget the pending confirmation to the newer revision.
+    await wrapper.setProps({ binding: { ...disabled, revision: 'rev-2' } })
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    expect(wrapper.emitted('unbind')).toEqual([['rev-1']])
+  })
+
+  it('keeps the unbind confirmation open and refreshes its revision after 412', async () => {
+    const disabled = { ...binding, status: 'DISABLED' as const }
+    const wrapper = mountManager({ binding: disabled })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    expect(wrapper.emitted('unbind')).toEqual([['rev-1']])
+
+    // The plane rejected the stale revision; the parent refreshed the binding
+    // with a new repository, branch and revision before surfacing the error.
+    const changed = {
+      ...disabled,
+      revision: 'rev-2',
+      repository: 'openflare-test/renamed',
+      repositoryName: 'renamed',
+      branch: 'release',
+    }
+    await wrapper.setProps({
+      binding: changed,
+      error: 'Git binding changed. Reload before removing.',
+      errorStatus: 412,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('openflare-test/renamed')
+    expect(wrapper.text()).toContain('Git binding changed. Reload before removing.')
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    expect(wrapper.emitted('unbind')).toEqual([['rev-1'], ['rev-2']])
+  })
+
+  it('closes an armed unbind confirmation when the binding is reconnected', async () => {
+    const wrapper = mountManager({ binding: { ...binding, status: 'DISABLED' } })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(true)
+    await wrapper.setProps({ binding: { ...binding, status: 'ACTIVE' } })
+    expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(false)
+  })
+
+  it('closes the unbind confirmation after a non-precondition failure', async () => {
+    const wrapper = mountManager({ binding: { ...binding, status: 'DISABLED' } })
+    await wrapper.get('[data-test="git-unbind"]').trigger('click')
+    await wrapper.get('[data-test="git-unbind-confirm"]').trigger('click')
+    await wrapper.setProps({
+      error: 'Finish active deployments and close previews first',
+      errorStatus: 409,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="git-unbind-confirm"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="git-unbind"]').exists()).toBe(true)
   })
 
   it('emits edit and disconnect for an active binding', async () => {

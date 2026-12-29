@@ -137,8 +137,13 @@ maybe('git provider removal', () => {
     expect(refused.body.error.message).toContain('1 repository binding;')
 
     const id = bound.body.data.binding.bindingId
+    const revision = bound.body.data.binding.revision
+    expect(revision).toEqual(expect.any(String))
     const unbind = (key: string) => api('DELETE', binding, undefined, { ...json, 'If-Match': key })
-    expect((await unbind('stale')).status).toBe(409)
+    const staleRevision = await unbind('stale')
+    expect(staleRevision.status).toBe(412)
+    expect(staleRevision.body.error.code).toBe('REQUEST_REJECTED')
+    expect((await unbind(id)).status).toBe(412)
     const job = randomBytes(13).toString('hex')
     await pool.query(
       `insert into plane_git_deployments
@@ -147,11 +152,31 @@ maybe('git provider removal', () => {
       from plane_git_repositories where binding_id=$1`,
       [id, job]
     )
-    expect((await unbind(id)).status).toBe(409)
+    const busyDeployment = await unbind(revision)
+    expect(busyDeployment.status).toBe(409)
+    expect(busyDeployment.body.error.code).toBe('OF_GIT_RESOURCE_CONFLICT')
     await pool.query("update plane_git_deployments set status='SUCCEEDED' where deployment_id=$1", [
       job,
     ])
-    expect((await unbind(id)).status).toBe(200)
+    const preview = `pv${randomBytes(12).toString('hex')}`
+    const [owner] = (
+      await pool.query('select team_id, cell_id from plane_git_repositories where binding_id=$1', [
+        id,
+      ])
+    ).rows
+    await pool.query(
+      `insert into plane_git_previews
+        (preview_id,binding_id,team_id,cell_id,provider,pr_number,is_fork,head_sha,target_type,
+         base_container_id,base_container_name,hostname,access_mode,status,expires_at)
+       values ($1,$2,$3,$4,'gitlab',1,false,$5,'app','ctr_base','base-app',$6,'PUBLIC','ACTIVE',
+               now() + interval '1 day')`,
+      [preview, id, owner.team_id, owner.cell_id, 'b'.repeat(40), `pr-1--${id}.example.test`]
+    )
+    const busyPreview = await unbind(revision)
+    expect(busyPreview.status).toBe(409)
+    expect(busyPreview.body.error.code).toBe('OF_GIT_RESOURCE_CONFLICT')
+    await pool.query("update plane_git_previews set status='CLOSED' where preview_id=$1", [preview])
+    expect((await unbind(revision)).status).toBe(200)
     expect((await api('GET', binding)).status).toBe(404)
     const removed = await api('DELETE', path)
     expect(removed.status).toBe(200)
@@ -185,6 +210,95 @@ maybe('git provider removal', () => {
     const again = await api('DELETE', path)
     expect(again.status).toBe(404)
     expect(again.body.error.code).toBe('OF_GIT_CONNECTION_NOT_FOUND')
+  })
+
+  it('rejects stale Git unbind confirmations after repository, build-variable or lifecycle changes', async () => {
+    const connectionId = await createConnection()
+    const binding = await createWorker()
+    const put = (patch: Record<string, unknown> = {}) =>
+      api('PUT', binding, {
+        provider: 'gitlab',
+        connectionId,
+        repositoryOwner: 'platform',
+        repositoryName: 'stale-confirm',
+        branch: 'main',
+        status: 'DISABLED',
+        ...patch,
+      })
+    const unbind = (revision: string, quoted = false) =>
+      api('DELETE', binding, undefined, {
+        ...json,
+        'If-Match': quoted ? `"${revision}"` : revision,
+      })
+    const revision = async () => (await api('GET', binding)).body.data.binding.revision as string
+    const created = await put()
+    expect(created.status).toBe(201)
+    const bindingId = created.body.data.binding.bindingId
+    const rev1 = created.body.data.binding.revision
+    expect(typeof rev1).toBe('string')
+
+    // Variable-only change: the binding ID survives, the revision does not.
+    const envPath = binding.replace(/\/binding$/, '/build-environment')
+    const env = await api('GET', envPath)
+    expect(env.status).toBe(200)
+    const savedEnv = await api('PUT', envPath, [{ name: 'MODE', secret: false, value: 'stale' }], {
+      ...json,
+      'If-Match': `"${env.body.data.revision}"`,
+    })
+    expect(savedEnv.status).toBe(200)
+    const rev2 = await revision()
+    expect(rev2).not.toBe(rev1)
+    const staleAfterVariables = await unbind(rev1)
+    expect(staleAfterVariables.status).toBe(412)
+    expect(staleAfterVariables.body.error.code).toBe('REQUEST_REJECTED')
+    expect((await api('GET', binding)).body.data.binding).toMatchObject({
+      bindingId,
+      status: 'DISABLED',
+      revision: rev2,
+    })
+    expect((await api('GET', envPath)).body.data.variables).toEqual([
+      { name: 'MODE', secret: false, value: 'stale' },
+    ])
+
+    // Repository and branch change while the binding stays paused.
+    const moved = await put({ repositoryName: 'stale-confirm-moved', branch: 'release' })
+    expect(moved.status).toBe(200)
+    expect(moved.body.data.binding.bindingId).toBe(bindingId)
+    const rev3 = moved.body.data.binding.revision
+    expect(rev3).not.toBe(rev2)
+    const staleAfterMove = await unbind(rev2)
+    expect(staleAfterMove.status).toBe(412)
+    expect((await api('GET', binding)).body.data.binding).toMatchObject({
+      repository: 'platform/stale-confirm-moved',
+      branch: 'release',
+      status: 'DISABLED',
+      revision: rev3,
+    })
+
+    // Pause -> reconnect -> pause ends paused with a different revision.
+    const active = await put({
+      repositoryName: 'stale-confirm-moved',
+      branch: 'release',
+      status: 'ACTIVE',
+    })
+    expect(active.status).toBe(200)
+    const revActive = active.body.data.binding.revision
+    expect(revActive).not.toBe(rev3)
+    const paused = await put({
+      repositoryName: 'stale-confirm-moved',
+      branch: 'release',
+      status: 'DISABLED',
+    })
+    expect(paused.status).toBe(200)
+    const revPaused = paused.body.data.binding.revision
+    expect(revPaused).not.toBe(rev3)
+    expect(revPaused).not.toBe(revActive)
+    const staleAfterCycle = await unbind(rev3)
+    expect(staleAfterCycle.status).toBe(412)
+
+    // An unchanged confirmation with the current quoted revision succeeds.
+    expect((await unbind(revPaused, true)).status).toBe(200)
+    expect((await api('GET', binding)).status).toBe(404)
   })
 
   it('keeps connection removal master-only', async () => {

@@ -12921,6 +12921,13 @@
           "defaulted": false
         },
         {
+          "path": "bindings[].revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "bindings[].rootDirectory",
           "type": "string",
           "optional": false,
@@ -24275,6 +24282,13 @@
         },
         {
           "path": "binding.repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.revision",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -83894,6 +83908,13 @@
         },
         {
           "path": "binding.repositoryOwner",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "binding.revision",
           "type": "string",
           "optional": false,
           "nullable": false,
