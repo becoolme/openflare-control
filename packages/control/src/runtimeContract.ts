@@ -33,6 +33,7 @@ export const OF_RUNTIME_LIMIT_MIRRORS: readonly OfRuntimeLimitMirror[] = [
   { control: 'OF_MAX_BINDINGS_PER_WORKER', runtime: 'MAX_BINDINGS_PER_WORKER', unit: 'count' },
   { control: 'OF_MAX_ROUTES_PER_WORKER', runtime: 'MAX_ROUTES_PER_WORKER', unit: 'count' },
   { control: 'OF_MAX_CRONS_PER_WORKER', runtime: 'MAX_CRONS_PER_WORKER', unit: 'count' },
+  { control: 'OF_MAX_WORKER_TCP_ROUTES', runtime: 'MAX_WORKER_TCP_ROUTES', unit: 'count' },
   { control: 'OF_MAX_COMPAT_FLAGS', runtime: 'MAX_COMPAT_FLAGS', unit: 'count' },
   { control: 'OF_MAX_COMPAT_FLAG_LEN', runtime: 'MAX_COMPAT_FLAG_LEN', unit: 'count' },
   {
@@ -171,11 +172,12 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
  * Runtime ACK capabilities that are real but not plain booleans in
  * `OF_CELL_CAPABILITY_KEYS`; the control plane reads them through a dedicated
  * accessor instead (`storageDomain`, `doPlacementStore`, `d1Store` and
- * `standaloneContainersPublicTcp`).
+ * `standaloneContainersPublicTcp`, `tcpIngressPorts`).
  */
 export const OF_NON_BOOLEAN_RUNTIME_CAPABILITIES: readonly string[] = [
   'd1Store',
   'doPlacementStore',
   'standaloneContainersPublicTcp',
   'storageDomain',
+  'tcpIngressPorts',
 ]

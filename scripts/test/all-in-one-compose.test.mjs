@@ -1327,6 +1327,7 @@ test('stateless services use a read-only rootfs with a bounded /tmp tmpfs', () =
     'storage-init',
     'traefik',
     'worker-dns',
+    'worker-tcp-ingress',
   ]
   const writableRootfs = {
     'cell-init': 'one-shot root bootstrap writes the shared volumes at container start',
@@ -1419,21 +1420,18 @@ test('every long-running service carries a healthcheck or a documented skip', ()
     .filter(([, service]) => service.healthcheck === undefined)
     .map(([name]) => name)
     .sort()
-  // Documented skips:
-  //   cell-init, silo-init, storage-init — one-shot init tasks; their
-  //     contract is service_completed_successfully / exit-0, health is
-  //     meaningless.
-  //   worker-dns — the coredns image is distroless: the server binary is the
-  //     only executable inside, so no probe command could exec at all.
-  //   build-registry-upstream — the Distribution image is scratch-based (the
-  //     registry binary is the only executable inside); the auth shim's
-  //     /healthz probes it over HTTP instead.
+  // Documented skips (no probe can or needs to run):
+  //   cell-init, silo-init, storage-init — one-shot init tasks (exit-0 contract).
+  //   worker-dns — distroless coredns image: no probe command could exec.
+  //   build-registry-upstream — scratch Distribution image; the auth shim's /healthz probes it.
+  //   worker-tcp-ingress — no probe endpoint; per-port bind results go to its status file.
   assert.deepEqual(missing, [
     'build-registry-upstream',
     'cell-init',
     'silo-init',
     'storage-init',
     'worker-dns',
+    'worker-tcp-ingress',
   ])
 })
 

@@ -47,6 +47,7 @@ import { registerAssets } from './assets.js'
 import { registerBindingSizes } from './bindingSizeRoutes.js'
 import { registerBundles } from './bundles.js'
 import { registerDoClasses } from './doClasses.js'
+import { registerWorkerTcpRoutes } from './workerTcpRoutes.js'
 import { registerDoPreDeployRoutes } from './doPreDeploy.js'
 import { registerDoExportRoutes } from './doExport.js'
 import { registerDoFailoverRoutes } from './doFailover.js'
@@ -282,6 +283,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
+  registerWorkerTcpRoutes(app, normalizedDeps)
   registerDoPreDeployRoutes(app, normalizedDeps)
   registerDoExportRoutes(app, normalizedDeps)
   registerFlagship(app, normalizedDeps)

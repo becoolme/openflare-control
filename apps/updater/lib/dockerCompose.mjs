@@ -32,6 +32,8 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   'of-container-runner',
   'of-container-gateway',
   'of-tcp-ingress',
+  // Present only with the opt-in tcpingress profile (Worker TCP routes).
+  'worker-tcp-ingress',
   // Present only with the builds profile: the registry auth shim rides the
   // plane image and the runner is its own train image. The Distribution
   // upstream is a third-party image and stays deliberately absent, like
@@ -168,6 +170,7 @@ export function profilesForExistingServices(existingServices) {
   if (existing.has(UPDATER_SERVICE)) profiles.push('update')
   if (existing.has('traefik') || existing.has('docker-socket-proxy')) profiles.push('tls')
   if (existing.has('of-sql-follower')) profiles.push('failover')
+  if (existing.has('worker-tcp-ingress')) profiles.push('tcpingress')
   if (existing.has('git-runner')) profiles.push('gitdeploy')
   if (existing.has('of-container-agent')) profiles.push('containers')
   if (existing.has('build-registry') || existing.has('build-runner')) profiles.push('builds')

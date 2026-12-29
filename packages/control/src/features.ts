@@ -848,6 +848,27 @@ export const OF_FEATURE_DEFINITIONS = [
       apiRoutes: ['POST /api/v1/cells/:cellId/d1/databases/:databaseId/time-travel'],
     }),
   },
+  {
+    // Inbound TCP for Workers: a public port on the cell hands accepted
+    // connections to the worker's `connect(socket)` handler. Off by default
+    // and opened per team; turning it off drops every route from the
+    // published snapshot, so the cells close the listeners.
+    id: 'tcpIngress',
+    stage: 'labs',
+    default: false,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: { capabilities: { all: ['tcpIngress'] } },
+    owns: owns({
+      consoleRoutes: ['/workers/:name/tcp'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/tcp-routes',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/tcp-routes',
+        'PATCH /api/v1/cells/:cellId/teams/:teamId/workers/:name/tcp-routes/:port',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/tcp-routes/:port',
+      ],
+    }),
+  },
 ] as const satisfies readonly OfFeatureDefinition[]
 
 validateFeatureDefinitions(OF_FEATURE_DEFINITIONS)

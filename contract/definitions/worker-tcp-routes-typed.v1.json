@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-tcp-routes-typed",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "fields": ["allowCidrs", "confirmOpenToInternet", "hostname"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot",
+      "io": "body"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "fields": ["allowCidrs", "confirmOpenToInternet", "hostname", "port"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "fields": ["deleted", "revision"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "fields": [
+        "maxRoutes",
+        "portRange",
+        "routes[].allowCidrs[]",
+        "routes[].createdAt",
+        "routes[].createdBy",
+        "routes[].hostname",
+        "routes[].port",
+        "routes[].protocol",
+        "routes[].updatedAt"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot"
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes/{port}",
+      "fields": [
+        "revision",
+        "route.allowCidrs[]",
+        "route.createdAt",
+        "route.createdBy",
+        "route.hostname",
+        "route.port",
+        "route.protocol",
+        "route.updatedAt"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/tcp-routes",
+      "fields": [
+        "revision",
+        "route.allowCidrs[]",
+        "route.createdAt",
+        "route.createdBy",
+        "route.hostname",
+        "route.port",
+        "route.protocol",
+        "route.updatedAt"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/workerTcpRoutes.e2e.test.ts covers the TCP route API against Postgres: the labs gate, cell capability, per-cell port allocation, the open-to-internet confirmation and the published snapshot"
+    }
+  ]
+}

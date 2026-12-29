@@ -4718,6 +4718,36 @@ create unique index if not exists plane_container_public_ports_one_per_port
 create index if not exists plane_container_public_ports_cooldown
   on plane_container_public_ports(cluster_id, reusable_after) where released_at is not null;
 
+-- Inbound TCP routes of Workers (feature `tcpIngress`): each row opens one
+-- public port on the cell that hands accepted connections to the worker's
+-- `connect(socket)` handler. A port is unique per cell. Routes render only
+-- while the worker lives on that cell (`plane_workers.cluster_id`), the cell
+-- claims the capability and the feature is on for the team. A deleted
+-- route keeps its port out of the pool until `reusable_after` (the same
+-- cooldown as container public ports) so a stale client never reaches
+-- another tenant's worker on a recycled port. Deleting the worker drops its
+-- rows outright (cascade); the port is then free at once.
+create table if not exists plane_worker_tcp_routes (
+  id bigserial primary key,
+  cluster_id text not null,
+  team_id text not null,
+  worker_id text not null references plane_workers(id) on delete cascade,
+  port integer not null check (port between 1024 and 65535),
+  hostname text,
+  allow_cidrs jsonb not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  released_at timestamptz,
+  reusable_after timestamptz
+);
+create unique index if not exists plane_worker_tcp_routes_active
+  on plane_worker_tcp_routes(cluster_id, port) where released_at is null;
+create index if not exists plane_worker_tcp_routes_worker
+  on plane_worker_tcp_routes(worker_id) where released_at is null;
+create index if not exists plane_worker_tcp_routes_cooldown
+  on plane_worker_tcp_routes(cluster_id, reusable_after) where released_at is not null;
+
 -- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
 -- receives reports. Archive the tenant CPU still held only in its raw rows
 -- (idempotent; old rows are kept for rollback until a later drop).

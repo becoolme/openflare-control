@@ -175,6 +175,7 @@ set_valid_inputs() {
   INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+  OPENFLARE_TCP_INGRESS_PORTS=''
   INSTALLER_DOCKER_SOCKET_GID=''
   OPENFLARE_GITHUB_WEBHOOK_HOST=''
   OPENFLARE_GITHUB_APP_ID=''
@@ -910,7 +911,7 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress ' "$(cat "$log")" \
+  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress \nrm -f -- ctr-worker-tcp-ingress ' "$(cat "$log")" \
     'enable retires disabled builds containers gracefully, then plane-loopback (and the runner, gateway and TCP ingress while Standalone is off)' || return 1
   set_valid_inputs
 }
@@ -1332,6 +1333,55 @@ test_standalone_public_tcp_inputs_and_env() {
     test_fail 'public TCP keys rendered while it is off'
     return 1
   fi
+  set_valid_inputs
+}
+
+test_tcp_ingress_ports_inputs_and_env() {
+  test_begin 'worker TCP ingress: off by default, validated, rendered with its profile only when set'
+  local content bad
+  installer_init_defaults
+  assert_eq '' "$OPENFLARE_TCP_INGRESS_PORTS" 'worker TCP ingress is off by default' || return 1
+  installer_parse_args --tcp-ingress-ports 30000-30099 --
+  assert_eq 30000-30099 "$OPENFLARE_TCP_INGRESS_PORTS" 'flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_TCP_INGRESS_PORTS:-0}" 'flag marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --tcp-ingress-ports=off --
+  assert_eq off "$OPENFLARE_TCP_INGRESS_PORTS" '= form parsing' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths tcp-ingress
+  for bad in 30000 80-90 30000-20000 30000-70000 'a-b'; do
+    OPENFLARE_TCP_INGRESS_PORTS=$bad
+    expect_failure_with '--tcp-ingress-ports' validate_input_configuration || return 1
+  done
+  OPENFLARE_TCP_INGRESS_PORTS=30000-40000
+  expect_failure_with 'more than 8192 ports' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+  OPENFLARE_TCP_INGRESS_PORTS=20900-21099
+  expect_failure_with 'overlaps --standalone-public-tcp-ports' validate_input_configuration || return 1
+  set_valid_inputs
+  use_isolated_install_paths tcp-ingress
+  OPENFLARE_TCP_INGRESS_PORTS=off
+  validate_input_configuration
+  assert_eq '' "$OPENFLARE_TCP_INGRESS_PORTS" 'off normalizes to empty' || return 1
+
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  if printf '%s\n' "$content" | grep -Eq '^OF_TCP_INGRESS_PORTS=|tcpingress'; then
+    test_fail 'worker TCP ingress rendered while it is off'
+    return 1
+  fi
+  OPENFLARE_TCP_INGRESS_PORTS=30000-30099
+  validate_input_configuration
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OF_TCP_INGRESS_PORTS=30000-30099' || return 1
+  assert_content_line "$content" 'COMPOSE_PROFILES=tls,tcpingress' || return 1
   set_valid_inputs
 }
 
@@ -2276,7 +2326,7 @@ test_standalone_containers_inputs_env_and_compose() {
     installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
     compose_remove_disabled_feature_services_or_die
   ) || { test_fail 'standalone removal errored'; return 1; }
-  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
+  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback \nrm -f -- ctr-worker-tcp-ingress ' "$(cat "$log")" 'standalone keeps the runner' || return 1
 
   # Preflight: an explicitly selected standalone runtime is an expert
   # override and must be registered even when the Containers dev runtime is
@@ -6790,7 +6840,7 @@ test_compose_feature_removal_and_traefik_recreate() {
   # profile (the runner is stopped gracefully before removal), the retired
   # plane-loopback and the Standalone runner, gateway and TCP ingress
   # (Standalone stays off).
-  [[ $(cat "$log") == $'stop --time 50 -- ctr-build-runner\nrm -- ctr-build-runner\nrm -f -- ctr-build-registry\nrm -f -- ctr-build-registry-upstream\nrm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway\nrm -f -- ctr-of-tcp-ingress' ]] || {
+  [[ $(cat "$log") == $'stop --time 50 -- ctr-build-runner\nrm -- ctr-build-runner\nrm -f -- ctr-build-registry\nrm -f -- ctr-build-registry-upstream\nrm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway\nrm -f -- ctr-of-tcp-ingress\nrm -f -- ctr-worker-tcp-ingress' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -13060,6 +13110,7 @@ INSTALLER_TESTS=(
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
+  test_tcp_ingress_ports_inputs_and_env
   test_fresh_install_defaults_apps_on
   test_defaulted_apps_skip_without_runsc
   test_runsc_registration_adds_required_flags

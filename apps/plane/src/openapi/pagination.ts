@@ -246,6 +246,7 @@ add(COMPLETE, [
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId/logs',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets',
+  '/api/v1/cells/:cellId/teams/:teamId/workers/:name/tcp-routes',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/vars',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows',
   '/api/v1/cells/:cellId/vectorize/indexes',

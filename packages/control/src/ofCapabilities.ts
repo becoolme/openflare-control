@@ -204,6 +204,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * the field for cells that do not report it; lease handover after a move
    * then falls back to lease expiry. */
   'placementGeneration',
+  /** Inbound TCP for Workers: the cell serves `WorkerDesired.tcpRoutes` on
+   * the host port range it reports in the non-boolean `tcpIngressPorts`
+   * capability. Reported only when the node operator configured a range; an
+   * older cell rejects the unknown worker field and refuses the WHOLE
+   * snapshot, so routes are published only onto cells that claim it. */
+  'tcpIngress',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
@@ -228,6 +234,22 @@ const publicTcpCapabilitySchema = z
   })
   // Unknown nested fields are forward compatibility, not malformed input:
   // strip them while every known field above stays strictly typed/bounded.
+  .strip()
+  .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
+
+/** Body of the non-boolean `tcpIngressPorts` capability: the inclusive host
+ * port range a `tcpIngress` cell accepts Worker TCP routes from. */
+export interface OfTcpIngressCapability {
+  readonly portRange: readonly [number, number]
+}
+
+const tcpIngressCapabilitySchema = z
+  .object({
+    portRange: z.tuple([
+      z.number().int().min(1024).max(65_535),
+      z.number().int().min(1024).max(65_535),
+    ]),
+  })
   .strip()
   .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
@@ -361,6 +383,7 @@ export function isOfCellTrainVersion(value: unknown): value is string {
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
+    readonly tcpIngressPorts?: OfTcpIngressCapability
     /** Release train the cell node runs, as self-reported by the node
      * updater (a desired-state ACK never writes or clears it). Used for skew
      * visibility and placement gating. */
@@ -408,6 +431,16 @@ export function publicTcpCapabilityOf(raw: unknown): OfPublicTcpCapability | nul
     : null
 }
 
+/** The Worker TCP ingress port range a cell reports, or null when the cell
+ * does not claim `tcpIngress` or reports a malformed range. */
+export function tcpIngressCapabilityOf(raw: unknown): OfTcpIngressCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  if (record.tcpIngress !== true) return null
+  const parsed = tcpIngressCapabilitySchema.safeParse(record.tcpIngressPorts)
+  return parsed.success ? { portRange: [parsed.data.portRange[0], parsed.data.portRange[1]] } : null
+}
+
 /** Read a stored (untrusted JSON) capability object: every known key is
  * normalised to a strict boolean; unknown keys are dropped. */
 export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | null {
@@ -417,6 +450,8 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
+  const tcpIngressPorts = tcpIngressCapabilitySchema.safeParse(obj.tcpIngressPorts)
+  if (tcpIngressPorts.success) out.tcpIngressPorts = tcpIngressPorts.data
   if (isOfCellTrainVersion(obj.trainVersion)) out.trainVersion = obj.trainVersion
   if (obj.trainVersionVerified === false) out.trainVersionVerified = false
   const storageDomain = storageDomainOf(obj)
@@ -446,6 +481,7 @@ export const ofCellCapabilitiesSchema = z
   )
   .extend({
     standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
+    tcpIngressPorts: tcpIngressCapabilitySchema.optional(),
     trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
     trainVersionVerified: z.boolean().optional(),
     storageDomain: storageDomainCapabilitySchema.optional(),

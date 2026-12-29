@@ -200,6 +200,13 @@ export interface OfWorkflowView {
 
 /** One worker's contribution to the cell's desired state — the materialized
  * view of "the version that should serve traffic". */
+
+/** One public TCP port of a worker: accepted connections reach the
+ * worker's `connect(socket)` handler. */
+export interface OfWorkerTcpRouteView {
+  readonly port: number
+  readonly allowCidrs: readonly string[]
+}
 export interface OfCellWorkerView {
   readonly workerId: string
   readonly teamId: string
@@ -214,6 +221,10 @@ export interface OfCellWorkerView {
   /** Cross-cell placement fencing generation. Zero/absent is omitted from
    * the wire so unmoved workers keep byte-identical snapshots. */
   readonly placementGeneration?: number
+  /** Inbound TCP routes (cell capability `tcpIngress`). Rendered only for
+   * cells that claim the capability while the feature is on for the
+   * worker's team; absent otherwise. */
+  readonly tcpRoutes?: readonly OfWorkerTcpRouteView[]
   /** T37b: consumers declared by the serving version (rows from
    * `of_queue_consumers`); absent/empty ⇒ nothing dispatched. */
   readonly queueConsumers?: readonly OfQueueConsumerView[]

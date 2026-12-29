@@ -188,6 +188,14 @@ if (STANDALONE.enabled) {
     await chown(d, OF_UID, OF_GID)
   }
 }
+// Worker TCP routes: of-host binds per-port sockets and writes
+// public-tcp.json here; worker-tcp-ingress reads the map and writes its
+// listener status. Created even while the feature is off (empty dirs, no
+// listener), so turning it on needs no new volume or permission fix-up.
+for (const d of ['/run/openflare/worker-tcp', '/run/openflare/worker-tcp-status']) {
+  await mkdir(d, { recursive: true, mode: 0o750 })
+  await chown(d, OF_UID, OF_GID)
+}
 // Plane cell tokens are randomBytes(32) hex (64 chars) plus this file's
 // trailing newline — 65 bytes on disk. Anything shorter is a truncated
 // write left by a pre-atomic bootstrap, never a valid credential, so the
