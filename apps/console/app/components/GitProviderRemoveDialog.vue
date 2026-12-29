@@ -105,7 +105,8 @@ watch(
     }
     if (!active) return
     loadingWorkers.value = false
-    if (failed) workersError.value = workers.value.length ? 'partial' : 'failed'
+    if (failed && workers.value.length < target.bindings)
+      workersError.value = workers.value.length ? 'partial' : 'failed'
   },
   { immediate: true }
 )

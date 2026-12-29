@@ -358,5 +358,33 @@ maybe('git provider removal', () => {
     )
     expect(ambiguous.status).toBe(400)
     expect((await api('GET', `${path}?limit=501`)).status).toBe(400)
+
+    const readerToken = `ofk_${randomBytes(24).toString('hex')}`
+    const restrictedToken = `ofk_${randomBytes(24).toString('hex')}`
+    await pool.query(
+      `insert into plane_api_keys (id, label, token_hash, scopes)
+       values ($1, $2, $3, $4), ($5, $6, $7, $8)`,
+      [
+        `key-${randomUUID().slice(0, 12)}`,
+        'bindings reader',
+        createHash('sha256').update(readerToken).digest('hex'),
+        JSON.stringify(['git-deploy:read']),
+        `key-${randomUUID().slice(0, 12)}`,
+        'bindings restricted',
+        createHash('sha256').update(restrictedToken).digest('hex'),
+        JSON.stringify(['workers:read']),
+      ]
+    )
+    const scopedReader = await api('GET', `${path}?installationId=${installationId}`, undefined, {
+      authorization: `Bearer ${readerToken}`,
+    })
+    expect(scopedReader.status).toBe(200)
+    expect(scopedReader.body.data.bindings.map((row: any) => row.workerName)).toEqual([
+      'target-inst',
+    ])
+    const deniedReader = await api('GET', `${path}?installationId=${installationId}`, undefined, {
+      authorization: `Bearer ${restrictedToken}`,
+    })
+    expect(deniedReader.status).toBe(403)
   })
 })

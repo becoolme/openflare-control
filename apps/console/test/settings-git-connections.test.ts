@@ -632,6 +632,23 @@ describe('settings git connection management', () => {
     expect(wrapper.text()).not.toContain('cell-a /')
   })
 
+  it('reports a failed cell inventory lookup instead of showing it as an empty list', async () => {
+    mocks.consoleApi.mockRejectedValue(new Error('control plane unavailable'))
+    const wrapper = mountRemoveDialog({
+      kind: 'installation',
+      id: '12345',
+      name: 'openflare-test',
+      bindings: 1,
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('1 repository binding still uses it.')
+    expect(wrapper.get('[data-test="git-provider-bindings-error"]').text()).toContain(
+      'Could not load the bound Workers'
+    )
+    expect(wrapper.text()).not.toContain('cell-a /')
+  })
+
   it('keeps partial bindings visible and marks the list incomplete after a cell failure', async () => {
     mocks.consoleApi.mockImplementation(async (path: string) => {
       if (path === '/api/v1/cells') {
@@ -667,8 +684,16 @@ describe('settings git connection management', () => {
   })
 
   it('ignores a stale binding lookup when the remove target changes in flight', async () => {
-    let releaseFirst!: (value: { cells: { cellId: string }[] }) => void
-    let cellsCalls = 0
+    let releaseFirst!: (value: {
+      bindings: {
+        installationId: string
+        workerName: string
+        cellId: string
+        teamId: string
+      }[]
+      nextCursor: null
+    }) => void
+    let firstBindingCalls = 0
     const targetA: GitProviderRemoveTarget = {
       kind: 'installation',
       id: '111',
@@ -682,16 +707,22 @@ describe('settings git connection management', () => {
       bindings: 1,
     }
     mocks.consoleApi.mockImplementation((path: string) => {
-      if (path === '/api/v1/cells') {
-        cellsCalls++
-        if (cellsCalls === 1) {
-          return new Promise<{ cells: { cellId: string }[] }>((resolve) => {
+      if (path === '/api/v1/cells') return Promise.resolve({ cells: [{ cellId: 'cell-b' }] })
+      if (path.includes('/cells/cell-b/git-deploy/bindings')) {
+        if (path.includes('installationId=111')) {
+          firstBindingCalls++
+          return new Promise<{
+            bindings: {
+              installationId: string
+              workerName: string
+              cellId: string
+              teamId: string
+            }[]
+            nextCursor: null
+          }>((resolve) => {
             releaseFirst = resolve
           })
         }
-        return Promise.resolve({ cells: [{ cellId: 'cell-b' }] })
-      }
-      if (path.includes('/cells/cell-b/git-deploy/bindings')) {
         expect(path).toContain('connectionId=gc0123456789abcdef01234567')
         return Promise.resolve({
           bindings: [
@@ -709,15 +740,26 @@ describe('settings git connection management', () => {
     })
     const wrapper = mountRemoveDialog(targetA)
     await flushPromises()
-    expect(cellsCalls).toBe(1)
+    expect(firstBindingCalls).toBe(1)
 
     await wrapper.setProps({ target: targetB })
     await flushPromises()
     expect(wrapper.text()).toContain('cell-b / ops / new-worker')
 
-    releaseFirst({ cells: [{ cellId: 'cell-a' }] })
+    releaseFirst({
+      bindings: [
+        {
+          installationId: '111',
+          workerName: 'old-worker',
+          cellId: 'cell-b',
+          teamId: 'ops',
+        },
+      ],
+      nextCursor: null,
+    })
     await flushPromises()
     expect(wrapper.text()).toContain('cell-b / ops / new-worker')
+    expect(wrapper.text()).not.toContain('old-worker')
     expect(wrapper.text()).not.toContain('cell-a')
     expect(wrapper.find('[data-test="git-provider-bindings-error"]').exists()).toBe(false)
   })
