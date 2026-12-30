@@ -37,6 +37,10 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const items = computed(() => data.value?.buckets ?? [])
 
+const teamBuckets = computed(() =>
+  items.value.filter((it) => it.team_id === activeTeam.value).map((it) => String(it.bucket_name))
+)
+
 const query = useResourceListFilter('r2', activeCell)
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -331,6 +335,8 @@ function syncPublicAccess(updated: R2BucketInfo) {
         </tbody>
       </table>
     </section>
+
+    <R2S3Tokens v-if="activeTeam" :team="activeTeam" :buckets="teamBuckets" />
 
     <UiDialog :open="createOpen" :label="t('r2.createTitle')" width="min(420px, 100%)" :static="action.pending.value || testing" @close="closeCreate">
       <template #title>{{ t('r2.createTitle') }}</template>

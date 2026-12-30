@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { formatViolations, lintPage } from './ui-lint/index.js'
+import { resetCatalogCacheForTests } from '../../plane/src/appCatalog.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -609,6 +610,58 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       expect(String(protection.rows[0]?.protected_by ?? '')).toContain(
         String(migrationRows.rows[0]!.migration_id)
       )
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
+  it('rotates a value shared by the services of a stack through the real plane', async () => {
+    const appName = `stack-${suffix}`
+    const stackCell = `ctr-stack-${suffix}`
+    await ok('POST', '/api/v1/cells', { cellId: stackCell })
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ standaloneContainers: true, containerTcpPorts: true }), stackCell]
+    )
+    const previousCatalog = process.env.OPENFLARE_APP_CATALOG_FILE
+    process.env.OPENFLARE_APP_CATALOG_FILE = new URL(
+      '../../plane/test-fixtures/app-catalog-stack.v1.json',
+      import.meta.url
+    ).pathname
+    resetCatalogCacheForTests()
+    let created: Record<string, unknown>
+    try {
+      created = await ok('POST', `/api/v1/cells/${stackCell}/teams/${team}/containers`, {
+        name: appName,
+        template: { source: 'catalog', id: 'acme-demo-stack' },
+      })
+    } finally {
+      process.env.OPENFLARE_APP_CATALOG_FILE = previousCatalog
+      resetCatalogCacheForTests()
+    }
+    const before = (created.generatedSecrets as { name: string; value: string }[]).find(
+      (secret) => secret.name === 'POSTGRES_PASSWORD'
+    )!.value
+
+    const page = await openPage(`/apps/${appName}/services?team=${team}`, stackCell)
+    try {
+      const panel = page.locator('[data-stack-values]')
+      const row = panel.locator('[data-stack-value]').filter({ hasText: 'POSTGRES_PASSWORD' })
+      await row.waitFor(T)
+      expect(await row.innerText()).toContain('DATABASE_URL')
+      expect(await panel.innerText()).not.toContain(before)
+      await row.locator('[data-stack-rotate]').click()
+      const answer = page.waitForResponse((r) => r.url().endsWith('/rotate'), T)
+      await page.locator('[data-stack-rotate-confirm]').click()
+      const response = await answer
+      const body = (await response.json()) as { data: { value: string; rotated: unknown[] } }
+      expect(response.status(), JSON.stringify(body)).toBe(200)
+      expect(body.data.value).not.toBe(before)
+      expect(body.data.rotated).toHaveLength(2)
+      await panel.getByText(body.data.value, { exact: true }).waitFor(T)
+      if (process.env.STACK_SHOT) await page.screenshot({ path: process.env.STACK_SHOT })
+      await panel.getByRole('button', { name: 'Done' }).click()
+      await expect.poll(() => panel.innerText(), T).not.toContain(body.data.value)
     } finally {
       await page.context().close()
     }

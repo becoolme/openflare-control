@@ -14,6 +14,8 @@ const route = useRoute()
 /** Bumped to reload the session list after a password change ends sessions. */
 const sessionsKey = ref(0)
 
+const deletedTeam = ref<string>()
+
 const TAB_ORDER: readonly SettingsTab[] = ['account', 'team', 'platform', 'integrations']
 
 const activeTab = computed<SettingsTab>(() =>
@@ -70,7 +72,8 @@ function tabTo(tab: SettingsTab) {
       data-settings-section="team"
       style="display: flex; flex-direction: column; gap: 20px"
     >
-      <TeamMembers open />
+      <TeamsSettings @deleted="deletedTeam = $event" />
+      <TeamMembers open :deleted-team="deletedTeam" />
     </div>
     <div
       v-else-if="activeTab === 'platform'"

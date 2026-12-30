@@ -4,6 +4,7 @@ import { useI18n } from '~/composables/useI18n'
 type Member = { login: string; grants: Record<string, string>; revokedAt: string | null }
 type ChangeAction = 'save' | 'remove' | 'rotate' | 'revoke'
 type ConfirmableChange = Exclude<ChangeAction, 'save'>
+const props = defineProps<{ deletedTeam?: string }>()
 const { t } = useI18n()
 const members = ref<Member[]>([])
 const teams = ref<{ teamId: string }[]>([])
@@ -135,6 +136,16 @@ async function runChange(action: ChangeAction, name: string, teamId: string) {
 function roleLabel(r: string) {
   return r === 'viewer' || r === 'deployer' || r === 'owner' ? t(`teamMembers.role.${r}`) : r
 }
+// The same tab can delete a team: stop offering it here.
+watch(
+  () => props.deletedTeam,
+  (gone) => {
+    if (!gone) return
+    teams.value = teams.value.filter((entry) => entry.teamId !== gone)
+    if (team.value === gone) team.value = teams.value[0]?.teamId ?? ''
+    if (loaded.value) void run(reload)
+  }
+)
 watch([team, selected], () => {
   role.value = selected.value?.grants[team.value] ?? 'viewer'
 })

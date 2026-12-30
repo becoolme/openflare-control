@@ -51,8 +51,9 @@ the schema changes without that file changing too.
 ## Lifecycle
 
 1. **Provision.** The owner mints a credential for the extension id with
-   `POST /api/v1/system/extensions/{id}/credentials`. The id does not have to
-   be registered yet. The token is returned once.
+   `POST /api/v1/system/extensions/{id}/credentials`, or in the console under
+   Extensions → **Manage credentials**. The id does not have to be registered
+   yet. The token is returned once.
 2. **Configure (optional).** The owner stores configuration values with
    `PUT /api/v1/system/extensions/{id}/config/{key}`.
 3. **Register.** The extension starts and sends its manifest to
@@ -280,7 +281,7 @@ relist and resume from there.
 | `DELETE /api/v1/system/extensions/{id}/config/{key}?revision=` | Delete a value at the given revision.                                                                         |
 
 Extension credentials do not appear in `/api/v1/api-keys`; the credentials
-route above is their only inventory.
+route above and the extension's page in the console are their only inventory.
 
 ## Console pages
 

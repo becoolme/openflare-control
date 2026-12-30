@@ -481,6 +481,12 @@ describe('translate and useI18n', () => {
 })
 
 const LOCALIZED_SOURCES = [
+  'app/components/ApiKeyScopePicker.vue',
+  'app/components/AppStackSharedValues.vue',
+  'app/components/ExtensionCredentials.vue',
+  'app/components/OneTimeSecret.vue',
+  'app/components/R2S3Tokens.vue',
+  'app/components/TeamsSettings.vue',
   'app/pages/hyperdrive/index.vue',
   'app/pages/hyperdrive/[name].vue',
   'app/pages/notifications.vue',

@@ -176,6 +176,8 @@ async function upload() {
         </UiFormActions>
       </form>
     </section>
+
+    <ExtensionCredentials class="credentials" :extension-id="extensionId" />
   </div>
 </template>
 
@@ -198,6 +200,10 @@ async function upload() {
 
 .panel {
   padding: 18px;
+}
+
+.credentials {
+  margin-top: 20px;
 }
 
 .form {
