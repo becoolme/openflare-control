@@ -771,7 +771,12 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.getByRole('button', { name: 'Back up now' }).click()
     await expect
       .poll(() =>
-        page.getByRole('main').getByText('A backup job is already pending or running').isVisible()
+        page
+          .getByRole('main')
+          .getByText('A backup job is already pending or running. Backups run one at a time.', {
+            exact: true,
+          })
+          .isVisible()
       )
       .toBe(true)
     const { rows } = await h.pool.query('select id, kind, status from plane_backup_jobs')

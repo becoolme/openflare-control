@@ -142,15 +142,11 @@ const sampledLabel = computed(() => {
   const s = stats.value
   if (!s?.sampledAt)
     return s?.sampleIntervalMs
-      ? t('queueDetail.sample.notReportedEvery', {
-          interval: formatSampleInterval(s.sampleIntervalMs),
-        })
+      ? t('queueDetail.sample.notReportedEvery', { interval: formatSampleInterval(s.sampleIntervalMs) })
       : t('queueDetail.sample.live')
   const parts = [t('queueDetail.sample.sampledAt', { time: formatTime(s.sampledAt) })]
   if (s.sampleIntervalMs)
-    parts.push(
-      t('queueDetail.sample.every', { interval: formatSampleInterval(s.sampleIntervalMs) })
-    )
+    parts.push(t('queueDetail.sample.every', { interval: formatSampleInterval(s.sampleIntervalMs) }))
   if (s.nextExpectedSampleAt)
     parts.push(t('queueDetail.sample.nextAt', { time: formatTime(s.nextExpectedSampleAt) }))
   return parts.join(' · ')
@@ -166,10 +162,7 @@ const deleteReferences = computed<ConfirmDeleteReference[] | null>(() => {
       key: `producer:${worker.workerId}`,
       label: worker.name,
       to: workerPath(worker),
-      detail: [
-        t('confirmDelete.referenceProducer'),
-        ...worker.bindings.map((name) => `env.${name}`),
-      ].join(' · '),
+      detail: [t('confirmDelete.referenceProducer'), ...worker.bindings.map((name) => `env.${name}`)].join(' · '),
     })
   }
   for (const worker of consumerWorkers.value) {
@@ -415,7 +408,11 @@ async function checkSendStatus() {
   } catch (e) {
     // Still unknown: keep the op id and the do-not-resend state.
     sendCheckError.value =
-      e instanceof OpOutcomeUnknownError ? e.message : e instanceof Error ? e.message : String(e)
+      e instanceof OpOutcomeUnknownError
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : String(e)
   } finally {
     sendChecking.value = false
   }
@@ -513,14 +510,14 @@ async function queueOperation(
     op = await waitForOp(cell, submitted.opId, waitMs)
   } catch (e) {
     if (e instanceof OpOutcomeUnknownError)
-      throw new Error(t('queueDetail.operationOutcomeUnknown', { op: e.opId }))
+      throw new Error(
+        t('queueDetail.operationOutcomeUnknown', { op: e.opId })
+      )
     throw e
   }
   if (op.status === 'DONE' || op.status === 'PENDING')
     return { status: op.status, result: op.result, opId: submitted.opId }
-  throw new Error(
-    op.error ?? t('queueDetail.operationStatus', { op: submitted.opId, status: op.status })
-  )
+  throw new Error(op.error ?? t('queueDetail.operationStatus', { op: submitted.opId, status: op.status }))
 }
 
 /* ---- HTTP pull consumer config: one block, edits survive refreshes ---- */
@@ -545,9 +542,7 @@ const pullConfigDirty = computed(
       deadLetterQueue.value !== configBaseline.value.deadLetterQueue)
 )
 useDirtyGuard(
-  computed(
-    () => delayDirty.value || retentionDirty.value || pullConfigDirty.value || sendDirty.value
-  )
+  computed(() => delayDirty.value || retentionDirty.value || pullConfigDirty.value || sendDirty.value)
 )
 const dlqName = computed(() => deadLetterQueue.value.trim())
 const dlqError = computed(() => {
@@ -635,7 +630,9 @@ const batchSizeError = computed(() =>
   intInRange(batchSize.value, 1, 100) ? '' : t('queueDetail.error.batchSize')
 )
 const visibilityError = computed(() =>
-  intInRange(visibilitySeconds.value, 1, 43200) ? '' : t('queueDetail.error.visibilityTimeout')
+  intInRange(visibilitySeconds.value, 1, 43200)
+    ? ''
+    : t('queueDetail.error.visibilityTimeout')
 )
 const pullValid = computed(() => !batchSizeError.value && !visibilityError.value)
 const retryDelayError = computed(() =>
@@ -663,7 +660,10 @@ async function pullMessages() {
       batch_size: batchSize.value,
       visibility_timeout_ms: visibilityMs,
     })
-    if (outcome.status === 'PENDING') throw new Error(t('queueDetail.pull.stillPending'))
+    if (outcome.status === 'PENDING')
+      throw new Error(
+        t('queueDetail.pull.stillPending')
+      )
     // Only a navigation to another queue/cell discards the batch: a Refresh
     // or config save during the wait must not lose messages already leased.
     if (!isCurrent(cell, queueId)) return
@@ -711,14 +711,16 @@ async function settle(messages: PulledMessage[], retry: boolean) {
   // keep it so the user can try again; useAction has already toasted.
   const leaseGone =
     outcome === undefined &&
-    (LEASE_GONE.test(action.error.value ?? '') || messages.every((m) => m.expiresAt <= Date.now()))
+    (LEASE_GONE.test(action.error.value ?? '') ||
+      messages.every((m) => m.expiresAt <= Date.now()))
   if (outcome !== undefined || leaseGone)
     pulled.value = pulled.value.filter((m) => !leases.has(m.lease_id))
   void loadStats()
 }
 function clearPulled() {
   pulled.value = []
-  expiredNote.value = t('queueDetail.pull.cleared')
+  expiredNote.value =
+    t('queueDetail.pull.cleared')
 }
 
 /* ---- message body rendering ---- */
@@ -766,30 +768,17 @@ watch(
 
 <template>
   <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
-    <p v-if="loadError" role="alert"
-      >{{ loadError }}
-      <UiButton
-        variant="secondary"
-        size="sm"
-        style="margin-left: 10px"
-        :disabled="refreshing"
-        @click="refresh"
-        >{{ t('common.retry') }}</UiButton
-      >
-      <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p
-    >
+    <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">{{ t('common.retry') }}</UiButton> <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('queueDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="queueDetail.notFoundBody">
-          <template #name
-            ><span class="mono">{{ qname }}</span></template
-          >
+          <template #name><span class="mono">{{ qname }}</span></template>
         </I18nText>
       </p>
-      <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px">{{
-        t('queueDetail.back')
-      }}</NuxtLink>
+      <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px"
+        >{{ t('queueDetail.back') }}</NuxtLink
+      >
     </div>
     <template v-else-if="queue">
       <div class="q-head">
@@ -815,13 +804,9 @@ watch(
         </div>
         <div class="q-acts">
           <UiButton variant="secondary" :disabled="refreshing" @click="refresh"
-            ><UiIcon name="redo" :size="13" />{{
-              refreshing ? t('queueDetail.refreshing') : t('common.refresh')
-            }}</UiButton
+            ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
-          <UiButton variant="primary" @click="showSend = true">{{
-            t('queueDetail.sendMessage')
-          }}</UiButton>
+          <UiButton variant="primary" @click="showSend = true">{{ t('queueDetail.sendMessage') }}</UiButton>
           <UiButton variant="danger" @click="openDelete"
             ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
@@ -831,26 +816,17 @@ watch(
       <div class="q-metrics">
         <UiMetricCard :label="t('queueDetail.metric.backlog')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.backlog == null"
-              class="q-nr"
-              >{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.backlog == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.backlog" /></template
           ><UiMetricFoot
             ><template v-if="stats?.backlogBytes != null"
               ><UiNum :value="stats.backlogBytes" kind="bytes" /></template
-            ><template v-else-if="stats">{{ t('queueDetail.metric.sizeNotReported') }}</template
-            ><template v-else>{{
-              statsLoading ? t('common.loading') : t('common.unavailable')
-            }}</template></UiMetricFoot
+            ><template v-else-if="stats">{{ t('queueDetail.metric.sizeNotReported') }}</template><template v-else>{{ statsLoading ? t('common.loading') : t('common.unavailable') }}</template></UiMetricFoot
           ></UiMetricCard
         >
         <UiMetricCard :label="t('queueDetail.metric.inFlight')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.inFlight == null"
-              class="q-nr"
-              >{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.inFlight == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.inFlight" /></template
           ><UiMetricFoot v-if="stats?.visible != null || stats?.delayed != null"
             ><UiNum :value="stats?.visible" /> {{ t('queueDetail.metric.visible') }} ·
@@ -859,23 +835,15 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.oldestMessage')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.oldestMessageAgeMs == null"
-              class="q-nr"
-              >{{
-                stats.backlog === 0
-                  ? t('queueDetail.metric.queueEmpty')
-                  : t('queueDetail.notReported')
-              }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.oldestMessageAgeMs == null" class="q-nr">{{
+              stats.backlog === 0 ? t('queueDetail.metric.queueEmpty') : t('queueDetail.notReported')
+            }}</span
             ><UiNum v-else :value="stats?.oldestMessageAgeMs" kind="duration" /></template
           ><UiMetricFoot>{{ t('queueDetail.metric.oldestFoot') }}</UiMetricFoot></UiMetricCard
         >
         <UiMetricCard :label="t('queueDetail.metric.deadLetter')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.deadLetterDepth == null"
-              class="q-nr"
-              >{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.deadLetterDepth == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.deadLetterDepth" /></template
           ><UiMetricFoot
             ><NuxtLink v-if="deadLetterTarget" :to="queuePath(deadLetterTarget)" class="q-link"
@@ -885,26 +853,17 @@ watch(
         >
         <UiMetricCard :label="t('queueDetail.metric.acknowledged')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.delivered == null"
-              class="q-nr"
-              >{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.delivered == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.delivered" /></template
-          ><UiMetricFoot>{{
-            statsLoading ? t('common.loading') : sampledLabel
-          }}</UiMetricFoot></UiMetricCard
+          ><UiMetricFoot>{{ statsLoading ? t('common.loading') : sampledLabel }}</UiMetricFoot></UiMetricCard
         >
         <UiMetricCard :label="t('queueDetail.retention.metric')"
           ><template #value
-            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span
-              v-else-if="stats && stats.messageRetentionMs == null"
-              class="q-nr"
-              >{{ t('queueDetail.notReported') }}</span
+            ><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><span v-else-if="stats && stats.messageRetentionMs == null" class="q-nr">{{ t('queueDetail.notReported') }}</span
             ><UiNum v-else :value="stats?.messageRetentionMs" kind="duration" /></template
           ><UiMetricFoot
             >{{ t('queueDetail.retention.configured') }}
-            {{ localizedSecondsHint(configuredRetentionSeconds)
-            }}<template v-if="queue.message_retention_period_seconds == null">
+            {{ localizedSecondsHint(configuredRetentionSeconds) }}<template v-if="queue.message_retention_period_seconds == null">
               ({{ t('queueDetail.retention.default') }})</template
             ><template v-if="effectiveRetentionDiffers">
               · {{ t('queueDetail.retention.effective') }}
@@ -923,9 +882,7 @@ watch(
       />
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"
-          ><span class="t">{{ t('queueDetail.settings') }}</span></div
-        >
+        <div class="ch-h"><span class="t">{{ t('queueDetail.settings') }}</span></div>
         <form class="q-row" style="font-size: 13px" @submit.prevent="saveDelay">
           <span class="muted">{{ t('queueDetail.deliveryDelay') }}</span>
           <template v-if="editing">
@@ -942,8 +899,7 @@ watch(
               :aria-invalid="!delayValid"
             />
             <span class="muted"
-              >{{ t('queueDetail.seconds')
-              }}{{
+              >{{ t('queueDetail.seconds') }}{{
                 delayValid && (delayInput as number) >= 60
                   ? ' · ' + localizedSecondsHint(delayInput as number)
                   : ''
@@ -955,9 +911,7 @@ watch(
               :disabled="action.pending.value || !delayValid"
               >{{ t('common.save') }}</UiButton
             >
-            <UiButton variant="secondary" @click="editing = false">{{
-              t('common.cancel')
-            }}</UiButton>
+            <UiButton variant="secondary" @click="editing = false">{{ t('common.cancel') }}</UiButton>
             <span v-if="!delayValid" class="q-err">{{ t('queueDetail.error.delayRange') }}</span>
           </template>
           <template v-else>
@@ -968,11 +922,7 @@ watch(
         <UiBanner v-if="retentionUnsupported" tone="info" icon="info" style="margin-top: 12px">
           {{ t('queueDetail.retention.unsupported') }}</UiBanner
         >
-        <form
-          class="q-row"
-          style="font-size: 13px; margin-top: 10px"
-          @submit.prevent="saveRetention"
-        >
+        <form class="q-row" style="font-size: 13px; margin-top: 10px" @submit.prevent="saveRetention">
           <span class="muted">{{ t('queueDetail.retention.label') }}</span>
           <template v-if="retentionEditing">
             <input
@@ -988,8 +938,7 @@ watch(
               :aria-invalid="!retentionValid"
             />
             <span class="muted"
-              >{{ t('queueDetail.seconds')
-              }}{{
+              >{{ t('queueDetail.seconds') }}{{
                 retentionValid && (retentionInput as number) >= 60
                   ? ' · ' + localizedSecondsHint(retentionInput as number)
                   : ''
@@ -1001,9 +950,7 @@ watch(
               :disabled="action.pending.value || !retentionValid || retentionUnsupported"
               >{{ t('common.save') }}</UiButton
             >
-            <UiButton variant="secondary" @click="retentionEditing = false">{{
-              t('common.cancel')
-            }}</UiButton>
+            <UiButton variant="secondary" @click="retentionEditing = false">{{ t('common.cancel') }}</UiButton>
             <span v-if="!retentionValid" class="q-err">{{ t('queueDetail.retention.range') }}</span>
           </template>
           <template v-else>
@@ -1028,36 +975,31 @@ watch(
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"
-          ><span class="t">{{ t('queueDetail.producersConsumers') }}</span></div
-        >
+        <div class="ch-h"><span class="t">{{ t('queueDetail.producersConsumers') }}</span></div>
         <div class="q-cols">
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.producers') }}
-              <span v-if="stats" class="muted">· {{ producerWorkers.length }}</span></h3
+              >{{ t('queueDetail.producers') }} <span v-if="stats" class="muted">· {{ producerWorkers.length }}</span></h3
             >
             <UiSkeleton v-if="statsLoading" :lines="2" />
             <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
-            <p v-else-if="!producerWorkers.length" class="muted q-empty">{{
-              t('queueDetail.noProducers')
-            }}</p>
+            <p v-else-if="!producerWorkers.length" class="muted q-empty"
+              >{{ t('queueDetail.noProducers') }}</p
+            >
             <ul v-else class="q-list">
               <li v-for="w in producerWorkers" :key="w.workerId">
                 <NuxtLink :to="workerPath(w, '/bindings')" class="q-link mono">{{
                   w.name
                 }}</NuxtLink>
                 <span class="muted">
-                  · {{ t('queueDetail.binding') }}
-                  <span class="mono">{{ w.bindings.join(', ') }}</span></span
+                  · {{ t('queueDetail.binding') }} <span class="mono">{{ w.bindings.join(', ') }}</span></span
                 >
               </li>
             </ul>
           </div>
           <div>
             <h3 class="q-h3"
-              >{{ t('queueDetail.workerConsumers') }}
-              <span v-if="stats" class="muted">· {{ consumerWorkers.length }}</span></h3
+              >{{ t('queueDetail.workerConsumers') }} <span v-if="stats" class="muted">· {{ consumerWorkers.length }}</span></h3
             >
             <UiSkeleton v-if="statsLoading" :lines="2" />
             <p v-else-if="!stats" class="muted q-empty">{{ t('common.unavailable') }}</p>
@@ -1079,26 +1021,19 @@ watch(
                 ></div
               >
               <dl class="q-dl">
-                <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{
-                  c.maxBatchSize ?? t('queueDetail.default')
-                }}</dd>
-                <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt><dd>{{
+                <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{ c.maxBatchSize ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt
+                ><dd>{{
                   c.maxBatchTimeoutMs != null
                     ? formatDuration(c.maxBatchTimeoutMs)
                     : t('queueDetail.default')
                 }}</dd>
-                <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{
-                  c.maxRetries ?? t('queueDetail.default')
+                <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{ c.maxRetries ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt
+                ><dd>{{
+                  c.retryDelaySeconds != null ? localizedSecondsHint(c.retryDelaySeconds) : t('queueDetail.default')
                 }}</dd>
-                <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt><dd>{{
-                  c.retryDelaySeconds != null
-                    ? localizedSecondsHint(c.retryDelaySeconds)
-                    : t('queueDetail.default')
-                }}</dd>
-                <dt>{{ t('queueDetail.consumer.concurrency') }}</dt><dd>{{
-                  c.maxConcurrency ?? t('queueDetail.default')
-                }}</dd>
-                <dt>{{ t('queueDetail.consumer.dlq') }}</dt><dd
+                <dt>{{ t('queueDetail.consumer.concurrency') }}</dt><dd>{{ c.maxConcurrency ?? t('queueDetail.default') }}</dd>
+                <dt>{{ t('queueDetail.consumer.dlq') }}</dt
+                ><dd
                   ><NuxtLink
                     v-if="queueById(c.deadLetterQueueId)"
                     :to="queuePath(queueById(c.deadLetterQueueId)!)"
@@ -1168,9 +1103,7 @@ watch(
             type="submit"
             :variant="queue.http_pull ? 'secondary' : 'primary'"
             :disabled="action.pending.value || !configValid || pullBlocked"
-            >{{
-              queue.http_pull ? t('queueDetail.pull.saveConsumer') : t('common.enable')
-            }}</UiButton
+            >{{ queue.http_pull ? t('queueDetail.pull.saveConsumer') : t('common.enable') }}</UiButton
           >
           <UiButton
             v-if="queue.http_pull"
@@ -1184,18 +1117,12 @@ watch(
           v-if="!dlqError && dlqName && !dlqExisting"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
-        >
+          >
           <I18nText keypath="queueDetail.pull.dlqMissing">
-            <template #name
-              ><span class="mono">{{ dlqName }}</span></template
-            >
+            <template #name><span class="mono">{{ dlqName }}</span></template>
           </I18nText>
         </p>
-        <p
-          v-else-if="!dlqError && dlqExisting"
-          class="muted"
-          style="margin: 6px 0 0; font-size: 12.5px"
-        >
+        <p v-else-if="!dlqError && dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px">
           <I18nText keypath="queueDetail.pull.dlqMove">
             <template #queue
               ><NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
@@ -1288,9 +1215,9 @@ watch(
                 step="1"
               />
             </UiField>
-            <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)">{{
-              t('queueDetail.pull.ackAll', { count: pulled.length })
-            }}</UiButton>
+            <UiButton size="sm" :disabled="action.pending.value" @click="settle(pulled, false)"
+              >{{ t('queueDetail.pull.ackAll', { count: pulled.length }) }}</UiButton
+            >
             <UiButton
               size="sm"
               :disabled="action.pending.value || !retryValid"
@@ -1306,9 +1233,7 @@ watch(
           >
             <div class="q-row" style="font-size: 12.5px">
               <span class="mono" style="overflow-wrap: anywhere">{{ message.id }}</span>
-              <span class="muted">{{
-                t('queueDetail.pull.attempts', { count: message.attempts })
-              }}</span>
+              <span class="muted">{{ t('queueDetail.pull.attempts', { count: message.attempts }) }}</span>
               <span class="muted">{{ bodyView(message).label }}</span>
               <span
                 class="muted"
@@ -1319,10 +1244,7 @@ watch(
             </div>
             <pre class="mono q-body">{{ bodyView(message).text }}</pre>
             <div class="control-row">
-              <UiButton
-                size="sm"
-                :disabled="action.pending.value"
-                @click="settle([message], false)"
+              <UiButton size="sm" :disabled="action.pending.value" @click="settle([message], false)"
                 >{{ t('queueDetail.pull.acknowledge') }}</UiButton
               >
               <UiButton
@@ -1351,24 +1273,23 @@ watch(
                 class="mono"
               ></textarea>
               <template #hint
-                ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }">{{
-                  formatBytes(sendBytes)
-                }}</span>
-                {{ t('queueDetail.send.limit')
-                }}<template v-if="sendContentType === 'bytes'">
+                ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
+                  >{{ formatBytes(sendBytes) }}</span
+                >
+                {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
                   ·
-                  <template v-if="sendEncoding === 'base64'">{{
-                    t('queueDetail.send.base64Hint')
-                  }}</template><template v-else
+                  <template v-if="sendEncoding === 'base64'"
+                    >{{ t('queueDetail.send.base64Hint') }}</template
+                  ><template v-else
                     ><b>bytes</b> {{ t('queueDetail.send.utf8Hint') }}</template
                   ></template
                 ></template
               >
             </UiField>
             <template v-if="sendUnknownOpId">
-              <p class="q-err" role="status">{{
-                t('queueDetail.send.unknownOutcome', { op: sendUnknownOpId })
-              }}</p>
+              <p class="q-err" role="status"
+                >{{ t('queueDetail.send.unknownOutcome', { op: sendUnknownOpId }) }}</p
+              >
               <p v-if="sendCheckError" class="q-err" role="alert">{{ sendCheckError }}</p>
               <div class="dlg-row">
                 <UiButton
@@ -1376,11 +1297,7 @@ watch(
                   size="sm"
                   :disabled="sendChecking"
                   @click="checkSendStatus"
-                  >{{
-                    sendChecking
-                      ? t('queueDetail.send.checking')
-                      : t('queueDetail.send.checkStatus')
-                  }}</UiButton
+                  >{{ sendChecking ? t('queueDetail.send.checking') : t('queueDetail.send.checkStatus') }}</UiButton
                 >
               </div>
             </template>
@@ -1404,18 +1321,12 @@ watch(
               </UiField>
             </div>
             <div class="dlg-acts">
-              <UiButton variant="secondary" @click="showSend = false">{{
-                t('common.cancel')
-              }}</UiButton>
+              <UiButton variant="secondary" @click="showSend = false">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 type="submit"
                 variant="primary"
                 :disabled="action.pending.value || !canSend || !!sendUnknownOpId"
-                >{{
-                  action.pending.value
-                    ? t('queueDetail.send.publishing')
-                    : t('queueDetail.send.publish')
-                }}</UiButton
+                >{{ action.pending.value ? t('queueDetail.send.publishing') : t('queueDetail.send.publish') }}</UiButton
               >
             </div>
           </form>

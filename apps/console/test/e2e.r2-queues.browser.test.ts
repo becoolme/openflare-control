@@ -1166,7 +1166,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // ---- capability gate: the cell has not reported queueHttpPull → honest 409
     await consumer.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect
-      .poll(() => toast(page, 'Cell does not support HTTP pull consumers').isVisible())
+      .poll(() => toast(page, 'The selected cell does not support this operation').isVisible())
       .toBe(true)
     await expect.poll(() => consumer.textContent()).toContain('disabled')
     expect(

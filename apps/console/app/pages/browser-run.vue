@@ -240,7 +240,9 @@ const restSnippet = `# OpenFlare control-plane binding record
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
           <I18nText keypath="browserRun.subtitle">
-            <template #binding><span class="mono" style="color: var(--t2)">BROWSER</span></template>
+            <template #binding
+              ><span class="mono" style="color: var(--t2)">BROWSER</span></template
+            >
           </I18nText>
         </p>
       </div>
@@ -356,7 +358,8 @@ const restSnippet = `# OpenFlare control-plane binding record
           <tr v-else-if="runsError"
             ><td colspan="5" style="padding: 12px 14px"
               ><UiErrorState :error="runsError" :retry="refreshRuns" /></td
-          ></tr>
+            ></tr
+          >
           <tr v-else-if="browserRuns.length === 0"
             ><td colspan="5" class="muted" style="padding: 16px">{{
               t('browserRun.runs.empty')
@@ -519,7 +522,8 @@ const restSnippet = `# OpenFlare control-plane binding record
           <tr v-else-if="error"
             ><td colspan="5" style="padding: 12px 14px"
               ><UiErrorState :error="error" :retry="refresh" /></td
-          ></tr>
+            ></tr
+          >
           <tr v-else-if="browserWorkers.length === 0"
             ><td colspan="5" class="muted" style="padding: 18px">{{
               t('browserRun.empty')
@@ -589,9 +593,7 @@ const restSnippet = `# OpenFlare control-plane binding record
               <td
                 ><UiBadge :tone="statusTone(row.status)">{{ statusLabel(row.status) }}</UiBadge></td
               >
-              <td class="muted" style="font-size: 12.5px; line-height: 1.45">{{
-                browserRunSupportNote(t, row)
-              }}</td>
+              <td class="muted" style="font-size: 12.5px; line-height: 1.45">{{ browserRunSupportNote(t, row) }}</td>
             </tr>
           </tbody>
         </table>

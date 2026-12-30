@@ -506,7 +506,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.error.generic': '登录失败，请重试。',
   'signIn.error.expired': '登录已过期，请重新登录。',
   'signIn.error.consoleUnreachable': '无法连接控制台，请检查网络连接后重试。',
-  'signIn.passkey.unavailable': '此控制面尚未配置通行密钥。',
+  'signIn.passkey.unavailable':
+    '通行密钥需要在控制面上配置 CONSOLE_PUBLIC_ORIGIN：填写控制台的 https:// 源（开发环境可用 http://localhost）。',
   'signIn.passkey.setup': '此安装未启用通行密钥。请联系管理员。',
   'signIn.passkey.insecure':
     '通行密钥需要安全页面。请通过 https:// 打开控制台，或在开发环境使用 localhost。',
