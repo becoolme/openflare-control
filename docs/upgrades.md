@@ -347,10 +347,10 @@ target tag, registry and configured CLI directory/name when they differ):
 ```sh
 docker run --rm --pull never --user 0:0 --entrypoint node \
   -v /usr/local/bin:/run/openflare-ofctl \
-  -e OPENFLARE_OFCTL_TARGET=v0.21.0 \
+  -e OPENFLARE_OFCTL_TARGET=v0.22.0 \
   -e OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl \
   -e OPENFLARE_OFCTL_DESTINATION=ofctl \
-  ghcr.io/becoolme/openflare-updater:v0.21.0 \
+  ghcr.io/becoolme/openflare-updater:v0.22.0 \
   /app/lib/ofctlRefreshHelper.mjs
 ```
 

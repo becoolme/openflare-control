@@ -354,7 +354,7 @@ test(
     const { model } = renderUpdateProfile(envFile)
     const updater = model.services.updater
     assert.ok(updater, 'update profile must provide the updater service')
-    assert.equal(updater.image, 'ghcr.io/becoolme/openflare-updater:v0.21.0')
+    assert.equal(updater.image, 'ghcr.io/becoolme/openflare-updater:v0.22.0')
     assert.deepEqual(updater.ports ?? [], [], 'the node updater must not publish any port')
     assert.deepEqual(updater.profiles, ['update'])
     assert.equal(updater.healthcheck?.disable, true)
