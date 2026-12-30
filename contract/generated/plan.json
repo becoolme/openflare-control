@@ -1158,6 +1158,36 @@
           "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
         },
         {
+          "id": "auth.passkey.options",
+          "method": "POST",
+          "path": "/api/v1/auth/passkey/options",
+          "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/passkeySignIn.e2e.test.ts"
+          ],
+          "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+        },
+        {
+          "id": "auth.passkey.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/passkey/sign-in",
+          "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/passkeySignIn.e2e.test.ts"
+          ],
+          "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+        },
+        {
           "id": "auth.session.get",
           "method": "GET",
           "path": "/api/v1/auth/session",
@@ -1237,6 +1267,29 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema in admin/authSessions.ts (registered in the OpenAPI registry); src/authSessions.e2e.test.ts covers accepted credentials, wrong passwords, unknown fields and the rate limit."
+        },
+        {
+          "operation": "auth.passkey.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/passkey/sign-in",
+          "io": "body",
+          "fields": [
+            "pendingId",
+            "response.authenticatorAttachment",
+            "response.clientExtensionResults.*",
+            "response.id",
+            "response.rawId",
+            "response.response.authenticatorData",
+            "response.response.clientDataJSON",
+            "response.response.signature",
+            "response.response.userHandle",
+            "response.type"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/passkeySignIn.ts (registered in the OpenAPI registry); src/passkeySignIn.e2e.test.ts answers usernameless challenges with a software authenticator: success, unknown credentials, missing or wrong user handles, no user verification, a foreign origin, disabled users, replayed, swapped and expired challenges, counter regressions and the shared lockout."
         }
       ],
       "responseCoverage": [
@@ -1356,6 +1409,48 @@
             "kind": "status-quo"
           },
           "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.passkey.options",
+          "method": "POST",
+          "path": "/api/v1/auth/passkey/options",
+          "fields": [
+            "expiresAt",
+            "pendingId"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/passkeySignIn.e2e.test.ts asserts the pending id format, the usernameless request options (RP ID, required user verification, no allowCredentials) and the expiry."
+        },
+        {
+          "operation": "auth.passkey.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/passkey/sign-in",
+          "fields": [
+            "enrollmentRequired",
+            "passwordSetupRequired",
+            "principal.kind",
+            "principal.login",
+            "secondFactorMethods[]",
+            "secondFactorRequired",
+            "session.aal",
+            "session.createdAt",
+            "session.current",
+            "session.expiresAt",
+            "session.id",
+            "session.idleExpiresAt",
+            "session.ip",
+            "session.lastSeenAt",
+            "session.userAgent",
+            "token"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/passkeySignIn.e2e.test.ts asserts the verified-session envelope (token, principal, aal 2 session, no pending second factor) for a member and an admin-kind user."
         }
       ],
       "file": "auth-sessions.v1.json"
@@ -23675,6 +23770,36 @@
       "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
     },
     {
+      "id": "auth.passkey.options",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/options",
+      "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/passkeySignIn.e2e.test.ts"
+      ],
+      "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+    },
+    {
+      "id": "auth.passkey.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/sign-in",
+      "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/passkeySignIn.e2e.test.ts"
+      ],
+      "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+    },
+    {
       "id": "auth.session.get",
       "method": "GET",
       "path": "/api/v1/auth/session",
@@ -25624,6 +25749,12 @@
       {
         "surface": "zod-operation-body",
         "operation": "POST /api/v1/auth/mfa/recovery-codes",
+        "path": "response.clientExtensionResults.*",
+        "reason": "record-keyed field requires key-shape fixtures"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "POST /api/v1/auth/passkey/sign-in",
         "path": "response.clientExtensionResults.*",
         "reason": "record-keyed field requires key-shape fixtures"
       },
@@ -159084,6 +159215,3256 @@
       },
       "base": {
         "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.pendingId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "pendingId",
+      "derivedField": {
+        "path": "pendingId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^ofpp_[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.pendingId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "pendingId",
+      "derivedField": {
+        "path": "pendingId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^ofpp_[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.pendingId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "pendingId",
+      "derivedField": {
+        "path": "pendingId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^ofpp_[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.pendingId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "pendingId",
+      "derivedField": {
+        "path": "pendingId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^ofpp_[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.authenticatorAttachment.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.authenticatorAttachment",
+      "derivedField": {
+        "path": "response.authenticatorAttachment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "platform",
+            "cross-platform"
+          ]
+        },
+        "values": [
+          "platform",
+          "cross-platform"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.authenticatorAttachment.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.authenticatorAttachment",
+      "derivedField": {
+        "path": "response.authenticatorAttachment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "platform",
+            "cross-platform"
+          ]
+        },
+        "values": [
+          "platform",
+          "cross-platform"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.authenticatorAttachment.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.authenticatorAttachment",
+      "derivedField": {
+        "path": "response.authenticatorAttachment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "platform",
+            "cross-platform"
+          ]
+        },
+        "values": [
+          "platform",
+          "cross-platform"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.authenticatorAttachment.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.authenticatorAttachment",
+      "derivedField": {
+        "path": "response.authenticatorAttachment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "platform",
+            "cross-platform"
+          ]
+        },
+        "values": [
+          "platform",
+          "cross-platform"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.id.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.id",
+      "derivedField": {
+        "path": "response.id",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.rawId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.rawId",
+      "derivedField": {
+        "path": "response.rawId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1366,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.authenticatorData.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.authenticatorData",
+      "derivedField": {
+        "path": "response.response.authenticatorData",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.clientDataJSON.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.clientDataJSON",
+      "derivedField": {
+        "path": "response.response.clientDataJSON",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 4096,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.signature.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.signature",
+      "derivedField": {
+        "path": "response.response.signature",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 2048,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.response.userHandle.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.response.userHandle",
+      "derivedField": {
+        "path": "response.response.userHandle",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+        }
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.type.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.type",
+      "derivedField": {
+        "path": "response.type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "public-key"
+          ]
+        },
+        "values": [
+          "public-key"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.type.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.type",
+      "derivedField": {
+        "path": "response.type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "public-key"
+          ]
+        },
+        "values": [
+          "public-key"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.type.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.type",
+      "derivedField": {
+        "path": "response.type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "public-key"
+          ]
+        },
+        "values": [
+          "public-key"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_passkey_sign_in.body.response.type.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/passkey/sign-in",
+      "operationPart": "body",
+      "path": "response.type",
+      "derivedField": {
+        "path": "response.type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "public-key"
+          ]
+        },
+        "values": [
+          "public-key"
+        ]
+      },
+      "base": {
+        "pendingId": "ofpp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "authenticatorAttachment": "platform",
+          "id": "valid",
+          "rawId": "valid",
+          "response": {
+            "authenticatorData": "valid",
+            "clientDataJSON": "valid",
+            "signature": "valid",
+            "userHandle": "valid"
+          },
+          "type": "public-key"
+        }
       },
       "input": {
         "kind": "invalid",

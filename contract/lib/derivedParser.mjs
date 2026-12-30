@@ -27,6 +27,7 @@ export function validString(field) {
   if (pattern === '^[A-Za-z0-9._~-]{43,128}$') return 'a'.repeat(43)
   if (pattern === '^ofi_[0-9a-f]{64}$') return `ofi_${'a'.repeat(64)}`
   if (pattern === '^ofr_[0-9a-f]{64}$') return `ofr_${'a'.repeat(64)}`
+  if (pattern === '^ofpp_[0-9a-f]{64}$') return `ofpp_${'a'.repeat(64)}`
   if (pattern.startsWith('^ofpg:')) return 'ofpg:resource'
   if (pattern.includes('[a-z0-9-]{0,62}:')) return 'team-a:worker-a'
   if (pattern === '^[a-z0-9_.]{1,120}(\\.\\*)?$') return 'console.contract_probe'

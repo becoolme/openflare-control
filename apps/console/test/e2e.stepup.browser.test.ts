@@ -89,7 +89,7 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
       await page.getByLabel('Login').fill('admin')
       await page.getByLabel('Password').fill(PASSWORD)
-      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
       await page.waitForURL((url) => url.pathname !== '/sign-in')
       await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' })
       const panel = page.locator('[data-test="security-two-factor"]')

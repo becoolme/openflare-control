@@ -37,6 +37,32 @@
       "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
     },
     {
+      "id": "auth.passkey.options",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/options",
+      "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/passkeySignIn.e2e.test.ts"],
+      "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+    },
+    {
+      "id": "auth.passkey.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/sign-in",
+      "source": "admin/passkeySignIn.ts#registerPasskeySignIn",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/passkeySignIn.e2e.test.ts"],
+      "description": "Passwordless sign-in with a discoverable passkey (usernameless WebAuthn challenge, then an assertion that opens a verified session). Validated by the production zod schemas in admin/passkeySignIn.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres with a software authenticator."
+    },
+    {
       "id": "auth.session.get",
       "method": "GET",
       "path": "/api/v1/auth/session",
@@ -113,6 +139,29 @@
         "kind": "status-quo"
       },
       "evidence": "Production strict zod body schema in admin/authSessions.ts (registered in the OpenAPI registry); src/authSessions.e2e.test.ts covers accepted credentials, wrong passwords, unknown fields and the rate limit."
+    },
+    {
+      "operation": "auth.passkey.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/sign-in",
+      "io": "body",
+      "fields": [
+        "pendingId",
+        "response.authenticatorAttachment",
+        "response.clientExtensionResults.*",
+        "response.id",
+        "response.rawId",
+        "response.response.authenticatorData",
+        "response.response.clientDataJSON",
+        "response.response.signature",
+        "response.response.userHandle",
+        "response.type"
+      ],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/passkeySignIn.ts (registered in the OpenAPI registry); src/passkeySignIn.e2e.test.ts answers usernameless challenges with a software authenticator: success, unknown credentials, missing or wrong user handles, no user verification, a foreign origin, disabled users, replayed, swapped and expired challenges, counter regressions and the shared lockout."
     }
   ],
   "responseCoverage": [
@@ -225,6 +274,45 @@
         "kind": "status-quo"
       },
       "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.passkey.options",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/options",
+      "fields": ["expiresAt", "pendingId"],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeySignIn.e2e.test.ts asserts the pending id format, the usernameless request options (RP ID, required user verification, no allowCredentials) and the expiry."
+    },
+    {
+      "operation": "auth.passkey.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/sign-in",
+      "fields": [
+        "enrollmentRequired",
+        "passwordSetupRequired",
+        "principal.kind",
+        "principal.login",
+        "secondFactorMethods[]",
+        "secondFactorRequired",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeySignIn.e2e.test.ts asserts the verified-session envelope (token, principal, aal 2 session, no pending second factor) for a member and an admin-kind user."
     }
   ]
 }

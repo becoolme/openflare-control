@@ -397,9 +397,47 @@ describe.skipIf(!run)('ui lint crawl', () => {
     }
   }
 
+  /** The signed-out sign-in page, with the passkey sign-in button and then
+   * with an error under it. The autofill offer is turned off so the button
+   * stays up whether or not this plane has a passkey relying party. */
+  async function lintSignIn() {
+    const ctx = await browser.newContext({ viewport: WIDE, colorScheme: 'light' })
+    await ctx.addInitScript(() => {
+      const pkc = (window as unknown as { PublicKeyCredential?: Record<string, unknown> })
+        .PublicKeyCredential
+      if (pkc) pkc.isConditionalMediationAvailable = async () => false
+    })
+    await ctx.route('**/api/v1/auth/passkey/options', (route) =>
+      route.fulfill({
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '30' },
+        body: JSON.stringify({ data: null, error: { code: 'OF_RATE_LIMITED' } }),
+      })
+    )
+    const page = await ctx.newPage()
+    try {
+      await page.goto(url('/sign-in'), { waitUntil: 'domcontentloaded' })
+      const button = page.locator('[data-test="passkey-sign-in"]')
+      await button.waitFor()
+      await settle(page)
+      await lintState(page, '/sign-in')
+      await button.click()
+      await page.getByRole('alert').waitFor()
+      await lintState(page, '/sign-in passkey error')
+    } finally {
+      await ctx.close()
+    }
+  }
+
   it('finds no UI lint violations on any page or dialog', async () => {
     const queue = ['/workers']
     const visited = new Set<string>()
+    try {
+      await lintSignIn()
+      visited.add('/sign-in')
+    } catch (e) {
+      errors.push(`/sign-in: ${String(e).split('\n')[0].slice(0, 160)}`)
+    }
     while (queue.length && visited.size < MAX_PAGES) {
       const path = queue.shift()!
       const key = path.split('#')[0]

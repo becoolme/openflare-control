@@ -560,6 +560,15 @@ export const en = {
   'signIn.passkey.errorCancelled': 'The passkey prompt was cancelled.',
   'signIn.passkey.errorFailed': 'The passkey prompt failed.',
   'signIn.passkey.errorStart': 'Could not start the passkey check.',
+  'signIn.passwordless.button': 'Sign in with a passkey',
+  'signIn.passwordless.or': 'or',
+  'signIn.passwordless.noPasskey':
+    'No passkey was used. If this device has no passkey saved for this console (passkeys added as a second factor are not always saved for sign-in), sign in with your password and second factor.',
+  'signIn.passwordless.rejected':
+    'That passkey was not accepted. Sign in with your password and second factor instead.',
+  'signIn.passwordless.expired': 'The passkey sign-in expired. Try again.',
+  'signIn.passwordless.unavailable':
+    'Passkey sign-in is not available on this control plane. Sign in with your password.',
   'signIn.forgotPassword': 'Forgot your password?',
   'account.email': 'Email',
   'account.displayNameOptional': 'Display name (optional)',

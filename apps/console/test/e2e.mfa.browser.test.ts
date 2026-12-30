@@ -49,7 +49,7 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
     await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
     await page.getByLabel('Login').fill('admin')
     await page.getByLabel('Password').fill(PASSWORD)
-    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect
       .poll(() => page.getByRole('heading', { name: 'Two-factor authentication' }).count(), POLL)
       .toBe(1)
@@ -68,7 +68,7 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
       await page.goto(local + '/sign-in', { waitUntil: 'domcontentloaded' })
       await page.getByLabel('Login').fill('admin')
       await page.getByLabel('Password').fill(PASSWORD)
-      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
       await page.waitForURL((url) => url.pathname !== '/sign-in')
       await page.goto(local + '/settings', { waitUntil: 'domcontentloaded' })
       const panel = page.locator('[data-test="security-two-factor"]')

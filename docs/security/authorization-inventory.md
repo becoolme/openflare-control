@@ -208,6 +208,42 @@ while the principal has no unused ones.
   worthless. A session that is not pending gets
   `409 OF_SECOND_FACTOR_NOT_PENDING`; a wrong code `401
 OF_SECOND_FACTOR_INVALID`.
+- **Passwordless sign-in.** `POST /api/v1/auth/passkey/options` and
+  `POST /api/v1/auth/passkey/sign-in` sign in with a discoverable passkey
+  alone. Like `POST /api/v1/auth/sign-in` they need no credential header and
+  refuse any but the master bearer the console relays the browser address
+  with. Options carry no `allowCredentials` and a random challenge stored in
+  `plane_passkey_sign_in_challenges` for 5 minutes, bound to a pending id
+  (`ofpp_` + 32 random bytes) that only the caller gets; only its SHA-256 is
+  stored, and the console keeps the id in an HttpOnly, SameSite=Strict
+  cookie, never in the page. Issuing options is capped per client address
+  (30 a minute) and by the number of live challenges. The sign-in deletes
+  the challenge (matching both challenge and pending id) before anything
+  else is checked, so it is used once whatever the outcome. The passkey is
+  looked up by credential ID; its user must exist with the same principal
+  kind and be enabled, the returned user handle is required and must equal
+  the principal's HMAC handle, and the assertion goes through the same
+  checks as a second-factor assertion (origin and RP ID from
+  `CONSOLE_PUBLIC_ORIGIN`, user verification, atomic counter update with
+  `sign_count_regression`). The session is bound to the principal's normal
+  credential fingerprint (member credential hash, user session epoch, or for
+  the legacy `admin` the console password), so it ends on the same rotations
+  as any other; an owner/admin user without a usable credential is refused.
+  Success opens an `aal=2` session with a fresh step-up time, exactly what
+  password plus second factor ends with, since a user-verified passkey is
+  possession plus a local PIN or biometric. Failures share the password
+  sign-in limiters (per address, per login and address, per login
+  everywhere: a lock earned on one path holds on the other) and, once the
+  principal is known, the persistent second-factor attempt buckets below.
+  Someone who has learnt a credential ID can therefore spend that login's
+  sign-in budget, as anyone who knows a login can on the password path.
+  Every outcome is audited (`auth.sign_in` / `auth.sign_in_failed` with
+  `method: "passkey"` and a reason; failures are budgeted like password
+  failures); the answer to the client is a uniform
+  `401 OF_PASSKEY_SIGN_IN_FAILED` (or `OF_PASSKEY_SIGN_IN_EXPIRED` for a
+  spent challenge). Passkeys created with `residentKey: "preferred"` on an
+  authenticator that stores no discoverable credential cannot be offered by
+  the browser; those principals keep the password plus second-factor path.
 - **Attempt limits.** Code checks (verify, confirm, remove, regenerate) and
   the enrollment password check share limits kept in Postgres
   (`plane_mfa_attempts`), so they hold across concurrent requests, restarts

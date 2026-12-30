@@ -140,7 +140,7 @@ it.skipIf(!hasApp)(
       // The sign-in page sends a signed-in browser onward: check it signed out.
       const signedOut = await (await browser.newContext()).newPage()
       await signedOut.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
-      await signedOut.getByRole('button', { name: 'Sign in' }).waitFor()
+      await signedOut.getByRole('button', { name: 'Sign in', exact: true }).waitFor()
       await checkThemes(signedOut)
       await signedOut.context().close()
       for (const path of consoleRoutes(kv.namespace.namespaceId)) {

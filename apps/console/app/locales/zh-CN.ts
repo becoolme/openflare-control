@@ -518,6 +518,13 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.passkey.errorCancelled': '通行密钥提示已取消。',
   'signIn.passkey.errorFailed': '通行密钥提示失败。',
   'signIn.passkey.errorStart': '无法开始通行密钥验证。',
+  'signIn.passwordless.button': '使用通行密钥登录',
+  'signIn.passwordless.or': '或',
+  'signIn.passwordless.noPasskey':
+    '未使用通行密钥。如果此设备上没有为此控制台保存的通行密钥（作为第二验证因素添加的通行密钥不一定能用于登录），请使用密码和第二验证因素登录。',
+  'signIn.passwordless.rejected': '该通行密钥未被接受。请改用密码和第二验证因素登录。',
+  'signIn.passwordless.expired': '通行密钥登录已过期，请重试。',
+  'signIn.passwordless.unavailable': '此控制面不支持通行密钥登录，请使用密码登录。',
   'signIn.forgotPassword': '忘记密码？',
   'account.email': '邮箱',
   'account.displayNameOptional': '显示名称（可选）',

@@ -365,7 +365,7 @@ export async function signedInContext(
     await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
     await page.getByLabel('Login').fill(login)
     await page.getByLabel('Password').fill(password)
-    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await page.waitForURL((url) => url.pathname !== '/sign-in')
     await page.close()
   } else {

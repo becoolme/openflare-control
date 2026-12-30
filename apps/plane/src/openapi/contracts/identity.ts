@@ -1,6 +1,7 @@
 import { createApiKeyInput, patchApiKeyInput } from '../../admin/apiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../../admin/audit.js'
 import { signInInput } from '../../admin/authSessions.js'
+import { passkeySignInInput, passkeySignInOptionsInput } from '../../admin/passkeySignIn.js'
 import {
   cliAuthApproveInput,
   cliAuthExchangeInput,
@@ -138,6 +139,55 @@ export const identityContracts: Record<string, OperationContract> = {
             'a second factor first: until it does, the session only reaches the session, ' +
             'second-factor enrollment and sign-out routes (403 OF_ENROLLMENT_REQUIRED otherwise).'
         ),
+    }),
+  },
+  'POST /api/v1/auth/passkey/options': {
+    summary: 'Start a passwordless passkey sign-in',
+    description:
+      'Unauthenticated; the same Authorization rule as `POST /api/v1/auth/sign-in` (403 ' +
+      'OF_SIGN_IN_AUTHORIZATION_REFUSED). Returns WebAuthn request options for a ' +
+      'discoverable passkey: no `allowCredentials`, user verification required, a single-use ' +
+      'challenge valid for 5 minutes and bound to `pendingId`, which only the caller holds ' +
+      '(the console keeps it in an HttpOnly cookie). Only a hash of `pendingId` is stored. ' +
+      'Limited per client address (429 OF_SIGN_IN_RATE_LIMITED). 409 OF_PASSKEYS_UNAVAILABLE ' +
+      'when CONSOLE_PUBLIC_ORIGIN is not configured.',
+    body: passkeySignInOptionsInput,
+    public: true,
+    response: z.looseObject({
+      options: z.looseObject({}).describe('PublicKeyCredentialRequestOptionsJSON'),
+      pendingId: z
+        .string()
+        .describe('`ofpp_` + 64 hex characters; send it back with the assertion.'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/passkey/sign-in': {
+    summary: 'Sign in with a passkey alone',
+    description:
+      'Unauthenticated. Answers the challenge of `POST /api/v1/auth/passkey/options` with an ' +
+      'assertion from a discoverable passkey. The passkey is found by its credential id; the ' +
+      'user handle must be the one it was registered with, the signature must verify against ' +
+      'the configured origin and RP ID with user verification, and the signature counter must ' +
+      'rise (or stay zero). The user must exist, be enabled and still hold a credential a ' +
+      'session can be bound to. The challenge is spent on the first attempt (401 ' +
+      'OF_PASSKEY_SIGN_IN_EXPIRED for a used, expired or foreign one); any other failure is ' +
+      '401 OF_PASSKEY_SIGN_IN_FAILED without saying why. Failures count against the same ' +
+      'limits and lockout as password sign-in and the second-factor attempt buckets (429 ' +
+      'OF_SIGN_IN_RATE_LIMITED). On success the session is verified (aal 2, fresh step-up ' +
+      'time), exactly as after password + second factor; the response has the shape of ' +
+      '`POST /api/v1/auth/sign-in`. Audited as `auth.sign_in` / `auth.sign_in_failed` with ' +
+      '`method: "passkey"`.',
+    body: passkeySignInInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      session: ConsoleSession,
+      secondFactorRequired: z.literal(false),
+      secondFactorMethods: SecondFactorMethods,
+      passwordSetupRequired: z.boolean(),
+      enrollmentRequired: z.literal(false),
     }),
   },
   'POST /api/v1/auth/sign-out': {

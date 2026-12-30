@@ -18,6 +18,11 @@ import {
   registerAuthSessions,
 } from './authSessions.js'
 import { registerMfa } from './mfa.js'
+import {
+  PASSKEY_SIGN_IN_OPTIONS_PATH,
+  PASSKEY_SIGN_IN_PATH,
+  registerPasskeySignIn,
+} from './passkeySignIn.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { isDeployHookTriggerRoute, registerWorkerDeployHook } from './deployHook.js'
@@ -209,6 +214,13 @@ export function createAdminApp(deps: AdminDeps): Hono {
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_REGISTER_PATH) return next()
     // Console sign-in is authenticated by the login + password it carries.
     if (c.req.method === 'POST' && c.req.path === SIGN_IN_PATH) return next()
+    // Passwordless passkey sign-in is authenticated by the assertion it
+    // carries; its options only open a single-use challenge.
+    if (
+      c.req.method === 'POST' &&
+      (c.req.path === PASSKEY_SIGN_IN_OPTIONS_PATH || c.req.path === PASSKEY_SIGN_IN_PATH)
+    )
+      return next()
     // Invitations and password reset links carry their own single-use token.
     if (isPublicRoute(c.req.method, c.req.path)) return next()
     // Deploy-hook secret URLs carry their credential in the path; the
@@ -327,7 +339,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerApiKeys(app, normalizedDeps)
   registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
-  registerAuthSessions(app, normalizedDeps)
+  registerPasskeySignIn(app, normalizedDeps, registerAuthSessions(app, normalizedDeps))
   registerMfa(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)

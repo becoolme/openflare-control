@@ -48,6 +48,9 @@ import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
   LEGACY_BASIC_HEADER,
+  PASSKEY_PENDING_ID,
+  PASSKEY_SIGN_IN_OPTIONS_PATH,
+  PASSKEY_SIGN_IN_PATH,
   SESSION_PATH,
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
@@ -56,12 +59,15 @@ import {
   VERIFY_PATH,
   accountLinkBearerPath,
   canonicalPath,
+  clearPasskeyPendingCookies,
   clearSessionCookies,
   clientIp,
   cookieMode,
   memberPage,
+  passkeyPendingCookie,
   publicAccountRoute,
   publicStatic,
+  readPasskeyPendingId,
   readSessionToken,
   readSmallBody,
   requestIsSecure,
@@ -480,7 +486,22 @@ async function sessionPrincipal(token) {
  *  goes into the cookie and never into the response body. */
 let warnedUntrustedTls = false
 async function signIn(req, res) {
-  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  const mode = signInMode(req, res)
+  if (!mode) return
+  const body = await readSmallBody(req, 8 * 1024)
+  if (!body) return sendSignInTooLarge(res)
+  const relayed = await relaySignIn(req, SIGN_IN_PATH, body)
+  if (!relayed) return sendPlaneUnavailable(res)
+  return finishSignIn(req, res, mode, relayed)
+}
+
+/** The cookie mode a sign-in may use (see `cookieMode`), after the CSRF
+ *  header check; null once a refusal has been sent. */
+function signInMode(req, res) {
+  if (!hasConsoleRequestHeader(req)) {
+    sendCsrfRequired(res)
+    return null
+  }
   const mode = cookieMode(req, trustProxy)
   if (mode === 'secure' && !requestIsSecure(req, trustProxy) && !warnedUntrustedTls) {
     warnedUntrustedTls = true
@@ -488,17 +509,39 @@ async function signIn(req, res) {
       '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
     )
   }
-  if (!mode) return sendInsecureOrigin(res, 'Console sign-in')
-  const body = await readSmallBody(req, 8 * 1024)
-  if (!body) {
-    return sendJson(res, 413, {
+  if (!mode) sendInsecureOrigin(res, 'Console sign-in')
+  return mode
+}
+
+const sendSignInTooLarge = (res, headers = {}) =>
+  sendJson(
+    res,
+    413,
+    {
       data: null,
       error: { code: 'OF_REQUEST_TOO_LARGE', message: 'sign-in request is too large' },
-    })
-  }
+    },
+    headers
+  )
+
+const sendPlaneUnavailable = (res, headers = {}) =>
+  sendJson(
+    res,
+    502,
+    {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    },
+    headers
+  )
+
+/** POST `body` to a plane sign-in route with the admin token and the
+ *  browser's address: `{ upstream, result }`, or null when the plane is
+ *  unreachable. */
+async function relaySignIn(req, path, body) {
   let upstream
   try {
-    upstream = await fetch(planeUrl + SIGN_IN_PATH, {
+    upstream = await fetch(planeUrl + path, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${adminToken}`,
@@ -510,21 +553,26 @@ async function signIn(req, res) {
       redirect: 'manual',
     })
   } catch {
-    return sendJson(res, 502, {
-      data: null,
-      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
-    })
+    return null
   }
   const result = await readBoundedResponseJson(upstream, 64 * 1024, 'sign-in response').catch(
     () => null
   )
+  return { upstream, result }
+}
+
+/** Answer a relayed sign-in: the plane's refusal as is, or the new session
+ *  in the cookie with the token stripped from the body. `cookies` are sent
+ *  with every answer (passwordless sign-in clears its pending cookie). */
+async function finishSignIn(req, res, mode, { upstream, result }, cookies = []) {
+  const always = cookies.length ? { 'set-cookie': cookies } : {}
   if (upstream.status !== 201 || !result?.data?.token) {
     const retryAfter = upstream.headers.get('retry-after')
     return sendJson(
       res,
       upstream.status === 201 ? 502 : upstream.status,
       result ?? { data: null, error: { code: 'OF_SIGN_IN_FAILED', message: 'sign-in failed' } },
-      retryAfter ? { 'retry-after': retryAfter } : {}
+      { ...always, ...(retryAfter ? { 'retry-after': retryAfter } : {}) }
     )
   }
   const { token, principal, session, secondFactorRequired, secondFactorMethods } = result.data
@@ -538,13 +586,18 @@ async function signIn(req, res) {
       '[openflare-console] sign-in did not replace the previous session; the plane did not confirm its revocation'
     )
     await revokeSessionOnPlane(token)
-    return sendJson(res, 502, {
-      data: null,
-      error: {
-        code: 'OF_SIGN_IN_FAILED',
-        message: 'the control plane did not confirm the previous session ended; retry signing in',
+    return sendJson(
+      res,
+      502,
+      {
+        data: null,
+        error: {
+          code: 'OF_SIGN_IN_FAILED',
+          message: 'the control plane did not confirm the previous session ended; retry signing in',
+        },
       },
-    })
+      always
+    )
   }
   const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
   sendJson(
@@ -565,9 +618,97 @@ async function signIn(req, res) {
       'set-cookie': [
         sessionCookie(mode, token, Number.isFinite(maxAge) ? maxAge : 0),
         ...(mode === 'secure' ? clearSessionCookies('local') : []),
+        ...cookies,
       ],
     }
   )
+}
+
+/** POST /api/v1/auth/passkey/options: usernameless WebAuthn options for a
+ *  passwordless sign-in. The plane's pending id goes into a short-lived
+ *  HttpOnly cookie and is stripped from the body. */
+async function passkeySignInOptions(req, res) {
+  const mode = signInMode(req, res)
+  if (!mode) return
+  if (!(await readSmallBody(req, 1024))) return sendSignInTooLarge(res)
+  const relayed = await relaySignIn(req, PASSKEY_SIGN_IN_OPTIONS_PATH, '{}')
+  if (!relayed) return sendPlaneUnavailable(res)
+  const { upstream, result } = relayed
+  const data = result?.data
+  if (upstream.status !== 200 || !PASSKEY_PENDING_ID.test(String(data?.pendingId ?? ''))) {
+    const retryAfter = upstream.headers.get('retry-after')
+    return sendJson(
+      res,
+      upstream.status === 200 ? 502 : upstream.status,
+      result ?? {
+        data: null,
+        error: { code: 'OF_PASSKEY_SIGN_IN_FAILED', message: 'passkey sign-in failed' },
+      },
+      retryAfter ? { 'retry-after': retryAfter } : {}
+    )
+  }
+  const maxAge = (Date.parse(data.expiresAt ?? '') - Date.now()) / 1000
+  sendJson(
+    res,
+    200,
+    { data: { options: data.options, expiresAt: data.expiresAt } },
+    {
+      'set-cookie': [
+        passkeyPendingCookie(mode, data.pendingId, Number.isFinite(maxAge) ? maxAge : 0),
+      ],
+    }
+  )
+}
+
+/** POST /api/v1/auth/passkey/sign-in: the browser's assertion, answered with
+ *  the pending id from the cookie. The challenge is spent whatever the
+ *  outcome, so the pending cookie is cleared on every answer. */
+async function passkeySignIn(req, res) {
+  const mode = signInMode(req, res)
+  if (!mode) return
+  const clear = clearPasskeyPendingCookies(mode)
+  const raw = await readSmallBody(req, 16 * 1024)
+  if (!raw) return sendSignInTooLarge(res, { 'set-cookie': clear })
+  let parsed
+  try {
+    parsed = JSON.parse(String(raw))
+  } catch {
+    parsed = null
+  }
+  const assertion = parsed && typeof parsed === 'object' ? parsed.response : null
+  if (!assertion || typeof assertion !== 'object' || Array.isArray(assertion)) {
+    return sendJson(
+      res,
+      400,
+      {
+        data: null,
+        error: { code: 'OF_INVALID_REQUEST', message: 'send the passkey assertion as `response`' },
+      },
+      { 'set-cookie': clear }
+    )
+  }
+  const pendingId = readPasskeyPendingId(req.headers.cookie, mode)
+  if (!pendingId) {
+    return sendJson(
+      res,
+      401,
+      {
+        data: null,
+        error: {
+          code: 'OF_PASSKEY_SIGN_IN_EXPIRED',
+          message: 'The passkey sign-in expired or was already used; start again',
+        },
+      },
+      { 'set-cookie': clear }
+    )
+  }
+  const relayed = await relaySignIn(
+    req,
+    PASSKEY_SIGN_IN_PATH,
+    JSON.stringify({ pendingId, response: assertion })
+  )
+  if (!relayed) return sendPlaneUnavailable(res, { 'set-cookie': clear })
+  return finishSignIn(req, res, mode, relayed, clear)
 }
 
 /** First-run setup, invitations and password reset links (see
@@ -776,6 +917,8 @@ async function handleSessionRequest(req, res, url) {
   if (
     canonical === SIGN_IN_PATH ||
     canonical === SIGN_OUT_PATH ||
+    canonical === PASSKEY_SIGN_IN_OPTIONS_PATH ||
+    canonical === PASSKEY_SIGN_IN_PATH ||
     ROTATING_PATHS.includes(canonical)
   ) {
     if (method !== 'POST') {
@@ -787,6 +930,8 @@ async function handleSessionRequest(req, res, url) {
       )
     }
     if (ROTATING_PATHS.includes(canonical)) return rotateSession(req, res, canonical)
+    if (canonical === PASSKEY_SIGN_IN_OPTIONS_PATH) return passkeySignInOptions(req, res)
+    if (canonical === PASSKEY_SIGN_IN_PATH) return passkeySignIn(req, res)
     return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
   }
   const mode = cookieMode(req, trustProxy)
@@ -924,9 +1069,13 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
-      canonicalPath(new URL(url, 'http://console.local').pathname)
-    )
+    const authRoute = [
+      SIGN_IN_PATH,
+      SIGN_OUT_PATH,
+      PASSKEY_SIGN_IN_OPTIONS_PATH,
+      PASSKEY_SIGN_IN_PATH,
+      ...ROTATING_PATHS,
+    ].includes(canonicalPath(new URL(url, 'http://console.local').pathname))
     const bearerTarget =
       !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&

@@ -324,6 +324,8 @@ export const FEATURE_CORE_API_ROUTES = [
   'DELETE /api/v1/cli-auth/pending',
   'POST /api/v1/cli-auth/exchange',
   'POST /api/v1/auth/sign-in',
+  'POST /api/v1/auth/passkey/options',
+  'POST /api/v1/auth/passkey/sign-in',
   'POST /api/v1/auth/sign-out',
   'GET /api/v1/auth/session',
   'GET /api/v1/auth/sessions',

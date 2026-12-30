@@ -28,6 +28,16 @@ export const VERIFY_PATH = '/api/v1/auth/verify'
 export const CONFIRM_PATH = '/api/v1/auth/mfa/totp/confirm'
 /** Registering a passkey also answers with a rotated token. */
 export const PASSKEY_REGISTER_PATH = '/api/v1/auth/mfa/passkeys'
+/** Passwordless sign-in with a discoverable passkey: options, then the
+ *  assertion (apps/plane/src/admin/passkeySignIn.ts). */
+export const PASSKEY_SIGN_IN_OPTIONS_PATH = '/api/v1/auth/passkey/options'
+export const PASSKEY_SIGN_IN_PATH = '/api/v1/auth/passkey/sign-in'
+/** The pending passwordless sign-in id the plane binds its challenge to. It
+ *  lives in its own short-lived HttpOnly cookie, never in the page, so a
+ *  script cannot lift a challenge and answer it elsewhere. */
+export const PASSKEY_PENDING_ID = /^ofpp_[0-9a-f]{64}$/
+export const SECURE_PASSKEY_COOKIE = '__Host-of_passkey_signin'
+export const LOCAL_PASSKEY_COOKIE = 'of_passkey_signin'
 /** Paths whose successful answer carries a new session token: the console
  *  swaps the cookie and strips the token from the body. */
 export const ROTATING_PATHS = [VERIFY_PATH, CONFIRM_PATH, PASSKEY_REGISTER_PATH]
@@ -145,6 +155,34 @@ export function clearSessionCookies(mode) {
   const local = `${LOCAL_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`
   return mode === 'secure'
     ? [`${SECURE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure`, local]
+    : [local]
+}
+
+/** The pending passwordless sign-in id for a request in cookie `mode`, or
+ *  null. Same cookie-tossing rules as `readSessionToken`. */
+export function readPasskeyPendingId(cookieHeader, mode) {
+  const cookies = parseCookies(cookieHeader)
+  const names =
+    mode === 'local' ? [SECURE_PASSKEY_COOKIE, LOCAL_PASSKEY_COOKIE] : [SECURE_PASSKEY_COOKIE]
+  for (const name of names) {
+    const value = cookies.get(name)
+    if (value && PASSKEY_PENDING_ID.test(value)) return value
+  }
+  return null
+}
+
+export function passkeyPendingCookie(mode, pendingId, maxAgeSeconds) {
+  const age = Math.max(0, Math.floor(maxAgeSeconds))
+  const base = `; Path=/; Max-Age=${age}; HttpOnly; SameSite=Strict`
+  return mode === 'secure'
+    ? `${SECURE_PASSKEY_COOKIE}=${pendingId}${base}; Secure`
+    : `${LOCAL_PASSKEY_COOKIE}=${pendingId}${base}`
+}
+
+export function clearPasskeyPendingCookies(mode) {
+  const local = `${LOCAL_PASSKEY_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`
+  return mode === 'secure'
+    ? [`${SECURE_PASSKEY_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure`, local]
     : [local]
 }
 
