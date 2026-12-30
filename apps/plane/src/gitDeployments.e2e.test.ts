@@ -2877,8 +2877,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     const adminManagement = await api('GET', '/api/v1/git-deploy/installations')
     expect(adminManagement.status).toBe(200)
 
-    // The ADMIN_FALLBACK transition path was removed in v0.22.0: with no scoped
-    // token configured, the admin bearer is still not a runner credential.
+    // No ADMIN_FALLBACK (removed in v0.22.0): unset scoped token still refuses admin.
     const noScopedToken = await api(
       'POST',
       '/api/internal/git-deploy/jobs/claim',
