@@ -21,7 +21,6 @@ export const DEFAULT_BUILD_USER = '1000:1000'
  * @typedef {object} GitRunnerConfig
  * @property {string} planeUrl
  * @property {string} bearerToken
- * @property {'GIT_RUNNER_TOKEN' | 'PLANE_ADMIN_TOKEN'} bearerTokenName
  * @property {string} runnerId
  * @property {number} pollIntervalMs
  * @property {number} heartbeatIntervalMs
@@ -207,15 +206,12 @@ function validateWorkspaceRoot(value) {
 }
 
 /**
- * Load runner configuration. Secrets are file-first. Credential precedence is
- * exact: `GIT_RUNNER_TOKEN` (the narrow scoped runner credential) always wins
- * when present; `PLANE_ADMIN_TOKEN` is only used when the narrow token is
- * absent, as the documented transitional fallback for planes that do not yet
- * issue scoped runner tokens. Both variables are always resolved so a broken
- * secret file fails closed instead of being silently ignored. When both are
- * present they must differ: the plane enforces the same distinctness rule, and
- * a same-value deployment would indicate the scoped token was never actually
- * split from the admin credential.
+ * Load runner configuration. Secrets are file-first. `GIT_RUNNER_TOKEN` (the
+ * narrow scoped runner credential) is required: the plane no longer accepts
+ * the master admin token on the runner queue (the transitional fallback was
+ * removed in v0.22.0). `PLANE_ADMIN_TOKEN` is still resolved so a runner that
+ * was handed the admin credential under both names fails closed: when both are
+ * present they must differ, mirroring the plane's distinctness rule.
  *
  * @param {Record<string, string | undefined>} [env]
  * @returns {GitRunnerConfig}
@@ -231,14 +227,13 @@ export function loadConfig(env = process.env) {
   if (runnerToken && adminToken && runnerToken === adminToken) {
     throw new Error('GIT_RUNNER_TOKEN and PLANE_ADMIN_TOKEN must differ when both are configured')
   }
-  const bearerToken = runnerToken ?? adminToken
-  const bearerTokenName = runnerToken ? 'GIT_RUNNER_TOKEN' : 'PLANE_ADMIN_TOKEN'
+  const bearerToken = runnerToken
   if (!bearerToken) {
     throw new Error(
-      'GIT_RUNNER_TOKEN_FILE/GIT_RUNNER_TOKEN or PLANE_ADMIN_TOKEN_FILE/PLANE_ADMIN_TOKEN is required'
+      'GIT_RUNNER_TOKEN_FILE/GIT_RUNNER_TOKEN is required; the plane no longer accepts PLANE_ADMIN_TOKEN on the runner queue'
     )
   }
-  if (bearerToken.length < 32) throw new Error(`${bearerTokenName} must be at least 32 characters`)
+  if (bearerToken.length < 32) throw new Error('GIT_RUNNER_TOKEN must be at least 32 characters')
 
   const runnerId = env.GIT_RUNNER_ID
   if (runnerId === undefined || runnerId === '') {
@@ -312,7 +307,6 @@ export function loadConfig(env = process.env) {
   return {
     planeUrl,
     bearerToken,
-    bearerTokenName,
     runnerId,
     pollIntervalMs: integerInRange(
       env.GIT_RUNNER_POLL_INTERVAL_MS,

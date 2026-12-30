@@ -11,15 +11,15 @@ OpenFlare 运行 Workers；本仓库是围绕它们的一切：
   publish/ACK 状态机、存储端口，以及任何存储实现都必须通过的 conformance 测试。
 - **参考控制面**：一个小型 HTTP 服务，带 Postgres 存储、文件系统 bundle 存储和
   deploy/publish 命令行。
-- **Kubernetes 部署层**：面向单个单元（`host` + `provider` + `cell-controller` +
+- **Kubernetes 部署层**：面向单个节点（`host` + `provider` + `cell-controller` +
   `sql`）的 kustomize base、components 和示例 overlay。
 
-控制面从不在租户请求路径上。单元拉取签名快照、按快照提供流量，并在快照过期前持续
+控制面从不在租户请求路径上。节点拉取签名快照、按快照提供流量，并在快照过期前持续
 使用最后一次接受的快照（最长 24 小时）。
 
 ## 快速开始
 
-在单台 Docker 主机上运行整个平台 —— 控制面 **和** 一个真实的 workerd 单元，直接拉取
+在单台 Docker 主机上运行整个平台 —— 控制面 **和** 一个真实的 workerd 节点，直接拉取
 已发布的镜像（无需 Rust 构建、无需拉取 workerd、无需第二个仓库）。发布镜像的 compose
 文件必须从签名发布证据固定哈希的 compose 包中取得，不能直接使用 git 检出里的可变 tag
 默认值（先安装 `cosign`，它是发布证据的外部信任起点）：
@@ -61,7 +61,7 @@ docker compose --project-directory . -f "$compose_file" up -d
 `OPENFLARE_IMAGE_TAG` 把这份 checkout 指向其他 release。之后执行 Compose 命令时都要
 使用相同的 `--project-directory .` 与 `-f "$compose_file"` 参数。
 
-`cell-init` 会以幂等方式创建单元、签发拉取令牌、渲染所有配置并写入共享密钥。栈启动
+`cell-init` 会以幂等方式创建节点、签发拉取令牌、渲染所有配置并写入共享密钥。栈启动
 后，如果希望不逐个修改 `/etc/hosts` 就能访问 Worker 主机名，可以安装本机解析器：
 
 ```sh
@@ -74,7 +74,7 @@ node scripts/all-in-one-local-dns.mjs   # macOS 需要 sudo；只处理 *.worker
 node scripts/hello-all-in-one.mjs
 ```
 
-它会在控制面镜像内创建团队、Worker 和主机名，上传真实 bundle，部署并发布，等待单元
+它会在控制面镜像内创建团队、Worker 和主机名，上传真实 bundle，部署并发布，等待节点
 应用签名快照，然后通过租户入口调用 Worker。最后应看到：
 
 ```
@@ -162,7 +162,7 @@ export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export PLANE_BUNDLE_DIR=/var/lib/openflare/bundles
 pnpm --filter openflare-plane start        # 打印 keyId 和 publicKey
 
-# 2. 从固定的 workerd fork 构建并推送单元镜像（以及可选的 container-agent）
+# 2. 从固定的 workerd fork 构建并推送节点镜像（以及可选的 container-agent）
 OF_REGISTRY=ghcr.io/your-org \
 WORKERD_SHA256=$(node scripts/of-fetch-workerd.mjs --arch linux-x64 | sed -n 's/^WORKERD_SHA256=//p') \
   ./scripts/of-build-images.sh --push --tag openflare-$(date +%Y%m%d)
@@ -173,7 +173,7 @@ OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs deploy/k8s/overlays/exa
 kubectl apply -k deploy/k8s/overlays/example
 ```
 
-示例 overlay 记录了每个占位符：控制面 URL、受信任公钥、单元 ID、泛域名 TLS secret、
+示例 overlay 记录了每个占位符：控制面 URL、受信任公钥、节点 ID、泛域名 TLS secret、
 storage class、S3/Kvrocks 端点以及 `of-secrets` 中的 key。渲染门禁会拒绝残留占位符、
 仅带 tag 的镜像，以及暴露 `:8080` 以外端口的 ingress。
 
@@ -183,10 +183,10 @@ storage class、S3/Kvrocks 端点以及 `of-secrets` 中的 key。渲染门禁�
 
 - **单一受信任运营者**，与 OpenFlare 的 standalone 模式相同。它不是面向敌意多租户的
   边界；每个信任域运行一个控制面，并把它放在私有网络上。
-- 每个单元端点都需要该单元自己的 pull token，并以常量时间比较。凭据由管理 API 按
-  单元签发，只保存其 sha256，因此泄漏的 token 无法读取其他单元或管理 API。
-- 管理 API 需要单独的至少 32 字符的 `PLANE_ADMIN_TOKEN`，绝不会退回到单元 token，
-  因此泄漏的单元凭据无法变成管理凭据。
+- 每个节点端点都需要该节点自己的 pull token，并以常量时间比较。凭据由管理 API 按
+  节点签发，只保存其 sha256，因此泄漏的 token 无法读取其他节点或管理 API。
+- 管理 API 需要单独的至少 32 字符的 `PLANE_ADMIN_TOKEN`，绝不会退回到节点 token，
+  因此泄漏的节点凭据无法变成管理凭据。
 - 浏览器在控制台 `/sign-in` 登录：安装管理员使用 `admin` 和 `CONSOLE_AUTH_PASSWORD`
   （至少 16 字符），成员使用各自账号和个人凭据（在 Settings → Team members 中签发）。
   plane 校验凭据并签发可撤销会话；控制台把会话保存在 HttpOnly、`SameSite=Strict`
@@ -195,7 +195,7 @@ storage class、S3/Kvrocks 端点以及 `of-secrets` 中的 key。渲染门禁�
   立即生效。健康检查是公开的。详见
   [docs/console.md](docs/console.md#sign-in-and-sessions)。
 - 期望状态快照使用 Ed25519 对 canonical JSON v2 签名；密钥由
-  `PLANE_SIGNING_SECRET` 派生，其公钥必须列在每个组件的 `trustedKeys` 中。单元会拒绝
+  `PLANE_SIGNING_SECRET` 派生，其公钥必须列在每个组件的 `trustedKeys` 中。节点会拒绝
   重放、篡改、越权作用域或过期的信封，并 fail closed。
 - secret 从不出现在期望状态文档中，只出现引用。它们使用独立的
   `PLANE_SECRETS_KEY` 以 AES-256-GCM 加密存储；轮换签名密钥不会影响它们。
@@ -213,7 +213,7 @@ storage class、S3/Kvrocks 端点以及 `of-secrets` 中的 key。渲染门禁�
 | `packages/control` | 可移植控制面：wire schema、期望状态构建器、签名器、端口、存储 conformance 套件          |
 | `apps/plane`       | 参考控制面：Hono 服务、Postgres 存储、文件系统 bundle 存储、migrate/seed/maintain CLI   |
 | `apps/console`     | Web 控制台：生成的 Nuxt SPA，以及同源 API 代理（见 [docs/console.md](docs/console.md)） |
-| `deploy/k8s`       | 针对单个单元的 kustomize base、components 和示例 overlay                                |
+| `deploy/k8s`       | 针对单个节点的 kustomize base、components 和示例 overlay                                |
 | `scripts`          | 渲染/不变量检查、镜像构建、workerd 拉取、清理与同步检查                                 |
 | `integrations`     | 轻量 agent 插件清单（远程 MCP 端点和元数据）                                            |
 | `docs`             | 架构、Kubernetes、API、运维、conformance 与迁移说明                                     |

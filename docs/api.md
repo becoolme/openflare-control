@@ -30,9 +30,9 @@ never taken from a request body.
 
 The unauthenticated liveness response also carries ingest queue state and a
 small sanitized authentication diagnostic. `diagnostics.gitRunnerAuth` reports
-whether a scoped git-runner token is configured, whether the deprecated
-`ADMIN_FALLBACK` path is active, the fallback removal version, and an operator
-warning when action is required. It never includes either credential.
+`scopedTokenConfigured`, whether the scoped git-runner token is configured;
+without it every git-runner request is refused. It never includes either
+credential.
 
 ## `GET /desired`
 

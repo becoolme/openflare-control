@@ -71,7 +71,7 @@ interface Fixture {
 maybe('GitHub git-deploy plane foundation', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
-  let legacyRunnerAuthApp: ReturnType<typeof createApp>
+  let noRunnerTokenApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
   let noCompareApp: ReturnType<typeof createApp>
   const githubBinding = createGitHubBindingTestDeps()
@@ -100,7 +100,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       githubWebhookSecret: WEBHOOK_SECRET,
       gitRunnerToken: RUNNER_TOKEN,
     })
-    legacyRunnerAuthApp = createApp({
+    noRunnerTokenApp = createApp({
       ...deps,
       githubWebhookSecret: WEBHOOK_SECRET,
       gitRunnerToken: '',
@@ -2832,7 +2832,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     }
   })
 
-  it('scopes runner and admin bearer credentials with an explicit transition policy', async () => {
+  it('scopes runner and admin bearer credentials with no admin fallback', async () => {
     const missing = await app.request('/api/internal/git-deploy/jobs/claim', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -2877,16 +2877,16 @@ maybe('GitHub git-deploy plane foundation', () => {
     const adminManagement = await api('GET', '/api/v1/git-deploy/installations')
     expect(adminManagement.status).toBe(200)
 
-    // Compatibility is explicit and narrow: with no scoped token configured,
-    // the old admin bearer still works so pre-split runners can transition.
-    const transitional = await api(
+    // No ADMIN_FALLBACK (removed in v0.22.0): unset scoped token still refuses admin.
+    const noScopedToken = await api(
       'POST',
       '/api/internal/git-deploy/jobs/claim',
       { runnerId: 'runner-a' },
-      legacyRunnerAuthApp,
+      noRunnerTokenApp,
       json
     )
-    expect(transitional.status).toBe(200)
+    expect(noScopedToken.status).toBe(401)
+    expect(noScopedToken.body.error.code).toBe('OF_GIT_RUNNER_UNAUTHORIZED')
   })
 
   it('rejects malformed signed push payloads without consuming a delivery id', async () => {

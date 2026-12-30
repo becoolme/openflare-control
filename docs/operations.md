@@ -8,9 +8,8 @@ read/delete worker state under `ingestReaders.logs`, with pending/active
 queue depth, crash count and rejected-overflow count so a stuck, restarting or
 overloaded worker is visible without access to plane internals.
 `diagnostics.gitRunnerAuth` exposes only sanitized git-runner authentication
-state: whether the scoped token is configured, whether the deprecated
-`ADMIN_FALLBACK` path is active, its removal version and an operator warning.
-It never includes either credential. `disk` reports live usage of the root
+state: whether the scoped token is configured (without it every git-runner
+request is refused). It never includes either credential. `disk` reports live usage of the root
 filesystem and the plane data volume (`PLANE_METRICS_DIR`), each with
 total/free/used bytes, `usedRatio` and a `level` (`ok`, `warning` above 85%,
 `critical` above 95%), plus the active thresholds and an overall `status`
@@ -672,16 +671,14 @@ statuses when that integration is enabled.
 - `PLANE_GIT_RUNNER_TOKEN` or `PLANE_GIT_RUNNER_TOKEN_FILE`: plane-side scoped
   runner credential. When set it must be at least 32 characters and distinct
   from `PLANE_ADMIN_TOKEN`; the file form is preferred in compose or systemd
-  secret layouts. Leaving it unset keeps the deprecated `ADMIN_FALLBACK` path
-  alive: the plane accepts the master admin token on git-runner endpoints,
-  warns at startup, and reports the state as `diagnostics.gitRunnerAuth` on
-  `GET /healthz`. `ADMIN_FALLBACK` is scheduled for removal in v0.22.0; after
-  that removal an unset plane credential refuses git-runner authentication
-  entirely.
-- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: the runner's copy of that
-  scoped plane credential. The admin token is only the deprecated transitional
-  fallback for planes that do not yet issue scoped runner tokens; migrate both
-  sides to the scoped token before upgrading to v0.22.0.
+  secret layouts. Leaving it unset refuses git-runner authentication entirely:
+  the master admin token is never accepted on git-runner endpoints (the
+  deprecated `ADMIN_FALLBACK` path was removed in v0.22.0).
+  `diagnostics.gitRunnerAuth.scopedTokenConfigured` on `GET /healthz` reports
+  whether it is set.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: required runner copy of that
+  scoped plane credential. The runner refuses to start without it and never
+  falls back to `PLANE_ADMIN_TOKEN`.
 
 ## Retention
 
