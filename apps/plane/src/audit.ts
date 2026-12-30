@@ -386,6 +386,9 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cli-auth/requests',
   // Issues a WebAuthn challenge; the verification that answers it is audited.
   'POST /api/v1/auth/verify/options',
+  // Issues a usernameless WebAuthn challenge before any principal exists;
+  // the passwordless sign-in that answers it is audited.
+  'POST /api/v1/auth/passkey/options',
 ])
 
 /** Reads that are themselves security-relevant. */

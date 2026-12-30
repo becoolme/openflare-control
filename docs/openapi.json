@@ -2466,6 +2466,267 @@
         "x-mcp": false
       }
     },
+    "/api/v1/auth/passkey/options": {
+      "post": {
+        "operationId": "post_auth_passkey_options",
+        "summary": "Start a passwordless passkey sign-in",
+        "description": "Unauthenticated; the same Authorization rule as `POST /api/v1/auth/sign-in` (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Returns WebAuthn request options for a discoverable passkey: no `allowCredentials`, user verification required, a single-use challenge valid for 5 minutes and bound to `pendingId`, which only the caller holds (the console keeps it in an HttpOnly cookie). Only a hash of `pendingId` is stored. Limited per client address (429 OF_SIGN_IN_RATE_LIMITED). 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "options": {
+                          "type": "object",
+                          "properties": {}
+                        },
+                        "pendingId": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "options",
+                        "pendingId",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/auth/passkey/sign-in": {
+      "post": {
+        "operationId": "post_auth_passkey_sign_in",
+        "summary": "Sign in with a passkey alone",
+        "description": "Unauthenticated. Answers the challenge of `POST /api/v1/auth/passkey/options` with an assertion from a discoverable passkey. The passkey is found by its credential id; the user handle must be the one it was registered with, the signature must verify against the configured origin and RP ID with user verification, and the signature counter must rise (or stay zero). The user must exist, be enabled and still hold a credential a session can be bound to. The challenge is spent on the first attempt (401 OF_PASSKEY_SIGN_IN_EXPIRED for a used, expired or foreign one); any other failure is 401 OF_PASSKEY_SIGN_IN_FAILED without saying why. Failures count against the same limits and lockout as password sign-in and the second-factor attempt buckets (429 OF_SIGN_IN_RATE_LIMITED). On success the session is verified (aal 2, fresh step-up time), exactly as after password + second factor; the response has the shape of `POST /api/v1/auth/sign-in`. Audited as `auth.sign_in` / `auth.sign_in_failed` with `method: \"passkey\"`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pendingId": {
+                    "type": "string",
+                    "pattern": "^ofpp_[0-9a-f]{64}$"
+                  },
+                  "response": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1366,
+                        "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                      },
+                      "rawId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1366,
+                        "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "public-key"
+                      },
+                      "response": {
+                        "type": "object",
+                        "properties": {
+                          "clientDataJSON": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096,
+                            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                          },
+                          "authenticatorData": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096,
+                            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                          },
+                          "signature": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048,
+                            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                          },
+                          "userHandle": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                          }
+                        },
+                        "required": [
+                          "clientDataJSON",
+                          "authenticatorData",
+                          "signature"
+                        ]
+                      },
+                      "authenticatorAttachment": {
+                        "type": "string",
+                        "enum": [
+                          "platform",
+                          "cross-platform"
+                        ]
+                      },
+                      "clientExtensionResults": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "rawId",
+                      "type",
+                      "response"
+                    ]
+                  }
+                },
+                "required": [
+                  "pendingId",
+                  "response"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "principal": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "admin",
+                                "member"
+                              ]
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "login"
+                          ]
+                        },
+                        "session": {
+                          "$ref": "#/components/schemas/ConsoleSession"
+                        },
+                        "secondFactorRequired": {
+                          "type": "boolean",
+                          "const": false
+                        },
+                        "secondFactorMethods": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "passkey",
+                              "totp",
+                              "recovery"
+                            ]
+                          }
+                        },
+                        "passwordSetupRequired": {
+                          "type": "boolean"
+                        },
+                        "enrollmentRequired": {
+                          "type": "boolean",
+                          "const": false
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "principal",
+                        "session",
+                        "secondFactorRequired",
+                        "secondFactorMethods",
+                        "passwordSetupRequired",
+                        "enrollmentRequired"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/auth/password": {
       "post": {
         "operationId": "post_auth_password",

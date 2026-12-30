@@ -4,13 +4,16 @@ import {
   accountLinkBearerPath,
   accountLinkPage,
   canonicalPath,
+  clearPasskeyPendingCookies,
   clearSessionCookies,
   clientIp,
   cookieMode,
   isLoopbackHost,
   memberPage,
   parseCookies,
+  passkeyPendingCookie,
   publicStatic,
+  readPasskeyPendingId,
   readSessionToken,
   safeNext,
   sessionCookie,
@@ -302,5 +305,37 @@ describe('redirect targets', () => {
     expect(signInHref(`/a/../invite/${invite}`)).toBe('/sign-in')
     expect(signInHref(`/a/%2e%2e/reset-password/${invite}?x=1`)).toBe('/sign-in')
     expect(signInLocation('/settings')).toBe('/sign-in?next=%2Fsettings')
+  })
+})
+
+describe('passwordless sign-in pending cookie', () => {
+  const PENDING = 'ofpp_' + 'e'.repeat(64)
+
+  it('reads only a well-formed pending id, with the session cookie tossing rules', () => {
+    expect(readPasskeyPendingId(`of_passkey_signin=${PENDING}`, 'local')).toBe(PENDING)
+    expect(readPasskeyPendingId(`__Host-of_passkey_signin=${PENDING}`, 'local')).toBe(PENDING)
+    // Over HTTPS only the __Host- cookie counts: a plain one may be planted.
+    expect(readPasskeyPendingId(`of_passkey_signin=${PENDING}`, 'secure')).toBeNull()
+    expect(readPasskeyPendingId(`__Host-of_passkey_signin=${PENDING}`, 'secure')).toBe(PENDING)
+    expect(readPasskeyPendingId('of_passkey_signin=ofpp_short', 'local')).toBeNull()
+    expect(readPasskeyPendingId(`of_passkey_signin=${TOKEN}`, 'local')).toBeNull()
+    expect(readPasskeyPendingId(undefined, 'local')).toBeNull()
+  })
+
+  it('sets an HttpOnly, SameSite=Strict cookie that lives as long as the challenge', () => {
+    expect(passkeyPendingCookie('secure', PENDING, 119.6)).toBe(
+      `__Host-of_passkey_signin=${PENDING}; Path=/; Max-Age=119; HttpOnly; SameSite=Strict; Secure`
+    )
+    expect(passkeyPendingCookie('local', PENDING, -5)).toBe(
+      `of_passkey_signin=${PENDING}; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`
+    )
+  })
+
+  it('clears both names over HTTPS and the plain one locally', () => {
+    expect(clearPasskeyPendingCookies('secure')).toHaveLength(2)
+    expect(clearPasskeyPendingCookies('secure')[0]).toMatch(/^__Host-of_passkey_signin=;.*Secure$/)
+    expect(clearPasskeyPendingCookies('local')).toEqual([
+      'of_passkey_signin=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict',
+    ])
   })
 })

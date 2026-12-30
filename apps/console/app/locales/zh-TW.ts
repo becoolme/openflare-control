@@ -518,6 +518,13 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'signIn.passkey.errorCancelled': '通行密鑰提示已取消。',
   'signIn.passkey.errorFailed': '通行密鑰提示失敗。',
   'signIn.passkey.errorStart': '無法開始通行密鑰驗證。',
+  'signIn.passwordless.button': '使用通行密鑰登入',
+  'signIn.passwordless.or': '或',
+  'signIn.passwordless.noPasskey':
+    '未使用通行密鑰。如果此裝置上沒有為此控制台儲存的通行密鑰（作為第二驗證因素新增的通行密鑰不一定能用於登入），請使用密碼和第二驗證因素登入。',
+  'signIn.passwordless.rejected': '該通行密鑰未被接受。請改用密碼和第二驗證因素登入。',
+  'signIn.passwordless.expired': '通行密鑰登入已過期，請重試。',
+  'signIn.passwordless.unavailable': '此控制平面不支援通行密鑰登入，請使用密碼登入。',
   'signIn.forgotPassword': '忘記密碼？',
   'account.email': '電子郵件',
   'account.displayNameOptional': '顯示名稱（可選）',

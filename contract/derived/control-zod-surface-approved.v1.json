@@ -1356,6 +1356,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/auth/passkey/options"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/passkey/sign-in"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/auth/password"
     },
     {
@@ -43936,6 +43944,287 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "session.aal",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "session.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.current",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.idleExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.ip",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.lastSeenAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.userAgent",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/passkey/options",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "pendingId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/passkey/sign-in",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "pendingId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^ofpp_[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "response.authenticatorAttachment",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["platform", "cross-platform"]
+          },
+          "values": ["platform", "cross-platform"]
+        },
+        {
+          "path": "response.clientExtensionResults.*",
+          "type": "unknown",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "response.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1366,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.rawId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1366,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.authenticatorData",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 4096,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.clientDataJSON",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 4096,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.signature",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.userHandle",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["public-key"]
+          },
+          "values": ["public-key"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "enrollmentRequired",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [false]
+          },
+          "values": [false]
+        },
+        {
+          "path": "passwordSetupRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "principal.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["admin", "member"]
+          },
+          "values": ["admin", "member"]
+        },
+        {
+          "path": "principal.login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secondFactorMethods[]",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["passkey", "totp", "recovery"]
+          },
+          "values": ["passkey", "totp", "recovery"]
+        },
+        {
+          "path": "secondFactorRequired",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [false]
+          },
+          "values": [false]
         },
         {
           "path": "session.aal",

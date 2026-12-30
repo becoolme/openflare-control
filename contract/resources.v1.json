@@ -69,6 +69,8 @@
         "DELETE /api/v1/auth/sessions/{id}",
         "GET /api/v1/auth/session",
         "GET /api/v1/auth/sessions",
+        "POST /api/v1/auth/passkey/options",
+        "POST /api/v1/auth/passkey/sign-in",
         "POST /api/v1/auth/sessions/revoke-others",
         "POST /api/v1/auth/sign-in",
         "POST /api/v1/auth/sign-out"

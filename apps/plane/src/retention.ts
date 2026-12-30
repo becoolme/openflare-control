@@ -560,6 +560,9 @@ async function pruneRetentionPass(
   )
   // WebAuthn challenges live five minutes; one never answered is dead.
   await pool.query(`delete from plane_mfa_challenges where expires_at < now() - interval '1 hour'`)
+  await pool.query(
+    `delete from plane_passkey_sign_in_challenges where expires_at < now() - interval '1 hour'`
+  )
   // Attempt counters only matter while a window or lock is open, except the
   // principal-wide strikes, which stay until a successful check or a reset.
   await pool.query(

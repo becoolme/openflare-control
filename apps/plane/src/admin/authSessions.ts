@@ -609,7 +609,7 @@ export function signInLimiterKeys(
 }
 
 /** Process-wide cap on sign-in failure events, like the middleware's. */
-class EventBudget {
+export class EventBudget {
   private windowStart = 0
   private used = 0
   take(now = Date.now()): boolean {
@@ -723,7 +723,7 @@ export async function verifyCredentials(
  * the admin bearer the console uses to relay the client address; a session
  * or member credential here would let a page that holds one mint a fresh
  * token into a JS-readable body. */
-function assertSignInAuthorization(c: Context, deps: AdminDeps): void {
+export function assertSignInAuthorization(c: Context, deps: AdminDeps): void {
   const header = c.req.header('authorization')
   if (header === undefined || header === '') return
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
@@ -745,7 +745,7 @@ export function signInClientIp(c: Context, deps: AdminDeps): string | null {
   return requestIp(c, deps.trustProxy === true)
 }
 
-function rateLimited(c: Context, retryAfter: number): Response {
+export function signInRateLimited(c: Context, retryAfter: number): Response {
   return c.json(
     {
       data: null,
@@ -759,7 +759,15 @@ function rateLimited(c: Context, retryAfter: number): Response {
   )
 }
 
-export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
+/** The sign-in limiters, shared with passwordless passkey sign-in
+ * (admin/passkeySignIn.ts) so a lock earned on one path holds on the other. */
+export interface SignInLimits {
+  limiter: SignInLimiter
+  loginLimiter: SignInLimiter
+  failureEvents: EventBudget
+}
+
+export function registerAuthSessions(app: Hono, deps: AdminDeps): SignInLimits {
   const limiter = new SignInLimiter()
   const loginLimiter = new SignInLimiter({
     maxFailures: 50,
@@ -780,7 +788,7 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
     const limiterKeys = signInLimiterKeys(login, ip)
     const keys = [limiterKeys.pair, ...(limiterKeys.address ? [limiterKeys.address] : [])]
     const wait = Math.max(limiter.retryAfter(keys), loginLimiter.retryAfter([limiterKeys.login]))
-    if (wait > 0) return rateLimited(c, wait)
+    if (wait > 0) return signInRateLimited(c, wait)
 
     const verified = await verifyCredentials(deps, login, body.password)
     const principal = verified?.principal ?? null
@@ -834,7 +842,7 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
           },
         })
       }
-      if (locked) return rateLimited(c, locked)
+      if (locked) return signInRateLimited(c, locked)
       throw new OfControlError(401, 'Invalid login or password', 'OF_SIGN_IN_FAILED')
     }
 
@@ -995,4 +1003,6 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
     })
     return c.json({ data: { revoked: count } })
   })
+
+  return { limiter, loginLimiter, failureEvents }
 }

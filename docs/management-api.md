@@ -518,6 +518,26 @@ verify is `400 OF_PASSKEY_REGISTRATION_FAILED`, and `409` with
 `OF_PASSKEY_LIMIT`, `OF_PASSKEY_ALREADY_REGISTERED` or
 `OF_PASSKEY_NICKNAME_TAKEN` for the limits above.
 
+**Passwordless sign-in.** A principal whose passkey is discoverable can
+sign in with it alone, without a login or password:
+
+| Method | Path                           | Body / response                                                                                                                    |
+| ------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/auth/passkey/options` | `{}`: `{options, pendingId, expiresAt}`: usernameless request options (no `allowCredentials`), valid for 5 minutes                 |
+| POST   | `/api/v1/auth/passkey/sign-in` | `{pendingId, response}`: the same envelope as `POST /api/v1/auth/sign-in`, for an `aal: 2` session (`secondFactorRequired: false`) |
+
+Both need no credential and refuse any `Authorization` header but the master
+bearer (`403 OF_SIGN_IN_AUTHORIZATION_REFUSED`), and both answer
+`409 OF_PASSKEYS_UNAVAILABLE` without `CONSOLE_PUBLIC_ORIGIN`. The challenge
+works once and only with its `pendingId`: a used, expired or foreign one is
+`401 OF_PASSKEY_SIGN_IN_EXPIRED`. Any other refusal (unknown passkey, wrong
+or missing user handle, no user verification, counter regression, disabled
+user) is `401 OF_PASSKEY_SIGN_IN_FAILED`; the reason is only in the audit
+log. Failures count against the password sign-in limits and lockout
+(`429 OF_SIGN_IN_RATE_LIMITED`). A passkey that the authenticator did not
+store as discoverable is never offered by the browser; such a principal signs
+in with its password and the passkey as the second step.
+
 After a password sign-in, `POST /api/v1/auth/sign-in` and
 `GET /api/v1/auth/session` report `secondFactorRequired: true` while the
 session still needs verifying, with `secondFactorMethods` listing what the

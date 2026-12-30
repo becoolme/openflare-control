@@ -244,6 +244,22 @@ address, yours included. When it trips, the plane sends the
 `auth.second_factor.locked` notification: someone has the password, so
 change it (for a member, rotate the member credential).
 
+**Sign in with a passkey** on the sign-in page skips the login, the password
+and the second step: pick a passkey in the browser's prompt (or, where the
+browser offers it, in the login field's autofill) and the console signs you in
+with a fully verified session, the same as password plus second factor. It
+needs `CONSOLE_PUBLIC_ORIGIN` and a passkey the authenticator saved as
+discoverable. Passkeys are added with discoverable storage _preferred_, not
+required, so some security keys keep a passkey that only works as the second
+factor; when the browser finds no passkey for the console, sign in with the
+password and use it there. A disabled account cannot sign in this way. Failed
+passkey sign-ins count against the same limits as wrong passwords: a client
+address that keeps failing gets `429` with `Retry-After`, and one login that
+keeps failing across addresses is locked. The audit log records these
+sign-ins as `auth.sign_in` (and refusals as `auth.sign_in_failed`) with
+`method: passkey` and the passkey's name. Each challenge is good for one
+attempt within five minutes.
+
 Once a member turns on two-factor authentication, the member credential only
 signs in here. API calls with it as a Bearer token get
 `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses

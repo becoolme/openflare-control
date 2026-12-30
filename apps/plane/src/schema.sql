@@ -546,6 +546,19 @@ create index if not exists plane_mfa_challenges_principal
 -- Retention drops unanswered challenges by expiry.
 create index if not exists plane_mfa_challenges_expiry
   on plane_mfa_challenges(expires_at);
+-- Passwordless (usernameless) passkey sign-in challenges
+-- (admin/passkeySignIn.ts). No principal is known when one is issued: each
+-- is bound to the hash of a random pending sign-in id the console keeps in
+-- an HttpOnly cookie, expires after five minutes and is deleted when a
+-- response presents it, so it is used at most once.
+create table if not exists plane_passkey_sign_in_challenges (
+  challenge text primary key,
+  pending_hash text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists plane_passkey_sign_in_challenges_expiry
+  on plane_passkey_sign_in_challenges(expires_at);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
 -- code check is counted here before it is evaluated, so concurrent requests
 -- and other plane instances share one budget. `bucket` is 'addr:<client

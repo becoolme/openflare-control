@@ -141,6 +141,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PUT /api/v1/teams/:teamId/members/:login': authUnavailable,
   'DELETE /api/v1/teams/:teamId/members/:login': authUnavailable,
   'POST /api/v1/auth/sign-in': authUnavailable,
+  'POST /api/v1/auth/passkey/options': authUnavailable,
+  'POST /api/v1/auth/passkey/sign-in': authUnavailable,
   'POST /api/v1/auth/sign-out': authUnavailable,
   'GET /api/v1/auth/session': authUnavailable,
   'GET /api/v1/auth/sessions': authUnavailable,

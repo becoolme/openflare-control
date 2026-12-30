@@ -2492,6 +2492,16 @@
       "stability": "contract"
     },
     {
+      "code": "OF_PASSKEY_SIGN_IN_EXPIRED",
+      "meaning": "The passwordless passkey sign-in challenge expired, was already used or belongs to another sign-in; start again.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_PASSKEY_SIGN_IN_FAILED",
+      "meaning": "Passwordless passkey sign-in failed: the passkey is unknown, does not verify, or its user cannot sign in.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_PASSKEYS_UNAVAILABLE",
       "meaning": "Passkeys are unavailable because the console public origin is not configured.",
       "stability": "contract"

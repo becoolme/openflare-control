@@ -5,8 +5,15 @@
  *  team members use their login and member credential. A login with a second
  *  factor then proves it: a passkey first when it has one and this browser can
  *  use it, otherwise (or on request) an authenticator or recovery code; the
- *  console swaps the password-only session for the verified one. */
-import { computed, onMounted, ref } from 'vue'
+ *  console swaps the password-only session for the verified one.
+ *
+ *  A login with a discoverable passkey can skip all of that: "Sign in with a
+ *  passkey" (or picking the passkey from the login field's autofill, where the
+ *  browser offers conditional mediation) signs in without a login or
+ *  password, straight to a verified session. A passkey added as a second
+ *  factor is not always saved for this (`residentKey: 'preferred'`); the
+ *  password path stays for those. */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import ShellLogo from '~/components/shell/Logo.vue'
@@ -23,6 +30,14 @@ import {
   type PasskeySupport,
   type SecondFactorMethod,
 } from '~/utils/passkeys'
+import {
+  PasswordlessError,
+  PasswordlessSuperseded,
+  cancelPasswordless,
+  conditionalMediationAvailable,
+  passwordlessAborted,
+  passwordlessSignIn,
+} from '~/utils/passwordlessSignIn'
 
 definePageMeta({ layout: false })
 
@@ -46,6 +61,11 @@ const passkeyBlockedText = computed(() =>
   passkeyBlocked.value ? passkeySupportText(passkeyBlocked.value, t) : ''
 )
 const methods = computed(() => orderedMethods(reported.value, !passkeyBlocked.value))
+/** Passwordless sign-in is offered: this browser can use passkeys and the
+ *  plane has not said it cannot. */
+const passwordlessOffered = ref(false)
+/** The login field's autofill offers saved passkeys. */
+const conditional = ref(false)
 
 interface SignInData {
   principal?: ConsolePrincipal
@@ -92,7 +112,135 @@ onMounted(async () => {
     // Offline or plane unreachable: show the form; submitting reports it.
   }
   checking.value = false
+  if (step.value === 'password' && passkeySupport().ok) {
+    passwordlessOffered.value = true
+    conditional.value = await conditionalMediationAvailable()
+    if (conditional.value) startConditional()
+  }
 })
+
+/** Each passwordless run gets a number; a newer one replaces it. */
+let passwordlessRun = 0
+let conditionalRestart: ReturnType<typeof setTimeout> | undefined
+let unmounted = false
+onBeforeUnmount(() => {
+  unmounted = true
+  stopConditional()
+})
+
+function stopConditional() {
+  if (conditionalRestart) clearTimeout(conditionalRestart)
+  conditionalRestart = undefined
+}
+
+/** Offer saved passkeys in the login field's autofill until one is picked,
+ *  asking for a fresh challenge shortly before the current one expires. */
+function startConditional() {
+  if (unmounted || !conditional.value || !passwordlessOffered.value) return
+  if (step.value !== 'password') return
+  void runPasswordless(true)
+}
+
+function restartConditionalAt(expiresAt: string, run: number) {
+  stopConditional()
+  const wait = Date.parse(expiresAt) - Date.now() - 5000
+  if (!Number.isFinite(wait)) return
+  conditionalRestart = setTimeout(
+    () => {
+      if (run !== passwordlessRun) return
+      cancelPasswordless()
+      startConditional()
+    },
+    Math.max(wait, 1000)
+  )
+}
+
+/** The plane or console refused a passwordless sign-in: a sentence, or null
+ *  when passkey sign-in is simply not on offer (the button goes away). */
+function describePasswordless(e: PasswordlessError): string | null {
+  if (e.code === 'OF_PASSKEYS_UNAVAILABLE' || e.status === 404) {
+    passwordlessOffered.value = false
+    conditional.value = false
+    return e.status === 404 ? null : t('signIn.passwordless.unavailable')
+  }
+  if (e.status === 429) return describe(429, e.code, e.retryAfter ?? null)
+  if (e.code === 'OF_PASSKEY_SIGN_IN_EXPIRED') return t('signIn.passwordless.expired')
+  if (e.code === 'OF_PASSKEY_SIGN_IN_FAILED') return t('signIn.passwordless.rejected')
+  return describe(e.status, e.code, e.retryAfter ?? null)
+}
+
+/** One passwordless sign-in: from the button (`conditional` false: the
+ *  browser's own prompt) or from the login field's autofill. */
+async function runPasswordless(fromAutofill: boolean) {
+  const run = ++passwordlessRun
+  stopConditional()
+  if (!fromAutofill) {
+    // The autofill offer holds the browser's one WebAuthn request: end it.
+    cancelPasswordless()
+    pending.value = true
+    error.value = null
+  }
+  let again = fromAutofill
+  let signedIn = false
+  try {
+    const data = await passwordlessSignIn({
+      conditional: fromAutofill,
+      current: () => run === passwordlessRun,
+      onOptions: (expiresAt) => {
+        if (fromAutofill) restartConditionalAt(expiresAt, run)
+      },
+    })
+    again = false
+    signedIn = true
+    password.value = ''
+    if (data.secondFactorRequired) {
+      enterSecondStep(data)
+      return
+    }
+    window.location.assign(landing(data.principal))
+  } catch (e) {
+    if (e instanceof PasswordlessSuperseded || run !== passwordlessRun) {
+      again = false
+      return
+    }
+    if (passwordlessAborted(e)) {
+      // A newer run or the restart timer ended this one; a dismissed button
+      // prompt says so.
+      if (!fromAutofill) error.value = t('signIn.passwordless.noPasskey')
+      return
+    }
+    if (e instanceof PasswordlessError) {
+      const said = describePasswordless(e)
+      // The autofill offer starts on its own: an installation without passkey
+      // sign-in just loses the button, with nothing to apologise for.
+      error.value = fromAutofill && !passwordlessOffered.value ? null : said
+      if (e.status === 429) again = false
+    } else if (e instanceof TypeError) {
+      error.value = t('signIn.error.consoleUnreachable')
+      again = false
+    } else {
+      const name = (e as { name?: string } | null)?.name
+      // NotAllowedError: dismissed, timed out, or no passkey for this site.
+      // From autofill it only means the offer lapsed: offer it again.
+      if (name !== 'NotAllowedError') {
+        error.value = passkeyErrorMessage(e, t)
+        again = false
+      } else if (!fromAutofill) error.value = t('signIn.passwordless.noPasskey')
+    }
+  } finally {
+    if (!fromAutofill && run === passwordlessRun) pending.value = false
+    if (run === passwordlessRun) {
+      // A short pause, so a browser that refuses at once cannot spin.
+      if (again) conditionalRestart = setTimeout(startConditional, 1000)
+      else if (!fromAutofill && !signedIn && step.value === 'password') startConditional()
+    }
+  }
+}
+
+function signInWithPasskey() {
+  if (pending.value || checking.value) return
+  void runPasswordless(false)
+}
 
 function describe(status: number, code: string | undefined, retryAfter: string | null) {
   if (status === 429) {
@@ -117,6 +265,10 @@ function describe(status: number, code: string | undefined, retryAfter: string |
 async function submit() {
   if (pending.value) return
   pending.value = true
+  // The password path replaces any autofill offer still open.
+  passwordlessRun++
+  stopConditional()
+  if (conditional.value) cancelPasswordless()
   error.value = null
   try {
     const res = await fetch('/api/v1/auth/sign-in', {
@@ -143,6 +295,7 @@ async function submit() {
     error.value = t('signIn.error.consoleUnreachable')
   } finally {
     pending.value = false
+    if (step.value === 'password') startConditional()
   }
 }
 
@@ -350,7 +503,7 @@ async function signOutAndReset(): Promise<boolean> {
             v-model="login"
             name="login"
             class="inp"
-            autocomplete="username"
+            :autocomplete="conditional ? 'username webauthn' : 'username'"
             autocapitalize="none"
             spellcheck="false"
             required
@@ -372,6 +525,16 @@ async function signOutAndReset(): Promise<boolean> {
         <UiButton variant="primary" type="submit" :disabled="pending || checking">{{
           pending ? t('signIn.signingIn') : t('signIn.signIn')
         }}</UiButton>
+        <template v-if="passwordlessOffered">
+          <div class="signin-or" aria-hidden="true">{{ t('signIn.passwordless.or') }}</div>
+          <UiButton
+            type="button"
+            data-test="passkey-sign-in"
+            :disabled="pending || checking"
+            @click="signInWithPasskey"
+            >{{ t('signIn.passwordless.button') }}</UiButton
+          >
+        </template>
       </form>
       <p v-if="step === 'password'" class="muted signin-hint">
         {{ t('signIn.adminHint') }}
@@ -434,6 +597,19 @@ async function signOutAndReset(): Promise<boolean> {
 .signin-link:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.signin-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.signin-or::before,
+.signin-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--b1);
 }
 .signin-hint {
   margin: 0;
