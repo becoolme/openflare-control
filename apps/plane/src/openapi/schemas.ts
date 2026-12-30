@@ -877,7 +877,7 @@ export const TrafficAnalyticsSettings = named(
     topPathsEnabled: z.boolean(),
     updatedAt: timestamp,
   }),
-  'Per-project Top Paths opt-in. A missing row means off.'
+  'Per-project Top Paths setting. On unless the project turned it off.'
 )
 
 export const TrafficAnalytics = named(

@@ -57,6 +57,10 @@ export const FEATURE_CORE_API_ROUTES = [
   'PATCH /api/v1/teams/:teamId',
   'DELETE /api/v1/teams/:teamId',
   'GET /api/v1/teams/:teamId/usage',
+  // Worker traffic analytics come from the cell runtime, not Analytics Engine.
+  'GET /api/v1/teams/:teamId/analytics',
+  'GET /api/v1/teams/:teamId/analytics/settings',
+  'PUT /api/v1/teams/:teamId/analytics/settings',
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/limits',
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/dependencies',
   'GET /api/v1/worker-compatibility',

@@ -380,8 +380,8 @@ from a re-run of the installer; an explicitly empty value remains an opt-out.
 | Method | Path                                        | Purpose                                             |
 | ------ | ------------------------------------------- | --------------------------------------------------- |
 | GET    | `/api/v1/teams/{teamId}/analytics`          | time series plus top paths/countries/status/methods |
-| GET    | `/api/v1/teams/{teamId}/analytics/settings` | per-project Top Paths opt-in                        |
-| PUT    | `/api/v1/teams/{teamId}/analytics/settings` | set one project's Top Paths opt-in                  |
+| GET    | `/api/v1/teams/{teamId}/analytics/settings` | Top Paths setting of each project                   |
+| PUT    | `/api/v1/teams/{teamId}/analytics/settings` | turn Top Paths on or off for one project            |
 
 `GET …/analytics` accepts `hostname`, `from`, `to` (epoch milliseconds),
 `granularity` (`minute`, `hour` or `day`) and `top` (1–50, default 10). The
@@ -414,9 +414,12 @@ predates that claim is dropped instead of being attributed to the new owner.
 - Country data comes from the runtime's vendored GeoIP database. Lookup
   failures are reported as `unknown`.
 
-Top Paths is opt-in per project. When a project has no setting row, the path
-dimension is not stored. Turning it off deletes that project's stored path
-rows instead of only hiding them; the PUT response reports the deleted count.
+Top Paths is on by default and set per project, on the Worker's **Analytics**
+page or under **Project settings** in the console. A project with no setting row
+is on; a hostname whose Worker or container belongs to no project never stores
+paths. Turning it off stops storing the path dimension and deletes that
+project's stored path rows instead of only hiding them; the PUT response reports
+the deleted count.
 
 Retention is controlled by `PLANE_TRAFFIC_MINUTE_HOURS` (default 48) and
 `PLANE_TRAFFIC_DAY_DAYS` (default 400), or `0` to keep the data. Minute rows

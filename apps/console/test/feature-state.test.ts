@@ -128,7 +128,8 @@ describe('console feature route ownership', () => {
     expect(consoleRouteFeatureIds('/containers/api/Worker')).toEqual(['workerContainers'])
     expect(consoleRouteFeatureIds('/browser-run')).toEqual(['browserRun'])
     expect(consoleRouteFeatureIds('/observability/analytics')).toEqual(['analytics'])
-    expect(consoleRouteFeatureIds('/workers/api/analytics')).toEqual(['analytics'])
+    // Worker traffic analytics come from the cell itself, not Analytics Engine.
+    expect(consoleRouteFeatureIds('/workers/api/analytics')).toEqual([])
     expect(consoleRouteFeatureIds('/queues/jobs')).toEqual(['queues'])
     expect(consoleRouteFeatureIds('/hyperdrive/db')).toEqual(['hyperdrive'])
     expect(consoleRouteFeatureIds('/workflows/billing')).toEqual(['workflows'])

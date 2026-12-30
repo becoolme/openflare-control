@@ -60953,7 +60953,7 @@
     "/api/v1/teams/{teamId}/analytics/settings": {
       "get": {
         "operationId": "get_teams_by_teamId_analytics_settings",
-        "summary": "List Top Paths opt-in per project",
+        "summary": "List the Top Paths setting of each project",
         "tags": [
           "teams",
           "analytics"
@@ -61027,8 +61027,8 @@
       },
       "put": {
         "operationId": "put_teams_by_teamId_analytics_settings",
-        "summary": "Set the Top Paths opt-in of a project",
-        "description": "Disabling Top Paths deletes the project's stored path rows in the same transaction.",
+        "summary": "Turn Top Paths on or off for a project",
+        "description": "Top Paths is on by default. Disabling it deletes the project's stored path rows in the same transaction.",
         "tags": [
           "teams",
           "analytics"
@@ -80542,7 +80542,7 @@
           "topPathsEnabled",
           "updatedAt"
         ],
-        "description": "Per-project Top Paths opt-in. A missing row means off."
+        "description": "Per-project Top Paths setting. On unless the project turned it off."
       },
       "VectorizeIndex": {
         "type": "object",

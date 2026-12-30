@@ -664,6 +664,8 @@ export const OF_FEATURE_DEFINITIONS = [
     }),
   },
   {
+    // Analytics Engine only. Per-hostname traffic analytics come from the cell's
+    // own collector and need no Analytics Engine, so no feature owns them.
     id: 'analytics',
     stage: 'stable',
     default: true,
@@ -672,15 +674,12 @@ export const OF_FEATURE_DEFINITIONS = [
     requires: { capabilities: { all: ['analyticsEngine'] } },
     owns: owns({
       navItems: ['Analytics'],
-      consoleRoutes: ['/observability/analytics', '/workers/:name/analytics'],
+      consoleRoutes: ['/observability/analytics'],
       apiRoutes: [
         'POST /api/v1/cells/:cellId/analytics/query',
         'GET /api/v1/cells/:cellId/analytics/datasets',
         'GET /api/v1/cells/:cellId/analytics/ops/:opId',
         'GET /api/v1/cells/:cellId/analytics/ops',
-        'GET /api/v1/teams/:teamId/analytics',
-        'GET /api/v1/teams/:teamId/analytics/settings',
-        'PUT /api/v1/teams/:teamId/analytics/settings',
       ],
     }),
   },

@@ -654,16 +654,16 @@ export const platformContracts: Record<string, OperationContract> = {
     response: TrafficAnalytics,
   },
   'GET /api/v1/teams/:teamId/analytics/settings': {
-    summary: 'List Top Paths opt-in per project',
+    summary: 'List the Top Paths setting of each project',
     response: z.looseObject({
       teamId: z.string(),
       projects: z.array(TrafficAnalyticsSettings),
     }),
   },
   'PUT /api/v1/teams/:teamId/analytics/settings': {
-    summary: 'Set the Top Paths opt-in of a project',
+    summary: 'Turn Top Paths on or off for a project',
     description:
-      "Disabling Top Paths deletes the project's stored path rows in the same transaction.",
+      "Top Paths is on by default. Disabling it deletes the project's stored path rows in the same transaction.",
     body: analyticsSettingsInput,
     response: z.looseObject({
       setting: TrafficAnalyticsSettings,

@@ -429,6 +429,14 @@ async function submitDeleteEnv() {
         <p class="muted" style="font-size: 13px; margin: 0 0 12px">
           {{ t('projects.settingsHint', { name: projectName }) }}
         </p>
+        <UiField
+          class="prj-switch"
+          :label="t('worker.analytics.topPaths')"
+          :hint="t('topPaths.hint')"
+          layout="row"
+        >
+          <TopPathsSwitch :team="team" :project="projectName" />
+        </UiField>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <UiButton variant="secondary" @click="openRename('project', projectName)">{{
             t('projects.rename')
@@ -646,3 +654,11 @@ async function submitDeleteEnv() {
     </ConfirmDeleteDialog>
   </div>
 </template>
+
+<style scoped>
+.prj-switch.ui-field--row {
+  /* A lone switch needs no control column; the hint gets the room. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0 0 14px;
+}
+</style>

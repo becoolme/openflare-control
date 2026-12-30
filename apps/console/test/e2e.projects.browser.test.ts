@@ -68,6 +68,32 @@ describe.skipIf(!run)('console browser e2e: project and environment management',
     return page
   }
 
+  it('turns Top Paths off and on again from the Worker analytics and project pages', async () => {
+    const enabled = async () => {
+      const settings = await ok('GET', `/api/v1/teams/${team}/analytics/settings`)
+      const rows = settings.projects as { projectName: string; topPathsEnabled: boolean }[]
+      return rows.find((row) => row.projectName === projectName)?.topPathsEnabled
+    }
+    // On without anyone having touched it.
+    expect(await enabled()).toBe(true)
+    const page = await openPage(`/workers/${workerName}/analytics?team=${team}`)
+    const toggle = page.locator('input[data-top-paths-switch], [data-top-paths-switch] input')
+    await expect.poll(() => toggle.first().isChecked(), T).toBe(true)
+    await toggle.first().click({ force: true })
+    const confirm = page.getByRole('alertdialog')
+    await confirm.waitFor(T)
+    await confirm.getByRole('button', { name: 'Turn off', exact: false }).click()
+    await confirm.waitFor({ state: 'detached', ...T })
+    expect(await enabled()).toBe(false)
+
+    await page.goto(new URL(`/projects/${projectName}?team=${team}`, page.url()).href)
+    await expect.poll(() => toggle.first().isEnabled(), T).toBe(true)
+    expect(await toggle.first().isChecked()).toBe(false)
+    await toggle.first().click({ force: true })
+    await expect.poll(enabled, T).toBe(true)
+    await page.context().close()
+  }, 60_000)
+
   it('renames and deletes projects and environments from the project page', async () => {
     const page = await openPage(`/projects/${projectName}?team=${team}`)
     await page.locator('[data-project-settings]').waitFor(T)
