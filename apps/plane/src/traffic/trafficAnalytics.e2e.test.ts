@@ -379,6 +379,101 @@ maybe('traffic analytics e2e', () => {
     expect(stillOff.rows[0].n).toBe(0)
   })
 
+  /** A pool whose next client runs `hook` around every query. */
+  function hookedPool(hook: (text: string, run: () => Promise<unknown>) => Promise<unknown>): Pool {
+    return {
+      connect: async () => {
+        const client = await pool.connect()
+        return {
+          query: (text: string, values?: unknown[]) =>
+            hook(text, () => client.query(text, values as never[])),
+          release: (destroy?: boolean) => client.release(destroy),
+        }
+      },
+    } as unknown as Pool
+  }
+
+  async function storedPaths(): Promise<number> {
+    const { rows } = await pool.query(
+      `select (select count(*) from plane_traffic_path_minute where hostname=$1)
+            + (select count(*) from plane_traffic_path_day where hostname=$1) as n`,
+      [hostname]
+    )
+    return Number(rows[0].n)
+  }
+
+  const setTopPaths = (topPathsEnabled: boolean) =>
+    call('PUT', `/api/v1/teams/${team}/analytics/settings`, {
+      projectId: project,
+      topPathsEnabled,
+    })
+
+  it('keeps no paths when Top Paths is turned off while a report is being stored', async () => {
+    const start = minute(-20 * 60_000)
+    const report = {
+      schemaVersion: 1 as const,
+      cellId: cell,
+      generatedAtMs: Date.now(),
+      windows: [0, 1, 2].map((i) => windowSnapshot(start + i * 60_000)),
+    }
+
+    // Between two batches: the later batch must see the new setting.
+    expect((await setTopPaths(true)).status).toBe(200)
+    let begins = 0
+    const between = await ingestTraffic(
+      hookedPool(async (text, run) => {
+        if (text === 'begin' && ++begins === 2) expect((await setTopPaths(false)).status).toBe(200)
+        return run()
+      }),
+      cell,
+      report,
+      { batchSize: 1 }
+    )
+    expect(between).toMatchObject({ windows: 3, pathsStored: 2 })
+    expect(await storedPaths()).toBe(0)
+
+    // Inside a batch: turning off waits for the batch, then deletes its rows.
+    expect((await setTopPaths(true)).status).toBe(200)
+    let turningOff: Promise<Snapshot> | undefined
+    await ingestTraffic(
+      hookedPool(async (text, run) => {
+        const result = await run()
+        if (!turningOff && text.includes('insert into plane_traffic_path_minute')) {
+          turningOff = setTopPaths(false)
+          await new Promise((resolve) => setTimeout(resolve, 200))
+        }
+        return result
+      }),
+      cell,
+      { ...report, windows: report.windows.slice(0, 1) }
+    )
+    expect((await turningOff)?.status).toBe(200)
+    expect(await storedPaths()).toBe(0)
+  })
+
+  it('keeps no paths when Top Paths is turned off while a day is rolled up', async () => {
+    expect((await setTopPaths(true)).status).toBe(200)
+    const start = minute(-20 * 60_000)
+    expect((await ingest([windowSnapshot(start)])).status).toBe(200)
+    expect(await storedPaths()).toBeGreaterThan(0)
+    let turningOff: Promise<Snapshot> | undefined
+    await rollupTrafficDay(
+      hookedPool(async (text, run) => {
+        const result = await run()
+        if (!turningOff && text.includes('insert into plane_traffic_path_day')) {
+          turningOff = setTopPaths(false)
+          await new Promise((resolve) => setTimeout(resolve, 200))
+        }
+        return result
+      }),
+      new Date(start + 86_400_000)
+    )
+    expect((await turningOff)?.status).toBe(200)
+    expect(await storedPaths()).toBe(0)
+    expect((await setTopPaths(true)).status).toBe(200)
+    await pool.query('delete from plane_traffic_day where hostname=$1', [hostname])
+  })
+
   it('stores no paths for a hostname outside any project', async () => {
     const before = await pool.query('select environment_id from plane_workers where id=$1', [
       workerId,

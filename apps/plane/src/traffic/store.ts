@@ -120,6 +120,24 @@ async function hostSettings(
   )
 }
 
+/** Hold these hosts' projects until the caller's transaction ends. Turning Top
+ * Paths off takes the conflicting lock before it deletes, so a path writer
+ * either commits first and has its rows deleted, or starts after and must read
+ * the setting (or the now empty minutes) in a later statement. */
+async function lockPathProjects(client: PoolClient, hostnames: string[]): Promise<void> {
+  await client.query(
+    `select project_id from plane_projects
+      where project_id in (
+        select e.project_id
+          from plane_hostnames h
+          ${sqlFragment(HOST_OWNER_JOINS)}
+         where h.hostname = any($1::text[]))
+      order by project_id
+        for key share`,
+    [hostnames]
+  )
+}
+
 /** Hostnames currently attached to a team (worker or standalone container). */
 export async function teamHostnames(
   client: Pool | PoolClient,
@@ -269,10 +287,7 @@ export async function ingestTraffic(
     await client.query('begin read only')
     await setTransactionTimeouts()
     const distinctHosts = [...new Set(report.windows.map((window) => window.hostname))]
-    const [settings, ownerCells] = await Promise.all([
-      hostSettings(client, distinctHosts),
-      hostOwnerCells(client, distinctHosts),
-    ])
+    const ownerCells = await hostOwnerCells(client, distinctHosts)
     await client.query('commit')
     // Drop — never store — windows whose hostname the authenticated cell
     // does not own. Reads aggregate by hostname alone, so writing a
@@ -289,6 +304,9 @@ export async function ingestTraffic(
       const rollupMarkers = new Map<string, { hostname: string; day: string; claimId: string }>()
       await client.query('begin')
       await setTransactionTimeouts()
+      const batchHosts = [...new Set(batch.map((window) => window.hostname))]
+      await lockPathProjects(client, batchHosts)
+      const settings = await hostSettings(client, batchHosts)
       for (const window of batch) {
         const setting = settings.get(window.hostname)
         const oldestAcceptedMs = utcDayStart(now()) - DAY_MS
@@ -565,9 +583,11 @@ export async function rollupTrafficDay(
     let paths = 0
     let countries = 0
     for (let offset = 0; offset < hosts.length; offset += batchSize) {
+      const batch = hosts.slice(offset, offset + batchSize)
       await client.query('begin')
       try {
-        for (const row of hosts.slice(offset, offset + batchSize)) {
+        await lockPathProjects(client, [...new Set(batch.map((row) => row.hostname))])
+        for (const row of batch) {
           const day = row.day
           const startMs = Date.parse(`${day}T00:00:00.000Z`)
           const start = new Date(startMs)
@@ -1237,8 +1257,9 @@ export async function setTrafficSetting(
   const client = await pool.connect()
   try {
     await client.query('begin')
+    // Waits for path writers already running for this project; see lockPathProjects.
     const project = await client.query(
-      'select name from plane_projects where project_id=$1 and team_id=$2',
+      'select name from plane_projects where project_id=$1 and team_id=$2 for update',
       [projectId, teamId]
     )
     if (project.rowCount === 0) {

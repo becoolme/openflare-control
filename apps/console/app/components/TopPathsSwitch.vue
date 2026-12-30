@@ -52,8 +52,9 @@ watch(
 
 function onToggle(next: boolean) {
   on.value = next
-  if (next) void save(true)
-  else confirmOpen.value = true
+  if (next) return void save(true)
+  action.error.value = null
+  confirmOpen.value = true
 }
 
 async function cancel() {
