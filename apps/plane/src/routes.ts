@@ -434,10 +434,7 @@ export function createApp(deps: AppDeps): Hono {
         criticalRatio,
       }),
       diagnostics: {
-        gitRunnerAuth: gitRunnerAuthDiagnostics({
-          adminToken: deps.adminToken,
-          gitRunnerToken,
-        }),
+        gitRunnerAuth: gitRunnerAuthDiagnostics({ gitRunnerToken }),
       },
     })
   })

@@ -39,7 +39,6 @@ export function testConfig(overrides = {}) {
   return /** @type {import('../lib/config.mjs').GitRunnerConfig} */ ({
     planeUrl: 'http://plane.test',
     bearerToken: testToken,
-    bearerTokenName: 'GIT_RUNNER_TOKEN',
     runnerId: 'runner-test',
     pollIntervalMs: 100,
     heartbeatIntervalMs: 1000,
