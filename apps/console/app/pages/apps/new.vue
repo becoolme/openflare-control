@@ -4,6 +4,7 @@ import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
+import { containerTemplateDescription } from '~/utils/serverCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { createRowKeyer } from '~/utils/rowKeys'
@@ -1010,9 +1011,14 @@ async function focusFirstInvalid() {
         @busy-change="uploadBusy = $event"
         @packed-context-change="uploadPackedContext = $event"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
-        tr('appsNew.checkingBuildAvailability')
-      }}</p>
+      <p
+        v-else-if="!buildsKnown"
+        class="csf-hint"
+        role="status"
+        aria-busy="true"
+        data-upload-checking
+        >{{ tr('appsNew.checkingBuildAvailability') }}</p
+      >
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
         <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
           <p class="muted" style="margin: 0; font-size: 12.5px">
@@ -1070,9 +1076,14 @@ async function focusFirstInvalid() {
         :team-id="team"
         @busy-change="gitImportBusy = $event"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-git-build-checking>{{
-        tr('appsNew.checkingBuildAvailability')
-      }}</p>
+      <p
+        v-else-if="!buildsKnown"
+        class="csf-hint"
+        role="status"
+        aria-busy="true"
+        data-git-build-checking
+        >{{ tr('appsNew.checkingBuildAvailability') }}</p
+      >
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
         <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
           <p class="muted" style="margin: 0; font-size: 12.5px">
@@ -1083,7 +1094,9 @@ async function focusFirstInvalid() {
           </p>
           <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
             {{ tr('common.operatorEnableCommand') }}
-            <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
+            <span class="mono" data-enable-builds-command
+              >install.sh --reconfigure --enable-builds</span
+            >
           </p>
         </OperatorSetup>
       </UiBanner>
@@ -1178,9 +1191,14 @@ async function focusFirstInvalid() {
         <p v-if="buildSettingsErrorMessage" class="csf-hint">
           {{ tr('appsNew.uploadsClosedUntilKnown') }}
         </p>
-        <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
-          tr('appsNew.checkingBuildAvailability')
-        }}</p>
+        <p
+          v-else-if="!buildsKnown"
+          class="csf-hint"
+          role="status"
+          aria-busy="true"
+          data-upload-checking
+          >{{ tr('appsNew.checkingBuildAvailability') }}</p
+        >
         <div v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
           <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
             <p class="muted" style="margin: 0; font-size: 12.5px">
@@ -1276,7 +1294,9 @@ async function focusFirstInvalid() {
         class="nc-secrets"
         :data-generated-service="group.service || undefined"
       >
-        <strong v-if="group.service">{{ tr('apps.catalog.stack.generatedFor', { service: group.service }) }}</strong>
+        <strong v-if="group.service">{{
+          tr('apps.catalog.stack.generatedFor', { service: group.service })
+        }}</strong>
         <div v-for="sec in group.secrets" :key="sec.name" class="nc-secret" data-generated-secret>
           <span class="muted mono">{{ sec.name }}</span>
           <span class="mono">{{ sec.value }}</span>
@@ -1361,11 +1381,7 @@ async function focusFirstInvalid() {
           tr('appsNew.modeCustom')
         }}</UiSegment>
       </UiSegmented>
-      <UiSkeleton
-        v-else-if="templatesPending || appCatalogPending"
-        width="260px"
-        height="32px"
-      />
+      <UiSkeleton v-else-if="templatesPending || appCatalogPending" width="260px" height="32px" />
       <section class="card csf-sec">
         <div class="ch-h"
           ><span class="t">{{ tr('appsNew.basics') }}</span></div
@@ -1387,10 +1403,7 @@ async function focusFirstInvalid() {
               data-validate="custom-name"
             />
           </UiField>
-          <UiField
-            :label="tr('common.team')"
-            :error="teams.length ? '' : (teamsError ?? '')"
-          >
+          <UiField :label="tr('common.team')" :error="teams.length ? '' : (teamsError ?? '')">
             <UiSelect v-model="team">
               <option v-if="!teams.length && team" :value="team">{{ team }}</option>
               <option v-else-if="teamsPending && !teams.length" value="" disabled>{{
@@ -1519,7 +1532,9 @@ async function focusFirstInvalid() {
               @click="pickTemplate(t)"
             >
               <span style="font-weight: 600">{{ t.name }}</span>
-              <span class="muted" style="font-size: 12.5px">{{ t.description }}</span>
+              <span class="muted" style="font-size: 12.5px">{{
+                containerTemplateDescription(tr, t)
+              }}</span>
               <span class="dim mono" style="font-size: 11.5px">{{
                 tr('appsNew.templateCardMeta', { license: t.license, port: t.port.containerPort })
               }}</span>
@@ -1531,9 +1546,8 @@ async function focusFirstInvalid() {
           <p
             v-else-if="!templatesPending && !templatesErrorMessage && activeCell && team"
             class="csf-hint"
-            >{{
-            tr('appsNew.noOfficialTemplates')
-          }}</p>
+            >{{ tr('appsNew.noOfficialTemplates') }}</p
+          >
         </section>
         <section v-if="selectedTemplate" class="card csf-sec">
           <div class="ch-h"
@@ -1574,11 +1588,9 @@ async function focusFirstInvalid() {
             </UiField>
             <UiField class="nc-f-version" :label="tr('common.version')">
               <UiSelect v-model="tdraft.major">
-                <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major"
-                  >{{
-                    v.default ? tr('appsNew.versionDefault', { version: v.major }) : v.major
-                  }}</option
-                >
+                <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major">{{
+                  v.default ? tr('appsNew.versionDefault', { version: v.major }) : v.major
+                }}</option>
               </UiSelect>
             </UiField>
           </div>
@@ -1915,9 +1927,8 @@ async function focusFirstInvalid() {
                   >
                     <option value="template">{{ tr('appsNew.templateDefault') }}</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id"
-                      >{{ preset.label }} · {{
-                        formatBytes(preset.instance.memoryMib * 1024 * 1024)
-                      }}</option
+                      >{{ preset.label }} ·
+                      {{ formatBytes(preset.instance.memoryMib * 1024 * 1024) }}</option
                     >
                   </UiSelect>
                   <template v-if="catalogStack" #hint
@@ -1972,7 +1983,12 @@ async function focusFirstInvalid() {
                               '—',
                           })
                         "
-                        :error="shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
+                        :error="
+                          shown(
+                            catalogDomainError(request.draftKey),
+                            `catalog-domain-${catalogDomId(request.draftKey)}`
+                          )
+                        "
                       >
                         <input
                           :id="`catalog-domain-${catalogDomId(request.draftKey)}`"
@@ -2036,7 +2052,12 @@ async function focusFirstInvalid() {
                             port: group.portsByName.get(request.portName)?.containerPort ?? '—',
                           })
                         "
-                        :error="shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
+                        :error="
+                          shown(
+                            catalogDomainError(request.draftKey),
+                            `catalog-domain-${catalogDomId(request.draftKey)}`
+                          )
+                        "
                       >
                         <input
                           :id="`catalog-domain-${catalogDomId(request.draftKey)}`"
@@ -2079,7 +2100,12 @@ async function focusFirstInvalid() {
                     <UiField
                       class="nc-f-catalog-size"
                       :label="tr('appsNew.sizeGb')"
-                      :error="shown(catalogVolumeError(group, volume.name), `catalog-volume-${catalogDomId(group.key, volume.name)}`)"
+                      :error="
+                        shown(
+                          catalogVolumeError(group, volume.name),
+                          `catalog-volume-${catalogDomId(group.key, volume.name)}`
+                        )
+                      "
                     >
                       <input
                         :id="`catalog-volume-${catalogDomId(group.key, volume.name)}`"
@@ -2112,30 +2138,36 @@ async function focusFirstInvalid() {
                     :data-catalog-setting="setting.key"
                   >
                     <UiField
-                      :error="shown(catalogSettingError(group, setting.key), `catalog-setting-${catalogDomId(group.key, setting.key)}`)"
+                      :error="
+                        shown(
+                          catalogSettingError(group, setting.key),
+                          `catalog-setting-${catalogDomId(group.key, setting.key)}`
+                        )
+                      "
                     >
                       <template #label
                         ><span class="nc-setting-label"
                           ><span class="mono nc-setting-key">{{ setting.key }}</span>
-                        <UiBadge v-if="setting.sensitive" tone="warn">{{
-                          tr('appsNew.secretBadge')
-                        }}</UiBadge>
-                        <UiBadge v-if="setting.generated" tone="info">{{
-                          tr('appsNew.generatedBadge')
-                        }}</UiBadge>
-                        <UiBadge v-if="!setting.editable" tone="neu">{{
-                          tr('appsNew.automaticBadge')
-                        }}</UiBadge>
-                        <UiBadge
-                          v-if="setting.inputPlaceholder"
-                          :tone="setting.required ? 'warn' : 'neu'"
-                          >{{
-                            setting.required
-                              ? tr('appsNew.requiredBadge')
-                              : tr('appsNew.blankDefaultBadge')
-                          }}</UiBadge
-                        ></span
-                      ></template>
+                          <UiBadge v-if="setting.sensitive" tone="warn">{{
+                            tr('appsNew.secretBadge')
+                          }}</UiBadge>
+                          <UiBadge v-if="setting.generated" tone="info">{{
+                            tr('appsNew.generatedBadge')
+                          }}</UiBadge>
+                          <UiBadge v-if="!setting.editable" tone="neu">{{
+                            tr('appsNew.automaticBadge')
+                          }}</UiBadge>
+                          <UiBadge
+                            v-if="setting.inputPlaceholder"
+                            :tone="setting.required ? 'warn' : 'neu'"
+                            >{{
+                              setting.required
+                                ? tr('appsNew.requiredBadge')
+                                : tr('appsNew.blankDefaultBadge')
+                            }}</UiBadge
+                          ></span
+                        ></template
+                      >
                       <input
                         :id="`catalog-setting-${catalogDomId(group.key, setting.key)}`"
                         v-model="group.values[setting.key]"
@@ -2398,9 +2430,15 @@ async function focusFirstInvalid() {
       <UiFormActions>
         <template v-if="serverError || !activeCell || !team" #start>
           <p v-if="serverError" role="alert" class="ui-form-error">{{ serverError }}</p>
-          <span v-if="!activeCell || !team" id="app-create-disabled-reason" class="muted" role="status">{{
-            scopeResolving ? tr('appsNew.resolvingCellTeam') : tr('appsNew.selectCellTeamFirst')
-          }}</span>
+          <span
+            v-if="!activeCell || !team"
+            id="app-create-disabled-reason"
+            class="muted"
+            role="status"
+            >{{
+              scopeResolving ? tr('appsNew.resolvingCellTeam') : tr('appsNew.selectCellTeamFirst')
+            }}</span
+          >
         </template>
         <UiButton
           variant="secondary"
@@ -2432,11 +2470,9 @@ async function focusFirstInvalid() {
           <UiButton variant="secondary" @click="answerDiscardUpload(false)">{{
             t('common.cancel')
           }}</UiButton>
-          <UiButton
-            variant="danger"
-            @click="answerDiscardUpload(true)"
-            >{{ t('apps.discardUploadAction') }}</UiButton
-          >
+          <UiButton variant="danger" @click="answerDiscardUpload(true)">{{
+            t('apps.discardUploadAction')
+          }}</UiButton>
         </div>
       </div>
     </UiDialog>

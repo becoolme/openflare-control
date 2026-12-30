@@ -42,22 +42,29 @@ export interface PasskeyStatus {
 export type PasskeyBlockedCode = 'unavailable' | 'insecure' | 'unsupported' | 'wrongOrigin'
 
 export type PasskeySupport =
-  { ok: true } | { ok: false; code: PasskeyBlockedCode; origin?: string; message?: string }
+  | { ok: true }
+  | { ok: false; code: PasskeyBlockedCode; origin?: string; reason?: string; message?: string }
 
 /** Whether this page can use passkeys: WebAuthn needs a secure context
  *  (HTTPS, or localhost) and a browser that implements it; the plane must
  *  have a relying party, and this page must be on its origin. The blocked
  *  branch carries a reason code (plus the expected origin, or the plane's
- *  own message) so callers can render it in their locale via `t()` —
+ *  reason and own message) so callers can render it in their locale via `t()` —
  *  see `passkeySupportText`. */
 export function passkeySupport(
-  status?: Pick<PasskeyStatus, 'available' | 'origin' | 'unavailableMessage'> | null,
+  status?: Pick<
+    PasskeyStatus,
+    'available' | 'origin' | 'unavailableReason' | 'unavailableMessage'
+  > | null,
   env: { isSecureContext: boolean; origin: string; webauthn: boolean } = browserEnv()
 ): PasskeySupport {
   if (status && !status.available) {
-    return status.unavailableMessage
-      ? { ok: false, code: 'unavailable', message: status.unavailableMessage }
-      : { ok: false, code: 'unavailable' }
+    return {
+      ok: false,
+      code: 'unavailable',
+      ...(status.unavailableReason ? { reason: status.unavailableReason } : {}),
+      ...(status.unavailableMessage ? { message: status.unavailableMessage } : {}),
+    }
   }
   if (!env.isSecureContext) {
     return { ok: false, code: 'insecure' }
@@ -97,12 +104,18 @@ export function passkeySetupLine(
 type TranslateFn = (key: string, params?: Record<string, string | number>) => string
 
 /** Render a blocked {@link PasskeySupport} verdict as a localized sentence.
- *  The plane's own unavailable message is passed through verbatim when it
- *  carries one; every other reason goes through its locale key. */
+ *  A plane reason the catalog knows (`not_configured`) goes through a locale
+ *  key; any other plane message (an `invalid_origin` detail, or a reason from
+ *  a newer plane) is passed through verbatim; every browser-side reason goes
+ *  through its locale key. */
 export function passkeySupportText(support: PasskeySupport, t: TranslateFn): string {
   if (support.ok) return ''
   switch (support.code) {
     case 'unavailable':
+      // The plane's not_configured text names an env var for the operator;
+      // the page says it in the user's locale (passkeySetupLine carries the
+      // exact line to set).
+      if (support.reason === 'not_configured') return t('signIn.passkey.unavailable')
       return support.message ?? t('signIn.passkey.unavailable')
     case 'insecure':
       return t('signIn.passkey.insecure')

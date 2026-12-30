@@ -46,7 +46,8 @@ export type RelyingParty =
   | { available: true; origin: string; rpId: string }
   | { available: false; reason: 'not_configured' | 'invalid_origin'; message: string }
 
-const NOT_CONFIGURED_MESSAGE =
+/** English text of `reason: 'not_configured'`; the console translates by the reason. */
+export const PASSKEYS_NOT_CONFIGURED_MESSAGE =
   "Passkeys need CONSOLE_PUBLIC_ORIGIN on the control plane: the console's https:// origin (or http://localhost for development)."
 
 /** The relying party for `CONSOLE_PUBLIC_ORIGIN`, or why passkeys are
@@ -56,7 +57,8 @@ const NOT_CONFIGURED_MESSAGE =
  * refused rather than silently dropped. */
 export function relyingParty(value: string | undefined): RelyingParty {
   const raw = (value ?? '').trim()
-  if (!raw) return { available: false, reason: 'not_configured', message: NOT_CONFIGURED_MESSAGE }
+  if (!raw)
+    return { available: false, reason: 'not_configured', message: PASSKEYS_NOT_CONFIGURED_MESSAGE }
   const invalid = (why: string): RelyingParty => ({
     available: false,
     reason: 'invalid_origin',

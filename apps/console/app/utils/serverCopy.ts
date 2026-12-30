@@ -50,3 +50,31 @@ export function notificationEventDescription(
 ): string {
   return lookup(t, `notifications.event.${event.type}`) ?? event.description
 }
+
+/** Step-up action description, keyed by the catalog action id. */
+export function stepUpActionLabel(t: Translate, action: { id: string; label: string }): string {
+  return lookup(t, `stepUpPolicy.action.${action.id}`) ?? action.label
+}
+
+/** Browser Run capability note, keyed by the plane's `noteCode`. */
+export function browserRunSupportNote(
+  t: Translate,
+  support: { noteCode?: string; note: string }
+): string {
+  return (
+    (support.noteCode && lookup(t, `browserRun.supportNote.${support.noteCode}`)) || support.note
+  )
+}
+
+/** Official container template description, keyed by the template id. */
+export function containerTemplateDescription(
+  t: Translate,
+  template: { id: string; description: string }
+): string {
+  return lookup(t, `containerTemplates.description.${template.id}`) ?? template.description
+}
+
+/** Queue stats note, keyed by the plane's `noteCode`. */
+export function queueStatsNote(t: Translate, stats: { noteCode?: string; note: string }): string {
+  return (stats.noteCode && lookup(t, `queueDetail.statsNote.${stats.noteCode}`)) || stats.note
+}

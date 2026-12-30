@@ -342,6 +342,8 @@ export interface BrowserRunWorkerInfo {
 
 export interface BrowserRunSupportInfo {
   status: 'supported' | 'unavailable' | 'unsupported'
+  /** Stable id of `note`; the console translates by it (utils/serverCopy.ts). */
+  noteCode?: string
   note: string
 }
 

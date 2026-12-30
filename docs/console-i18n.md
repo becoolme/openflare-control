@@ -124,16 +124,34 @@ data rather than user-facing prose.
 
 ## Copy supplied by the plane
 
-The plane sends system-setting labels (`apps/plane/src/settingGroups.ts`) and
-notification event descriptions (`apps/plane/src/notifications/events.ts`) in
-English. The source guard above cannot see them, because the console only
-renders a variable. `apps/console/app/utils/serverCopy.ts` maps their ids to
-catalog keys and falls back to the server text for ids it does not know.
+The plane sends some display copy in English:
+
+- system-setting labels (`apps/plane/src/settingGroups.ts`);
+- notification event descriptions (`apps/plane/src/notifications/events.ts`);
+- step-up action descriptions (`apps/plane/src/stepUp/catalog.ts`);
+- Browser Run capability notes (`BROWSER_RUN_SUPPORT_NOTES` in
+  `apps/plane/src/admin/browserRun.ts`, keyed by each row's `noteCode`);
+- official container template descriptions
+  (`apps/plane/src/containerTemplates.generated.ts`);
+- queue stats notes (`QUEUE_STATS_NOTES` in `apps/plane/src/admin/stats.ts`,
+  keyed by `noteCode`).
+
+The source guard above cannot see them, because the console only renders a
+variable. `apps/console/app/utils/serverCopy.ts` maps their ids or codes to
+catalog keys and falls back to the server text for ids it does not know, so a
+newer plane still shows its own English. Copy without an id gets a stable code
+on the plane side (`noteCode`) rather than being matched by its English text.
+
+Errors follow the same rule through their `OF_*` code:
+`CONSOLE_ERROR_CODE_KEYS` in `apps/console/app/utils/consoleError.ts` drives
+both the inline error state and the `useAction` toast. The passkey status uses
+`unavailableReason`; only an `invalid_origin` detail stays server text.
 
 `apps/console/test/server-copy.test.ts` walks the plane's definitions and fails
-when a group, field, unit, option or event has no entry in every catalog, or
-when the English entry no longer matches the plane wording. When adding a
-setting or an event, add its keys to all three catalogs in the same change.
+when a group, field, unit, option, event, step-up action, note or template has
+no entry in every catalog, or when the English entry no longer matches the
+plane wording. When adding any of them, add its keys to all three catalogs in
+the same change.
 
 ## Translating more pages
 

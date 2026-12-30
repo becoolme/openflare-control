@@ -7336,12 +7336,16 @@
                                 "status": {
                                   "type": "string"
                                 },
+                                "noteCode": {
+                                  "type": "string"
+                                },
                                 "note": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "status",
+                                "noteCode",
                                 "note"
                               ]
                             },
@@ -7351,12 +7355,16 @@
                                 "status": {
                                   "type": "string"
                                 },
+                                "noteCode": {
+                                  "type": "string"
+                                },
                                 "note": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "status",
+                                "noteCode",
                                 "note"
                               ]
                             },
@@ -7366,12 +7374,16 @@
                                 "status": {
                                   "type": "string"
                                 },
+                                "noteCode": {
+                                  "type": "string"
+                                },
                                 "note": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "status",
+                                "noteCode",
                                 "note"
                               ]
                             },
@@ -7381,12 +7393,16 @@
                                 "status": {
                                   "type": "string"
                                 },
+                                "noteCode": {
+                                  "type": "string"
+                                },
                                 "note": {
                                   "type": "string"
                                 }
                               },
                               "required": [
                                 "status",
+                                "noteCode",
                                 "note"
                               ]
                             }
@@ -17954,6 +17970,13 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "noteCode": {
+                          "type": "string",
+                          "enum": [
+                            "queue_data_plane",
+                            "not_reported"
                           ]
                         },
                         "note": {

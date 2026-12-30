@@ -304,6 +304,26 @@ export const browserRunQuickActionInput = z
  * usage of that binding. These routes expose that model honestly and use the
  * hardened BROWSER_RUN cell-op bridge for control-plane quick actions.
  */
+/** Support notes of the Browser Run overview. `noteCode` is the stable id the
+ * console translates; `note` stays as the English fallback. */
+export const BROWSER_RUN_SUPPORT_NOTES = {
+  cdp_session_protocol:
+    'env.<binding> exposes the Browser Rendering CDP/session protocol used by @cloudflare/puppeteer launch/connect.',
+  runner_bridge:
+    'Control-plane execution is available for content, screenshot and pdf through the tenant-local runner bridge.',
+  runner_bridge_missing:
+    'The cell has not reported the browserRun execution bridge capability yet.',
+  control_plane_runs_only:
+    'Shows control-plane-initiated Quick Action operations only; tenant workers that open CDP sessions themselves are not inventoried.',
+  session_registry_internal:
+    'The tenant session registry is internal to facade-browser; no privacy-safe control-plane read path exists yet.',
+} as const
+export type BrowserRunSupportNoteCode = keyof typeof BROWSER_RUN_SUPPORT_NOTES
+
+function supportNote(noteCode: BrowserRunSupportNoteCode) {
+  return { noteCode, note: BROWSER_RUN_SUPPORT_NOTES[noteCode] }
+}
+
 export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
   registerBrowserBindingRoute(app, deps)
 
@@ -354,21 +374,19 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         support: {
           browserSessions: {
             status: capability ? 'supported' : 'unavailable',
-            note: 'env.<binding> exposes the Browser Rendering CDP/session protocol used by @cloudflare/puppeteer launch/connect.',
+            ...supportNote('cdp_session_protocol'),
           },
           quickActions: {
             status: bridge ? 'supported' : 'unsupported',
-            note: bridge
-              ? 'Control-plane execution is available for content, screenshot and pdf through the tenant-local runner bridge.'
-              : 'The cell has not reported the browserRun execution bridge capability yet.',
+            ...supportNote(bridge ? 'runner_bridge' : 'runner_bridge_missing'),
           },
           runs: {
             status: 'supported',
-            note: 'Shows control-plane-initiated Quick Action operations only; tenant workers that open CDP sessions themselves are not inventoried.',
+            ...supportNote('control_plane_runs_only'),
           },
           liveSessions: {
             status: 'unsupported',
-            note: 'The tenant session registry is internal to facade-browser; no privacy-safe control-plane read path exists yet.',
+            ...supportNote('session_registry_internal'),
           },
         },
       },

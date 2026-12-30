@@ -1,4 +1,6 @@
 import { ConsoleApiError } from './useConsoleApi'
+import { useI18n } from './useI18n'
+import { CONSOLE_ERROR_CODE_KEYS } from '~/utils/consoleError'
 
 export interface ActionErrorInfo {
   message: string
@@ -23,6 +25,7 @@ export function useAction() {
   const error = ref<string | null>(null)
   const errorDetail = ref<ActionErrorInfo | null>(null)
   const { ok, err } = useToasts()
+  const { t } = useI18n()
 
   async function run<T>(
     fn: () => Promise<T>,
@@ -56,7 +59,11 @@ export function useAction() {
               ...(e.cellId ? { cellId: e.cellId } : {}),
             }
           : { message: serverMessage }
-      err(msg)
+      // A stable plane code with localized copy toasts that copy (keeping the
+      // errorId for support); anything else toasts the server's own text.
+      const codeKey =
+        e instanceof ConsoleApiError && e.code ? CONSOLE_ERROR_CODE_KEYS[e.code] : undefined
+      err(codeKey ? (errorId ? `${t(codeKey)} (errorId: ${errorId})` : t(codeKey)) : msg)
       return undefined
     } finally {
       pending.value = false

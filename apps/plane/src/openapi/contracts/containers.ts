@@ -1208,10 +1208,14 @@ export const containersContracts: Record<string, OperationContract> = {
         })
       ),
       support: z.looseObject({
-        browserSessions: z.looseObject({ status: z.string(), note: z.string() }),
-        quickActions: z.looseObject({ status: z.string(), note: z.string() }),
-        runs: z.looseObject({ status: z.string(), note: z.string() }),
-        liveSessions: z.looseObject({ status: z.string(), note: z.string() }),
+        browserSessions: z.looseObject({
+          status: z.string(),
+          noteCode: z.string(),
+          note: z.string(),
+        }),
+        quickActions: z.looseObject({ status: z.string(), noteCode: z.string(), note: z.string() }),
+        runs: z.looseObject({ status: z.string(), noteCode: z.string(), note: z.string() }),
+        liveSessions: z.looseObject({ status: z.string(), noteCode: z.string(), note: z.string() }),
       }),
     }),
   },

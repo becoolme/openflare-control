@@ -32,5 +32,7 @@ export interface QueueStatsInfo {
   sampledAt: string | null
   sampleIntervalMs: number | null
   nextExpectedSampleAt: string | null
+  /** Stable id of `note`; the console translates by it (utils/serverCopy.ts). */
+  noteCode?: 'queue_data_plane' | 'not_reported'
   note: string
 }

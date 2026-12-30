@@ -41,6 +41,14 @@ const queryPeriods = new Map([
  * A value the runtime cannot measure is `null` with an explicit note, never
  * a fabricated number.
  */
+/** Notes of the queue stats response. `noteCode` is the stable id the console
+ * translates; `note` stays as the English fallback. */
+export const QUEUE_STATS_NOTES = {
+  queue_data_plane: 'queue depth and cumulative successful ACKs from the queue data plane',
+  not_reported:
+    'the runtime has not reported queue stats yet (it reports with each cell report; see sampleIntervalMs)',
+} as const
+
 export function registerStats(app: Hono, deps: AdminDeps): void {
   const windowFrom = (raw: string | null | undefined): number =>
     Math.min(Math.max(Math.trunc(Number(raw ?? '86400000')) || 86_400_000, 1000), 30 * 86_400_000)
@@ -647,9 +655,8 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         deadLetterDepth: stats?.dead ?? null,
         delivered: stats?.delivered ?? null,
         ...sampleFreshness(Number.isFinite(sampledMs) ? sampledMs : null, sampleIntervalMs),
-        note: stats
-          ? 'queue depth and cumulative successful ACKs from the queue data plane'
-          : 'the runtime has not reported queue stats yet (it reports with each cell report; see sampleIntervalMs)',
+        noteCode: stats ? 'queue_data_plane' : 'not_reported',
+        note: QUEUE_STATS_NOTES[stats ? 'queue_data_plane' : 'not_reported'],
       },
     })
   })
