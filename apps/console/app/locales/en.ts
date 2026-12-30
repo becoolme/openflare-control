@@ -3655,7 +3655,7 @@ export const en = {
   'teamsSettings.delete': 'Delete team',
   'teamsSettings.deleteTitle': 'Delete team {name}',
   'teamsSettings.deleteBody':
-    'This permanently deletes everything the team owns: R2 buckets, KV namespaces, D1 databases, queues, Hyperdrive and Vectorize configurations, secrets, certificates, projects, retained volumes, logs, usage and alerts. Members lose access to it. Audit events are kept.',
+    'This permanently deletes everything the team owns: R2 buckets, KV namespaces, D1 and Postgres databases, queues, K2 streams, Hyperdrive and Vectorize configurations, feature flag apps, static assets, secrets, certificates, projects, retained volumes, logs, usage and alerts. Members lose access to it. Audit events are kept.',
   'teamsSettings.blockers': 'Workers and containers that block deletion',
   'teamsSettings.noBlockers': 'No Workers or containers are left in this team.',
   'teamsSettings.workers.one': '{count} Worker',

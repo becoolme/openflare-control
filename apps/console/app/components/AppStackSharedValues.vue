@@ -7,7 +7,7 @@ import I18nText from '~/components/I18nText.vue'
 import OneTimeSecret from '~/components/OneTimeSecret.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
-import { consoleApi } from '~/composables/useConsoleApi'
+import { consoleApi, useCellSelection } from '~/composables/useConsoleApi'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import type {
@@ -17,6 +17,7 @@ import type {
 
 interface SharedValueUse {
   service: string
+  cell: string
   key: string
   kind: 'env' | 'secret'
 }
@@ -30,6 +31,7 @@ const props = defineProps<{ cell: string; team: string; stackId: string }>()
 const emit = defineEmits<{ rotated: [] }>()
 const { t, plural } = useI18n()
 const action = useAction()
+const { cells, error: cellsError, loaded: cellsLoaded, refresh: refreshCells } = useCellSelection()
 
 const values = ref<SharedValue[] | null>(null)
 const loadError = ref<unknown>(null)
@@ -41,14 +43,22 @@ async function load() {
   if (!props.cell || !props.team || !props.stackId) return
   const { stackId } = props
   try {
-    const { containers } = await consoleApi<{
-      containers: { stack?: ContainerStackMembership | null }[]
-    }>(
-      `/api/v1/cells/${encodeURIComponent(props.cell)}/teams/${encodeURIComponent(props.team)}/containers`
+    // A service can move to another cell and still be redeployed by a rotation,
+    // so look for the stack's members on every cell.
+    if (!cellsLoaded.value) await refreshCells()
+    if (cellsError.value) throw new Error(cellsError.value)
+    const team = encodeURIComponent(props.team)
+    const members = await Promise.all(
+      [...new Set([props.cell, ...cells.value.map(({ cellId }) => cellId)])].map(async (cell) => {
+        const { containers } = await consoleApi<{
+          containers: { stack?: ContainerStackMembership | null }[]
+        }>(`/api/v1/cells/${encodeURIComponent(cell)}/teams/${team}/containers`)
+        return containers.map(({ stack }) => ({ cell, stack }))
+      })
     )
     if (seq !== loadSeq) return
     const merged = new Map<string, SharedValue>()
-    for (const { stack } of containers) {
+    for (const { cell, stack } of members.flat()) {
       if (stack?.id !== stackId) continue
       for (const shared of stack.sharedValues) {
         const entry = merged.get(shared.valueId) ?? {
@@ -57,7 +67,7 @@ async function load() {
           uses: [],
         }
         for (const reference of shared.references)
-          entry.uses.push({ service: stack.serviceKey, ...reference })
+          entry.uses.push({ service: stack.serviceKey, cell, ...reference })
         merged.set(shared.valueId, entry)
       }
     }
@@ -164,6 +174,7 @@ watch(
                 class="sm"
               >
                 {{ use.service }} · <span class="mono wrap-any">{{ use.key }}</span>
+                <span v-if="use.cell !== cell" class="muted"> ({{ use.cell }})</span>
               </div>
             </td>
             <td class="act">

@@ -3453,7 +3453,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'teamsSettings.delete': '刪除團隊',
   'teamsSettings.deleteTitle': '刪除團隊 {name}',
   'teamsSettings.deleteBody':
-    '此操作會永久刪除團隊擁有的一切：R2 儲存桶、KV 命名空間、D1 資料庫、佇列、Hyperdrive 和 Vectorize 設定、金鑰、憑證、專案、保留的磁碟區、日誌、用量和告警。成員將失去存取權限。稽核事件會保留。',
+    '此操作會永久刪除團隊擁有的一切：R2 儲存桶、KV 命名空間、D1 和 Postgres 資料庫、佇列、K2 串流、Hyperdrive 和 Vectorize 設定、功能開關應用程式、靜態資源、金鑰、憑證、專案、保留的磁碟區、日誌、用量和告警。成員將失去存取權限。稽核事件會保留。',
   'teamsSettings.blockers': '阻止刪除的 Worker 和容器',
   'teamsSettings.noBlockers': '此團隊已沒有 Worker 或容器。',
   'teamsSettings.workers.one': '{count} 個 Worker',

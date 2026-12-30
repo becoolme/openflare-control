@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** `ofk_` credentials bound to one extension id. They can be issued before the
  *  extension registers, and are never listed with the ordinary API keys. */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import ApiKeyScopePicker from '~/components/ApiKeyScopePicker.vue'
 import OneTimeSecret from '~/components/OneTimeSecret.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
@@ -61,6 +61,7 @@ const form = reactive({ label: '', expiresAt: '' })
 const fullAccess = ref(false)
 const picks = reactive<ApiKeyScopePicks>({})
 const fieldErrors = reactive({ label: '', expiresAt: '', scopes: '' })
+const root = ref<HTMLElement | null>(null)
 const createForm = ref<HTMLFormElement | null>(null)
 const formError = ref<unknown>(null)
 const issuedToken = ref<string | null>(null)
@@ -82,13 +83,21 @@ function clearFieldErrors() {
   fieldErrors.expiresAt = ''
   fieldErrors.scopes = ''
 }
-function openCreate() {
+async function openCreate() {
   form.label = ''
   form.expiresAt = ''
   fullAccess.value = false
   for (const resource of Object.keys(picks)) delete picks[resource]
   clearFieldErrors()
   createOpen.value = true
+  // The form replaces the button that had focus.
+  await nextTick()
+  createForm.value?.querySelector('input')?.focus()
+}
+async function cancelCreate() {
+  createOpen.value = false
+  await nextTick()
+  root.value?.querySelector<HTMLElement>('[data-credential-create]')?.focus()
 }
 
 async function create() {
@@ -132,6 +141,10 @@ async function create() {
 }
 
 const revokeTarget = ref<ExtensionCredential | null>(null)
+function openRevoke(credential: ExtensionCredential) {
+  revokeAction.error.value = null
+  revokeTarget.value = credential
+}
 function closeRevoke() {
   if (!revokeAction.pending.value) revokeTarget.value = null
 }
@@ -164,7 +177,7 @@ watch(
 </script>
 
 <template>
-  <section class="card pnl" data-extension-credentials>
+  <section ref="root" class="card pnl" data-extension-credentials>
     <header class="pnl-h">
       <div>
         <h2 class="pnl-t">{{ t('extensionCredentials.title') }}</h2>
@@ -230,7 +243,7 @@ watch(
           size="sm"
           type="button"
           :disabled="createAction.pending.value"
-          @click="createOpen = false"
+          @click="cancelCreate"
           >{{ t('common.cancel') }}</UiButton
         >
         <UiButton variant="primary" size="sm" type="submit" :loading="createAction.pending.value">{{
@@ -300,7 +313,7 @@ watch(
                   class="danger"
                   :aria-label="t('extensionCredentials.revokeTitle', { label: credential.label })"
                   data-credential-revoke
-                  @click="revokeTarget = credential"
+                  @click="openRevoke(credential)"
                   >{{ t('apiKeys.revoke') }}</UiButton
                 >
               </td>

@@ -60,7 +60,7 @@ const form = reactive({ label: '', bucketName: '', expiresAt: '' })
 const fieldErrors = reactive({ label: '', bucketName: '', expiresAt: '' })
 const createForm = ref<HTMLFormElement | null>(null)
 const formError = ref<unknown>(null)
-const issued = ref<{ accessKeyId: string; secretAccessKey: string } | null>(null)
+const issued = ref<{ team: string; accessKeyId: string; secretAccessKey: string } | null>(null)
 useDirtyGuard(
   computed(
     () =>
@@ -123,8 +123,10 @@ async function create() {
     return
   }
   createOpen.value = false
-  // The secret exists only in this answer: keep it even if the team changed.
+  // The secret exists only in this answer: keep it even if the team changed
+  // while the request ran, and say which team it belongs to.
   issued.value = {
+    team,
     accessKeyId: done.token.accessKeyId,
     secretAccessKey: done.token.secretAccessKey,
   }
@@ -132,6 +134,10 @@ async function create() {
 }
 
 const revokeTarget = ref<R2S3Token | null>(null)
+function openRevoke(token: R2S3Token) {
+  revokeAction.error.value = null
+  revokeTarget.value = token
+}
 function closeRevoke() {
   if (!revokeAction.pending.value) revokeTarget.value = null
 }
@@ -156,6 +162,7 @@ watch(
     tokens.value = null
     truncated.value = false
     createOpen.value = false
+    issued.value = null
     revokeTarget.value = null
     void load()
   },
@@ -180,6 +187,7 @@ watch(
       v-if="issued"
       :title="t('r2.tokens.copyNow')"
       :values="[
+        ...(issued.team === team ? [] : [{ label: t('common.team'), value: issued.team }]),
         { label: t('r2.accessKeyId'), value: issued.accessKeyId },
         { label: t('r2.secretAccessKey'), value: issued.secretAccessKey },
       ]"
@@ -249,7 +257,7 @@ watch(
                   class="danger"
                   :aria-label="t('r2.tokens.revokeTitle', { label: token.label })"
                   data-token-revoke
-                  @click="revokeTarget = token"
+                  @click="openRevoke(token)"
                   >{{ t('apiKeys.revoke') }}</UiButton
                 >
               </td>

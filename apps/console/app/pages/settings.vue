@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { settingsTabFromLocation, type SettingsTab } from '~/utils/nav'
 
@@ -10,6 +11,8 @@ definePageMeta({
 
 const { t } = useI18n()
 const route = useRoute()
+
+const deletedTeam = ref<string>()
 
 const TAB_ORDER: readonly SettingsTab[] = ['account', 'team', 'platform', 'integrations']
 
@@ -66,8 +69,8 @@ function tabTo(tab: SettingsTab) {
       data-settings-section="team"
       style="display: flex; flex-direction: column; gap: 20px"
     >
-      <TeamsSettings />
-      <TeamMembers open />
+      <TeamsSettings @deleted="deletedTeam = $event" />
+      <TeamMembers open :deleted-team="deletedTeam" />
     </div>
     <div
       v-else-if="activeTab === 'platform'"

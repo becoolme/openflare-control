@@ -1007,9 +1007,10 @@ quotas. The console renames and deletes teams under Settings → Team.
 
 A team that still has Workers or containers cannot be deleted: the request
 returns 409 `OF_TEAM_NOT_EMPTY`. Otherwise deletion is permanent and also removes
-the team's R2 buckets, KV namespaces, D1 databases, queues, Hyperdrive and
-Vectorize configurations, secrets, certificates, projects, retained volumes,
-logs, usage and alerts. Audit events are kept.
+the team's R2 buckets, KV namespaces, D1 and Postgres databases, queues, K2
+streams, Hyperdrive and Vectorize configurations, feature flag apps, static
+assets, secrets, certificates, projects, retained volumes, logs, usage and
+alerts. Audit events are kept.
 
 Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
 thresholds for reporting and notifications and never reject a request.

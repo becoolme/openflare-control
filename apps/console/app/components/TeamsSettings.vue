@@ -21,10 +21,18 @@ import {
   normalizeConsoleError,
 } from '~/utils/consoleError'
 import { standalonePath } from '~/utils/standaloneContainers'
+import { workerPath } from '~/utils/workerPath'
 
+const emit = defineEmits<{ deleted: [teamId: string] }>()
 const { t, plural } = useI18n()
 const { teams, error: teamsError, loaded, refresh } = useTeamSelection()
-const { cells, error: cellsError, loaded: cellsLoaded, refresh: refreshCells } = useCellSelection()
+const {
+  activeCell,
+  cells,
+  error: cellsError,
+  loaded: cellsLoaded,
+  refresh: refreshCells,
+} = useCellSelection()
 const renameAction = useAction()
 const deleteAction = useAction()
 onMounted(() => void refresh())
@@ -77,28 +85,40 @@ async function loadBlockers(teamId: string) {
     const teamsNow = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/teams')
     if (!cellsLoaded.value) await refreshCells()
     if (cellsError.value) throw new Error(cellsError.value)
-    const containers = await Promise.all(
+    type Owned = { name: string; teamId: string }
+    const query = `teamId=${encodeURIComponent(teamId)}`
+    const found = await Promise.all(
       cells.value.map(async ({ cellId }) => {
-        const found = await consoleApi<{ containers: { name: string; teamId: string }[] }>(
-          `/api/v1/cells/${encodeURIComponent(cellId)}/containers?kind=standalone&teamId=${encodeURIComponent(teamId)}`
-        )
-        return found.containers
-          .filter((container) => container.teamId === teamId)
-          .map((container) => ({
-            key: `${cellId}/${container.name}`,
-            label: container.name,
-            detail: cellId,
-            to: standalonePath(container),
-          }))
+        const base = `/api/v1/cells/${encodeURIComponent(cellId)}`
+        const [{ workers }, { containers }] = await Promise.all([
+          consoleApi<{ workers: Owned[] }>(`${base}/workers?${query}`),
+          consoleApi<{ containers: Owned[] }>(`${base}/containers?kind=standalone&${query}`),
+        ])
+        const reference = (kind: string, item: Owned, to: string) => ({
+          key: `${cellId}/${kind}/${item.name}`,
+          label: item.name,
+          detail: cellId,
+          // Detail pages open on the selected cell only.
+          ...(cellId === activeCell.value ? { to } : {}),
+        })
+        const owned = (item: Owned) => item.teamId === teamId
+        return {
+          workers: workers.filter(owned).map((w) => reference('worker', w, workerPath(w))),
+          containers: containers
+            .filter(owned)
+            .map((c) => reference('container', c, standalonePath(c))),
+        }
       })
     )
     if (seq !== blockersSeq) return
-    const workers = teamsNow.teams.find((team) => team.teamId === teamId)?.workers ?? 0
+    const workers = found.flatMap((cell) => cell.workers)
+    const total = teamsNow.teams.find((team) => team.teamId === teamId)?.workers ?? 0
     blockers.value = [
-      ...(workers
-        ? [{ key: 'workers', label: plural('teamsSettings.workers', workers), to: '/workers' }]
+      ...(total > workers.length
+        ? [{ key: 'workers', label: plural('teamsSettings.workers', total) }]
         : []),
-      ...containers.flat(),
+      ...workers,
+      ...found.flatMap((cell) => cell.containers),
     ]
   } catch (e) {
     if (seq !== blockersSeq) return
@@ -134,6 +154,7 @@ async function submitDelete() {
     return
   }
   deleteTarget.value = null
+  emit('deleted', target.teamId)
   await refresh()
 }
 </script>

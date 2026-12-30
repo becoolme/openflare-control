@@ -313,6 +313,34 @@ describe('one-time secrets survive collapsing their panel', () => {
     expect(secretInput()).toBeFalsy()
   })
 
+  it('TeamMembers drops a deleted team but keeps an unread credential', async () => {
+    let teams = [{ teamId: 'team-1' }, { teamId: 'team-2' }]
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === '/api/v1/teams') return { teams }
+      if (options?.method === 'POST') return { credential: 'member-secret-1' }
+      return { members: [] }
+    })
+    const wrapper = mount(TeamMembers, {
+      attrs: { open: '' },
+      attachTo: document.body,
+      global: { components: { UiButton, UiBadge, UiIcon } },
+    })
+    await flushPromises()
+    await wrapper.get('input[placeholder="e.g. alice"]').setValue('alice')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    teams = [{ teamId: 'team-2' }]
+    await wrapper.setProps({ deletedTeam: 'team-1' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('team-1')
+    expect(wrapper.text()).toContain('team-2')
+    expect(
+      wrapper
+        .findAll('input')
+        .some((i) => (i.element as HTMLInputElement).value === 'member-secret-1')
+    ).toBe(true)
+  })
+
   it('TeamMembers confirms remove, rotate and revoke in alert dialogs before mutating', async () => {
     let grants: Record<string, string> = { 'team-1': 'deployer' }
     let revokedAt: string | null = null

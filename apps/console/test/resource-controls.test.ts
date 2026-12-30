@@ -77,6 +77,8 @@ describe('TeamsSettings', () => {
       if (path === '/api/v1/cells') return { cells: [{ cellId: 'c1', workerCount: 1 }] }
       if (path.startsWith('/api/v1/cells/c1/containers?kind=standalone&teamId='))
         return { containers }
+      if (path.startsWith('/api/v1/cells/c1/workers?teamId='))
+        return { workers: [{ name: 'api', teamId: 'busy' }] }
       const team = teams.find((entry) => path === `/api/v1/teams/${entry.teamId}`)!
       if (method === 'PATCH') {
         team.name = String(body?.name)
@@ -128,6 +130,7 @@ describe('TeamsSettings', () => {
     await flushPromises()
     expect(writes()).toEqual([{ path: '/api/v1/teams/acme', method: 'DELETE', body: undefined }])
     expect(view.find('[data-team="acme"]').exists()).toBe(false)
+    expect(view.emitted('deleted')).toEqual([['acme']])
   })
 
   it('lists the Workers and containers that block the deletion', async () => {
@@ -135,7 +138,9 @@ describe('TeamsSettings', () => {
     await view.get('[data-team="busy"] [data-team-delete]').trigger('click')
     await flushPromises()
     expect(view.text()).toContain('2 Workers')
-    expect(view.findAll('a').map((link) => link.text())).toContain('web')
+    const links = view.findAll('a')
+    expect(links.map((link) => link.text())).toEqual(['api', 'web'])
+    expect(links[0]!.attributes('href')).toBe('/workers/api?team=busy')
     await view.get('[data-confirm-name]').setValue('busy')
     const confirm = view.findAll('button').find((button) => button.text() === 'Delete team')!
     expect(confirm.attributes('disabled')).toBeDefined()
@@ -145,7 +150,7 @@ describe('TeamsSettings', () => {
   it('explains a failed check for blockers without raw server text', async () => {
     const answer = handler
     handler = (path, method, body) => {
-      if (path.includes('/containers?')) throw refuse(502, 'OF_CELL_UNREACHABLE', 'raw cell text')
+      if (path.includes('/containers?')) throw refuse(502, 'OF_CELL_NOT_ACTIVE', 'raw cell text')
       return answer(path, method, body)
     }
     const view = await show(TeamsSettings)
@@ -220,6 +225,32 @@ describe('R2S3Tokens', () => {
     expect(view.text()).not.toContain('S3CRET')
   })
 
+  it('drops the shown secret and an old revoke error when the context changes', async () => {
+    const view = await show(R2S3Tokens, { team: 'acme', buckets: [] })
+    await view.get('[data-token-create]').trigger('click')
+    await view.get('input[name="r2-token-label"]').setValue('ci')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.text()).toContain('S3CRET')
+    await view.setProps({ team: 'other' })
+    await flushPromises()
+    expect(view.text()).not.toContain('S3CRET')
+
+    await view.setProps({ team: 'acme' })
+    await flushPromises()
+    const answer = handler
+    handler = (path, method, body) => {
+      if (method === 'DELETE') throw refuse(503, 'OF_CELL_NOT_ACTIVE', 'revoke failed')
+      return answer(path, method, body)
+    }
+    await view.get('[data-token-revoke]').trigger('click')
+    await view.get('[data-token-revoke-confirm]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('revoke failed')
+    await view.get('[data-token-revoke]').trigger('click')
+    expect(view.text()).not.toContain('revoke failed')
+  })
+
   it('rejects an expiry in the past before calling the plane', async () => {
     const view = await show(R2S3Tokens, { team: 'acme', buckets: [] })
     await view.get('[data-token-create]').trigger('click')
@@ -272,6 +303,10 @@ describe('ExtensionCredentials', () => {
   it('issues a scoped credential and shows it once', async () => {
     const view = await show(ExtensionCredentials, { extensionId: 'hello' })
     await view.get('[data-credential-create]').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(
+      view.get('input[name="extension-credential-label"]').element
+    )
     await view.get('input[name="extension-credential-label"]').setValue('ci')
     await view.get('form').trigger('submit')
     expect(writes()).toEqual([])
@@ -322,8 +357,9 @@ describe('AppStackSharedValues', () => {
       member('other', 'NOPE', 's2'),
       { stack: null },
     ]
-    handler = (_path, method, body) =>
-      method === 'POST'
+    handler = (path, method, body) => {
+      if (path === '/api/v1/cells') return { cells: [{ cellId: 'c1', workerCount: 1 }] }
+      return method === 'POST'
         ? {
             stackId: 's1',
             valueId: 'v1',
@@ -332,6 +368,7 @@ describe('AppStackSharedValues', () => {
             rotated: [{}, {}],
           }
         : { containers }
+    }
   })
 
   it('stays hidden for a stack without shared values', async () => {
@@ -355,6 +392,35 @@ describe('AppStackSharedValues', () => {
     expect(view.get('[data-one-time-secret]').text()).toContain('fresh-value')
     await view.get('[data-secret-done]').trigger('click')
     expect(view.text()).not.toContain('fresh-value')
+  })
+
+  it('names services that moved to another cell and refuses a partial list', async () => {
+    const answer = handler
+    let reachable = true
+    handler = (path, method, body) => {
+      if (path === '/api/v1/cells')
+        return {
+          cells: [
+            { cellId: 'c1', workerCount: 1 },
+            { cellId: 'c2', workerCount: 0 },
+          ],
+        }
+      if (path === '/api/v1/cells/c2/teams/acme/containers') {
+        if (!reachable) throw refuse(503, 'OF_CELL_NOT_ACTIVE', 'cell c2 is away')
+        return { containers: [member('worker', 'QUEUE_PASSWORD')] }
+      }
+      return answer(path, method, body)
+    }
+    let view = await show(AppStackSharedValues, props)
+    expect(view.text()).toContain('(c2)')
+    await view.get('[data-stack-rotate]').trigger('click')
+    expect(view.get('form').text()).toContain('db, web, worker')
+    view.unmount()
+
+    reachable = false
+    view = await show(AppStackSharedValues, props)
+    expect(view.find('[data-stack-rotate]').exists()).toBe(false)
+    expect(view.text()).toContain('cell c2 is away')
   })
 
   it('requires and sends a value entered by the operator', async () => {

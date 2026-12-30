@@ -3450,7 +3450,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'teamsSettings.delete': '删除团队',
   'teamsSettings.deleteTitle': '删除团队 {name}',
   'teamsSettings.deleteBody':
-    '此操作会永久删除团队拥有的一切：R2 存储桶、KV 命名空间、D1 数据库、队列、Hyperdrive 和 Vectorize 配置、密钥、证书、项目、保留的卷、日志、用量和告警。成员将失去访问权限。审计事件会保留。',
+    '此操作会永久删除团队拥有的一切：R2 存储桶、KV 命名空间、D1 和 Postgres 数据库、队列、K2 流、Hyperdrive 和 Vectorize 配置、功能开关应用、静态资源、密钥、证书、项目、保留的卷、日志、用量和告警。成员将失去访问权限。审计事件会保留。',
   'teamsSettings.blockers': '阻止删除的 Worker 和容器',
   'teamsSettings.noBlockers': '该团队已没有 Worker 或容器。',
   'teamsSettings.workers.one': '{count} 个 Worker',
