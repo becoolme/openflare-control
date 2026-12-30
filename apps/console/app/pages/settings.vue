@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { settingsTabFromLocation, type SettingsTab } from '~/utils/nav'
 
@@ -10,6 +11,8 @@ definePageMeta({
 
 const { t } = useI18n()
 const route = useRoute()
+/** Bumped to reload the session list after a password change ends sessions. */
+const sessionsKey = ref(0)
 
 const TAB_ORDER: readonly SettingsTab[] = ['account', 'team', 'platform', 'integrations']
 
@@ -58,9 +61,9 @@ function tabTo(tab: SettingsTab) {
       data-settings-section="account"
       style="display: flex; flex-direction: column; gap: 20px"
     >
-      <SecurityProfile />
+      <SecurityProfile @password-changed="sessionsKey++" />
       <SecurityTwoFactor />
-      <SecuritySessions />
+      <SecuritySessions :key="sessionsKey" />
     </div>
     <div
       v-else-if="activeTab === 'team'"

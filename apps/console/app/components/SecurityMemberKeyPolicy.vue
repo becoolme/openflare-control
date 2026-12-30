@@ -133,11 +133,12 @@ watch(confirmId, async (id, previous) => {
     )?.focus()
 })
 async function revoke(key: MemberKey) {
-  const done = await revokeAction.run(
+  await revokeAction.run(
     () => consoleApi(`/api/v1/member-api-keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' }),
     { success: () => t('apiKeys.revoked', { label: key.label }) }
   )
-  if (done) await loadKeys()
+  // Also after a failure: someone else may have revoked it already.
+  await loadKeys()
   confirmId.value = ''
 }
 

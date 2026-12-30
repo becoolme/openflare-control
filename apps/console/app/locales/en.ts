@@ -2869,8 +2869,10 @@ export const en = {
   'securityProfile.changePassword': 'Change password',
   'securityProfile.setPassword': 'Set a password',
   'securityProfile.savePassword': 'Save password',
-  'securityProfile.passwordEffect':
-    'You stay signed in here. Every other session ends, and credentials tied to the old password stop working, including API keys an administrator created.',
+  'securityProfile.passwordEffectMember':
+    'You stay signed in here; every other session and connected MCP client is signed out. Your API keys keep working: revoke any you no longer trust under API keys.',
+  'securityProfile.passwordEffectAdmin':
+    'You stay signed in here; every other session ends. API keys you created are revoked too, including ones your scripts use.',
   'securityProfile.passwordChanged': 'Password saved. Other sessions ended: {count}',
   'memberKeyPolicy.title': 'Member API keys',
   'memberKeyPolicy.subtitle': 'Limits for keys members create, and every key in use',

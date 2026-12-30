@@ -203,7 +203,7 @@ function endpoint(r: TcpRoute): string {
           >{{ t('worker.tcp.add') }}</UiButton
         >
       </div>
-      <div v-if="!portRange" style="padding: 14px 16px" data-test="tcp-not-offered">
+      <div v-if="list && !portRange" style="padding: 14px 16px" data-test="tcp-not-offered">
         <OperatorSetup
           :docs="OPERATOR_DOCS.cellCapabilities"
           message-key="worker.tcp.notOffered"

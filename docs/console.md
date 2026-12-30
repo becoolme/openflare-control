@@ -289,8 +289,9 @@ them.
 
 **Profile and password** in Settings → Account (Workspace for members) changes
 your own display name, email and password. A new email needs the current
-password. A new password keeps the current session, ends every other one and
-stops credentials tied to the old password.
+password. A new password keeps the current session and ends every other one. An
+administrator's own API keys are revoked with it; a member's API keys keep
+working until revoked.
 
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 

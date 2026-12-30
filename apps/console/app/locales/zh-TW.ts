@@ -2713,8 +2713,10 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'securityProfile.changePassword': '變更密碼',
   'securityProfile.setPassword': '設定密碼',
   'securityProfile.savePassword': '儲存密碼',
-  'securityProfile.passwordEffect':
-    '目前的工作階段保持登入，其他工作階段都會結束；與舊密碼關聯的憑證會失效，包括管理員建立的 API 金鑰。',
+  'securityProfile.passwordEffectMember':
+    '目前的工作階段保持登入，其他工作階段和已連線的 MCP 用戶端都會登出。您的 API 金鑰仍然有效，如不再信任，請在 API 金鑰中撤銷。',
+  'securityProfile.passwordEffectAdmin':
+    '目前的工作階段保持登入，其他工作階段都會結束。您建立的 API 金鑰也會被撤銷，包括指令碼正在使用的金鑰。',
   'securityProfile.passwordChanged': '密碼已儲存，已結束 {count} 個其他工作階段',
   'memberKeyPolicy.title': '成員 API 金鑰',
   'memberKeyPolicy.subtitle': '成員建立金鑰的限制，以及所有已建立的金鑰',

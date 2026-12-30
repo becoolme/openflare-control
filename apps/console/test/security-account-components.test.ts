@@ -14,6 +14,7 @@ vi.stubGlobal('ref', ref)
 vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
 
 const api = vi.fn()
+const enrollmentRequired = ref(false)
 const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
 
 vi.mock('~/composables/useConsoleApi', async (original) => ({
@@ -22,7 +23,12 @@ vi.mock('~/composables/useConsoleApi', async (original) => ({
 }))
 vi.mock('~/composables/useConsoleAuth', async (original) => ({
   ...(await original<typeof import('~/composables/useConsoleAuth')>()),
-  useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false), refresh: async () => {} }),
+  useConsoleAuth: () => ({
+    principal,
+    enrollmentRequired,
+    legacyBasicAuth: ref(false),
+    refresh: async () => {},
+  }),
 }))
 
 const { ConsoleApiError } = await import('~/composables/useConsoleApi')
@@ -46,6 +52,7 @@ const calls = (method: string) =>
 
 beforeEach(() => {
   api.mockReset()
+  enrollmentRequired.value = false
   principal.value = { kind: 'admin', login: 'admin' }
 })
 
@@ -119,6 +126,7 @@ describe('SecurityProfile', () => {
       ],
     ])
     expect((wrapper.get('[name="new-password"]').element as HTMLInputElement).value).toBe('')
+    expect(wrapper.emitted('passwordChanged')).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -126,6 +134,27 @@ describe('SecurityProfile', () => {
     const wrapper = await mountProfile({ hasPassword: false })
     expect(wrapper.text()).toContain('Set a password')
     expect(wrapper.text()).toContain('Current credential')
+    wrapper.unmount()
+  })
+
+  it('says what a new password does to API keys, by role', async () => {
+    const admin = await mountProfile()
+    expect(admin.text()).toContain('API keys you created are revoked')
+    admin.unmount()
+    principal.value = { kind: 'member', login: 'sam' }
+    const member = await mountProfile()
+    expect(member.text()).toContain('Your API keys keep working')
+    member.unmount()
+  })
+
+  it('waits until a required second factor is set up', async () => {
+    enrollmentRequired.value = true
+    const wrapper = await mountProfile()
+    expect(api).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="security-profile"]').exists()).toBe(false)
+    enrollmentRequired.value = false
+    await flushPromises()
+    expect(wrapper.find('[data-test="profile-form"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -203,6 +232,20 @@ describe('SecurityMemberKeyPolicy', () => {
     await flushPromises()
     expect(calls('DELETE')[0]![0]).toBe('/api/v1/member-api-keys/key_1')
     expect(wrapper.text()).toContain('revoked')
+    expect(wrapper.find('[data-test="revoke-key"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reloads the list when the key was already revoked elsewhere', async () => {
+    const wrapper = await mountPolicy()
+    api.mockImplementation(async (_path: string, options: { method?: string } = {}) => {
+      if (options.method === 'DELETE')
+        throw new ConsoleApiError(404, 'Member API key not found or already revoked')
+      return { keys: [{ ...key, revokedAt: '2026-12-29T00:00:00.000Z' }] }
+    })
+    await wrapper.get('[data-test="revoke-key"]').trigger('click')
+    await wrapper.get('[data-test="confirm-revoke-key"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-test="revoke-key"]').exists()).toBe(false)
     wrapper.unmount()
   })

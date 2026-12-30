@@ -7,9 +7,10 @@
  * account that never set one proves itself with the credential it signed in
  * with. A new password keeps this session and ends every other one.
  *
- * Hidden when the session has no user row (Basic auth, an older plane).
+ * Hidden when the session has no user row (Basic auth, an older plane), and
+ * until a required second factor is set up (the plane refuses it before that).
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useAction } from '~/composables/useAction'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
@@ -23,7 +24,8 @@ import { userDetailsPatch } from '~/utils/userAdmin'
 type Profile = Pick<ConsoleUser, 'login' | 'email' | 'displayName' | 'hasPassword'>
 
 const { t } = useI18n()
-const { legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
+const emit = defineEmits<{ passwordChanged: [] }>()
 
 const profile = ref<Profile | null>(null)
 const available = ref(false)
@@ -55,9 +57,14 @@ async function load() {
 
 onMounted(async () => {
   await refreshAuth()
-  if (legacyBasicAuth.value) return
-  available.value = true
-  await load()
+  watch(
+    () => !legacyBasicAuth.value && !enrollmentRequired.value,
+    (ready) => {
+      available.value = ready
+      if (ready) void load()
+    },
+    { immediate: true }
+  )
 })
 
 const patch = computed(() => (profile.value ? userDetailsPatch(profile.value, details) : null))
@@ -133,6 +140,7 @@ async function changePassword() {
   if (!result) return
   Object.assign(passwords, { current: '', next: '', confirm: '' })
   if (profile.value) profile.value = { ...profile.value, hasPassword: true }
+  emit('passwordChanged')
 }
 </script>
 
@@ -277,7 +285,11 @@ async function changePassword() {
             />
           </UiField>
         </UiFormGrid>
-        <p class="pnl-note">{{ t('securityProfile.passwordEffect') }}</p>
+        <p class="pnl-note">{{
+          principal?.kind === 'member'
+            ? t('securityProfile.passwordEffectMember')
+            : t('securityProfile.passwordEffectAdmin')
+        }}</p>
         <UiErrorInline
           v-if="passwordAction.error.value"
           :error="passwordAction.errorDetail.value ?? passwordAction.error.value"

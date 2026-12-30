@@ -7,6 +7,8 @@ const { t } = useI18n()
 const auth = useConsoleAuth()
 const toasts = useToasts()
 const signingOut = ref(false)
+/** Bumped to reload the session list after a password change ends sessions. */
+const sessionsKey = ref(0)
 onMounted(() => void auth.refresh())
 async function signOut() {
   signingOut.value = true
@@ -131,10 +133,10 @@ function guardWorkerSelection(value: unknown) {
       </div>
       <TeamFeatures v-for="team in ownedTeams" :key="`features-${team.teamId}`" :team="team.teamId" />
     </template>
-    <SecurityProfile />
+    <SecurityProfile @password-changed="sessionsKey++" />
     <SecurityTwoFactor />
     <SecurityApiKeys />
-    <SecuritySessions />
+    <SecuritySessions :key="sessionsKey" />
     <UiToasts />
     <StepUpDialog />
   </main>

@@ -2710,8 +2710,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'securityProfile.changePassword': '修改密码',
   'securityProfile.setPassword': '设置密码',
   'securityProfile.savePassword': '保存密码',
-  'securityProfile.passwordEffect':
-    '当前会话保持登录，其他会话都会结束；与旧密码关联的凭据会失效，包括管理员创建的 API 密钥。',
+  'securityProfile.passwordEffectMember':
+    '当前会话保持登录，其他会话和已连接的 MCP 客户端都会退出。您的 API 密钥仍然有效，如不再信任，请在 API 密钥中撤销。',
+  'securityProfile.passwordEffectAdmin':
+    '当前会话保持登录，其他会话都会结束。您创建的 API 密钥也会被撤销，包括脚本正在使用的密钥。',
   'securityProfile.passwordChanged': '密码已保存，已结束 {count} 个其他会话',
   'memberKeyPolicy.title': '成员 API 密钥',
   'memberKeyPolicy.subtitle': '成员创建密钥的限制，以及所有已创建的密钥',
