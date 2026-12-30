@@ -233,14 +233,14 @@ describe('UiErrorState', () => {
   })
 
   it('does not repeat a summary shown verbatim inside Details but still copies it', async () => {
-    const message = 'A future job is already pending or running'
+    const message = 'An exec session is already running in this container'
     const wrapper = mount(ErrorState, {
-      props: { error: new ConsoleApiError(409, message, 'OF_FUTURE_BUSY', 'err_3') },
+      props: { error: new ConsoleApiError(409, message, 'OF_CONTAINER_EXEC_BUSY', 'err_3') },
     })
     expect(wrapper.get('.error-state-summary').text()).toBe(message)
     const pre = wrapper.get('details pre').text()
     expect(pre).not.toContain(message)
-    expect(pre).toContain('code: OF_FUTURE_BUSY')
+    expect(pre).toContain('code: OF_CONTAINER_EXEC_BUSY')
     expect(pre).toContain('errorId: err_3')
     await wrapper.get('[data-error-copy]').trigger('click')
     await flushPromises()

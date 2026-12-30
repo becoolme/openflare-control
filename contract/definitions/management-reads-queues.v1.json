@@ -29,6 +29,7 @@
         "messageRetentionMs",
         "nextExpectedSampleAt",
         "note",
+        "noteCode",
         "oldestMessageAgeMs",
         "producerWorkers[].bindings[]",
         "producerWorkers[].name",
@@ -55,7 +56,7 @@
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/queues/{queueId}/stats",
       "io": "query",
-      "fields": ["history"],
+      "fields": ["history", "noteCode"],
       "owner": "queues",
       "basis": {
         "kind": "status-quo"

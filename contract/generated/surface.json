@@ -11413,6 +11413,13 @@
           "defaulted": false
         },
         {
+          "path": "support.browserSessions.noteCode",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "support.browserSessions.status",
           "type": "string",
           "optional": false,
@@ -11421,6 +11428,13 @@
         },
         {
           "path": "support.liveSessions.note",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "support.liveSessions.noteCode",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -11441,6 +11455,13 @@
           "defaulted": false
         },
         {
+          "path": "support.quickActions.noteCode",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "support.quickActions.status",
           "type": "string",
           "optional": false,
@@ -11449,6 +11470,13 @@
         },
         {
           "path": "support.runs.note",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "support.runs.noteCode",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -16039,6 +16067,23 @@
           "optional": true,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "noteCode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "queue_data_plane",
+              "not_reported"
+            ]
+          },
+          "values": [
+            "queue_data_plane",
+            "not_reported"
+          ]
         },
         {
           "path": "oldestMessageAgeMs",
@@ -92714,6 +92759,7 @@
       "inFlight",
       "messageRetentionMs",
       "note",
+      "noteCode",
       "oldestMessageAgeMs",
       "producerWorkers",
       "producers",

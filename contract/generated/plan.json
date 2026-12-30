@@ -11469,12 +11469,16 @@
             "engine",
             "runnerName",
             "support.browserSessions.note",
+            "support.browserSessions.noteCode",
             "support.browserSessions.status",
             "support.liveSessions.note",
+            "support.liveSessions.noteCode",
             "support.liveSessions.status",
             "support.quickActions.note",
+            "support.quickActions.noteCode",
             "support.quickActions.status",
             "support.runs.note",
+            "support.runs.noteCode",
             "support.runs.status",
             "totals.bindings",
             "totals.workers",
@@ -13965,6 +13969,7 @@
             "messageRetentionMs",
             "nextExpectedSampleAt",
             "note",
+            "noteCode",
             "oldestMessageAgeMs",
             "producerWorkers[].bindings[]",
             "producerWorkers[].name",
@@ -13992,7 +13997,8 @@
           "path": "/api/v1/cells/{cellId}/queues/{queueId}/stats",
           "io": "query",
           "fields": [
-            "history"
+            "history",
+            "noteCode"
           ],
           "owner": "queues",
           "basis": {
