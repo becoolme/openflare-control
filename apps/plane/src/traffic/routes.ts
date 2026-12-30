@@ -48,7 +48,7 @@ export function registerTrafficRoutes(app: Hono, deps: AdminDeps): void {
     return c.json({ data: result })
   })
 
-  // Top Paths is opt-in per project. `false` deletes stored path rows in the
+  // Top Paths is on by default and set per project. `false` deletes stored path rows in the
   // same transaction instead of merely hiding them.
   app.get('/api/v1/teams/:teamId/analytics/settings', async (c) => {
     const teamId = c.req.param('teamId')

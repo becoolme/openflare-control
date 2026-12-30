@@ -4177,7 +4177,18 @@ export const en = {
   'worker.analytics.bytes': 'Bytes',
   'worker.analytics.topPaths': 'Top paths',
   'worker.analytics.topPathsOffBody':
-    'Top Paths is opt-in per project and currently off, so paths are not collected.',
+    'Top Paths is off for project {project}, so paths are not collected. Turn it on to start collecting.',
+  'worker.analytics.topPathsNoProject':
+    'This Worker does not belong to a project, so its paths are not collected.',
+  'topPaths.switchAria': 'Collect top paths for project {project}',
+  'topPaths.hint':
+    'Shows which URL paths get the most requests, for every Worker and app in this project. IDs in paths are folded and query strings are dropped.',
+  'topPaths.offTitle': 'Turn off Top Paths for {project}?',
+  'topPaths.offBody':
+    'This applies to every Worker and app in the project. Paths collected so far are deleted and cannot be restored.',
+  'topPaths.offAction': 'Turn off and delete',
+  'topPaths.turnedOn': 'Top Paths is on for {project}',
+  'topPaths.turnedOff': 'Top Paths is off for {project}',
   'worker.analytics.noPathData': 'No path data yet.',
   'worker.analytics.countries': 'Countries',
   'worker.analytics.noGeoData': 'No geo data yet.',

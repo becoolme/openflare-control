@@ -53,14 +53,14 @@ describe('validateFeatureDefinitions ownership uniqueness', () => {
     ).toThrow('MCP tool execute is owned by both one and two')
   })
 
-  it('keeps team traffic analytics in the analytics feature inventory', () => {
-    const analytics = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'analytics')
-    expect(analytics?.owns.apiRoutes).toEqual(
-      expect.arrayContaining([
-        'GET /api/v1/teams/:teamId/analytics',
-        'GET /api/v1/teams/:teamId/analytics/settings',
-        'PUT /api/v1/teams/:teamId/analytics/settings',
-      ])
-    )
+  it('does not tie Worker traffic analytics to Analytics Engine', () => {
+    const owned = OF_FEATURE_DEFINITIONS.flatMap((feature) => [
+      ...feature.owns.apiRoutes,
+      ...feature.owns.consoleRoutes,
+    ])
+    expect(owned).not.toContain('GET /api/v1/teams/:teamId/analytics')
+    expect(owned).not.toContain('PUT /api/v1/teams/:teamId/analytics/settings')
+    expect(owned).not.toContain('/workers/:name/analytics')
+    expect(owned).toContain('/observability/analytics')
   })
 })

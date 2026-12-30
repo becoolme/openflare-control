@@ -3959,7 +3959,17 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'worker.analytics.bandwidthOut': '出站頻寬',
   'worker.analytics.bytes': '位元組',
   'worker.analytics.topPaths': '熱門路徑',
-  'worker.analytics.topPathsOffBody': '熱門路徑按專案選擇加入，目前關閉，因此不會收集路徑。',
+  'worker.analytics.topPathsOffBody':
+    '專案 {project} 已關閉熱門路徑，不會收集路徑。開啟後開始收集。',
+  'worker.analytics.topPathsNoProject': '此 Worker 不屬於任何專案，因此不會收集路徑。',
+  'topPaths.switchAria': '收集專案 {project} 的熱門路徑',
+  'topPaths.hint':
+    '顯示哪些 URL 路徑的請求最多，對此專案的所有 Worker 和應用程式生效。路徑中的 ID 會合併，查詢參數會去掉。',
+  'topPaths.offTitle': '關閉 {project} 的熱門路徑？',
+  'topPaths.offBody': '對此專案的所有 Worker 和應用程式生效。已收集的路徑會被刪除，無法復原。',
+  'topPaths.offAction': '關閉並刪除',
+  'topPaths.turnedOn': '已為 {project} 開啟熱門路徑',
+  'topPaths.turnedOff': '已為 {project} 關閉熱門路徑',
   'worker.analytics.noPathData': '暫無路徑資料。',
   'worker.analytics.countries': '國家/地區',
   'worker.analytics.noGeoData': '暫無地理資料。',

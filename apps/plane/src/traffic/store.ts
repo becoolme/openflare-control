@@ -88,6 +88,8 @@ async function hostOwnerCells(
   return out
 }
 
+/** Top Paths is on unless the host's project turned it off. A host outside any
+ * project stays off: nobody could turn it off there. */
 async function hostSettings(
   client: Pool | PoolClient,
   hostnames: string[]
@@ -95,7 +97,7 @@ async function hostSettings(
   if (hostnames.length === 0) return new Map()
   const { rows } = await client.query(
     `select h.hostname, e.project_id as project_id,
-            coalesce(s.top_paths_enabled, false) as top_paths_enabled,
+            (e.project_id is not null and coalesce(s.top_paths_enabled, true)) as top_paths_enabled,
             h.status, h.id as claim_id,
             greatest(h.claimed_at, coalesce(h.verified_at, h.claimed_at)) as traffic_start
        from plane_hostnames h
@@ -1210,7 +1212,7 @@ export async function listTrafficSettings(
 ): Promise<TrafficSettingsRow[]> {
   const { rows } = await client.query(
     `select p.project_id, p.name,
-            coalesce(s.top_paths_enabled, false) as top_paths_enabled,
+            coalesce(s.top_paths_enabled, true) as top_paths_enabled,
             s.updated_at
        from plane_projects p
        left join plane_traffic_settings s using (project_id)

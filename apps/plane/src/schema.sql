@@ -5917,14 +5917,15 @@ create index if not exists plane_traffic_path_day_claim
 create index if not exists plane_traffic_country_day_claim
   on plane_traffic_country_day (claim_id);
 
--- Top Paths is opt-in per project. A missing row means "off": the path
--- dimension is not stored, and turning an existing row off deletes the
--- project's stored path rows instead of merely hiding them.
+-- Top Paths is on by default and set per project. A missing row means "on".
+-- While a project is off its path dimension is not stored, and turning it off
+-- deletes the project's stored path rows instead of merely hiding them.
 create table if not exists plane_traffic_settings (
   project_id text primary key references plane_projects(project_id) on delete cascade,
-  top_paths_enabled boolean not null default false,
+  top_paths_enabled boolean not null default true,
   updated_at timestamptz not null default now()
 );
+alter table plane_traffic_settings alter column top_paths_enabled set default true;
 -- Step-up policy (2FA step-up design, #374). One row; absent means the
 -- Recommended preset. `actions` maps catalog action ids to modes; ids missing
 -- from it take their Recommended mode, unknown ids are ignored.

@@ -117,12 +117,12 @@ describe('worker Containers tab feature gate', () => {
     expect(wrapper.text()).not.toContain('Containers')
   })
 
-  it('hides the Analytics tab when its installation feature is not on', async () => {
+  it('keeps the Analytics tab when the Analytics Engine feature is not on', async () => {
     featureOn.value = { analytics: false }
     const wrapper = mountDetail()
     await flushPromises()
     expect(wrapper.text()).toContain('Containers')
-    expect(wrapper.text()).not.toContain('Analytics')
+    expect(wrapper.text()).toContain('Analytics')
   })
 
   it('keeps the per-cell capability requirement when the feature is on', async () => {

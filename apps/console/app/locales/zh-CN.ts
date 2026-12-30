@@ -3956,7 +3956,17 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.analytics.bandwidthOut': '出站带宽',
   'worker.analytics.bytes': '字节',
   'worker.analytics.topPaths': '热门路径',
-  'worker.analytics.topPathsOffBody': '热门路径按项目选择加入，目前关闭，因此不会收集路径。',
+  'worker.analytics.topPathsOffBody':
+    '项目 {project} 已关闭热门路径，不会收集路径。打开后开始收集。',
+  'worker.analytics.topPathsNoProject': '此 Worker 不属于任何项目，因此不会收集路径。',
+  'topPaths.switchAria': '收集项目 {project} 的热门路径',
+  'topPaths.hint':
+    '显示哪些 URL 路径的请求最多，对此项目的所有 Worker 和应用生效。路径中的 ID 会合并，查询参数会去掉。',
+  'topPaths.offTitle': '关闭 {project} 的热门路径？',
+  'topPaths.offBody': '对此项目的所有 Worker 和应用生效。已收集的路径会被删除，无法恢复。',
+  'topPaths.offAction': '关闭并删除',
+  'topPaths.turnedOn': '已为 {project} 打开热门路径',
+  'topPaths.turnedOff': '已为 {project} 关闭热门路径',
   'worker.analytics.noPathData': '暂无路径数据。',
   'worker.analytics.countries': '国家/地区',
   'worker.analytics.noGeoData': '暂无地理数据。',

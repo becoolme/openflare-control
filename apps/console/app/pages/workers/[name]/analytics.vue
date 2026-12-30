@@ -182,10 +182,21 @@ const rangeLabel = computed(
         <section class="card" style="padding: 14px 16px">
           <div class="ta-head">
             <h2>{{ t('worker.analytics.topPaths') }}</h2>
-            <UiBadge v-if="!data.topPathsEnabled" tone="neu">{{ t('overview.off') }}</UiBadge>
+            <TopPathsSwitch
+              v-if="worker?.projectName"
+              :team="worker.teamId"
+              :project="worker.projectName"
+              :aria-label="t('topPaths.switchAria', { project: worker.projectName })"
+              @changed="load()"
+            />
+            <UiBadge v-else tone="neu">{{ t('overview.off') }}</UiBadge>
           </div>
-          <p v-if="!data.topPathsEnabled" class="muted" style="font-size: 12.5px; margin: 0">
-            {{ t('worker.analytics.topPathsOffBody') }}
+          <p v-if="!data.topPathsEnabled" class="muted" style="font-size: 12.5px; margin: 0" data-top-paths-off>
+            {{
+              worker?.projectName
+                ? t('worker.analytics.topPathsOffBody', { project: worker.projectName })
+                : t('worker.analytics.topPathsNoProject')
+            }}
           </p>
           <table v-else-if="data.topPaths.length" class="tbl">
             <tbody>
@@ -265,6 +276,7 @@ const rangeLabel = computed(
 .ta-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
   gap: 12px;
 }
 .ta-head {

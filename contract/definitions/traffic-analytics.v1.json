@@ -31,7 +31,7 @@
         "kind": "status-quo"
       },
       "evidence": ["apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"],
-      "description": "Per-project Top Paths opt-in listing."
+      "description": "Per-project Top Paths setting listing."
     },
     {
       "id": "traffic.settings.write",
@@ -155,7 +155,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered response schema; the e2e suite reads the settings surface after opt-in."
+      "evidence": "Registered response schema; the e2e suite reads the settings surface after a change."
     },
     {
       "operation": "traffic.settings.write",
