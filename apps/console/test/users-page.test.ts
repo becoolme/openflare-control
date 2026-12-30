@@ -129,6 +129,12 @@ function installApi() {
       target.login = next
       return { user: { ...target }, sessionsRevoked: 1, sessionContinues: false }
     }
+    const mfaMatch = path.match(/^\/api\/v1\/members\/([^/]+)\/mfa$/)
+    if (mfaMatch && method === 'DELETE') {
+      const target = currentUsers.find((entry) => entry.login === mfaMatch[1])!
+      target.hasSecondFactor = false
+      return { login: target.login, totpRemoved: true, sessionsRevoked: 1 }
+    }
     if (path.endsWith('/password-reset-link') && method === 'POST') {
       const match = path.match(/^\/api\/v1\/users\/([^/]+)\/password-reset-link$/)
       return resetResult(decodeURIComponent(match![1]!))
@@ -294,6 +300,27 @@ describe('users administration page', () => {
     expect(value).toContain('d'.repeat(64))
     const stored = `${storageValues(localStorage)}${storageValues(sessionStorage)}`
     expect(stored).not.toContain('ofr_')
+  })
+
+  it("resets a member's second factors after a confirmation", async () => {
+    currentUsers.find((entry) => entry.login === 'member1')!.hasSecondFactor = true
+    const wrapper = await mountPage()
+    await chooseUserAction(wrapper, 'member1', 'Reset two-factor')
+    const reset = () => apiCalls('DELETE', '/api/v1/members/member1/mfa')
+    expect(reset()).toHaveLength(0)
+    const confirm = wrapper.get('[data-test="mfa-reset-confirm"]')
+    expect(confirm.text()).toContain('every passkey and the recovery codes')
+    expect(confirm.text()).toContain('sessions end')
+    await wrapper.get('[data-test="confirm-mfa-reset"]').trigger('click')
+    await flushPromises()
+    expect(reset()).toHaveLength(1)
+    expect(toastOk).toHaveBeenCalledWith('Two-factor authentication reset for member1')
+    expect(wrapper.find('[data-test="mfa-reset-confirm"]').exists()).toBe(false)
+  })
+
+  it('offers no second-factor reset to a member without one', async () => {
+    const wrapper = await mountPage()
+    await expect(chooseUserAction(wrapper, 'member1', 'Reset two-factor')).rejects.toThrow()
   })
 
   it('changes a user role through the row menu', async () => {

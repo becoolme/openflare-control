@@ -72,6 +72,7 @@ const teamsError = ref<unknown>(null)
 const createAction = useAction()
 const revokeAction = useAction()
 const resetAction = useAction()
+const mfaAction = useAction()
 const roleAction = useAction()
 const statusAction = useAction()
 const detailsAction = useAction()
@@ -214,7 +215,7 @@ function openRowMenu(event: MouseEvent, user: ConsoleUser) {
   event.preventDefault()
   event.stopPropagation()
   rowMenu.x = Math.min(event.clientX, window.innerWidth - 220)
-  rowMenu.y = Math.min(event.clientY, window.innerHeight - 240)
+  rowMenu.y = Math.min(event.clientY, window.innerHeight - 280)
   rowMenu.user = user
   rowMenu.open = true
 }
@@ -233,6 +234,9 @@ const rowActions = computed<RowMenuAction[]>(() => {
     actions.push({ key: 'disable', label: t('users.actions.disable'), icon: 'lock', danger: true })
     actions.push({ key: 'reset', label: t('users.actions.resetLink'), icon: 'key' })
   }
+  // The plane resets members only; an owner or admin uses the break-glass command.
+  if (user.role === 'member' && user.hasSecondFactor)
+    actions.push({ key: 'mfa', label: t('users.actions.resetMfa'), icon: 'shield', danger: true })
   return actions
 })
 
@@ -245,6 +249,7 @@ function pickRowAction(key: string) {
   else if (key === 'rename') openRenameDialog(user)
   else if (key === 'disable' || key === 'enable') openStatusDialog(user)
   else if (key === 'reset') openResetDialog(user)
+  else if (key === 'mfa') openMfaDialog(user)
 }
 
 /* ---------- change role ---------- */
@@ -514,6 +519,35 @@ async function issueResetLink() {
     expiresAt: result.expiresAt ?? null,
     emailed: false,
   }
+}
+
+/* ---------- reset second factors ---------- */
+
+const mfaTarget = ref<ConsoleUser | null>(null)
+
+function openMfaDialog(user: ConsoleUser) {
+  mfaTarget.value = user
+  mfaAction.error.value = null
+}
+
+function closeMfaDialog() {
+  if (mfaAction.pending.value) return
+  mfaTarget.value = null
+}
+
+async function resetMfa() {
+  const user = mfaTarget.value
+  if (!user) return
+  const result = await mfaAction.run(
+    () =>
+      consoleApi<{ login: string }>(`/api/v1/members/${encodeURIComponent(user.login)}/mfa`, {
+        method: 'DELETE',
+      }),
+    { success: () => t('users.mfaResetDone', { login: user.login }) }
+  )
+  if (!result) return
+  mfaTarget.value = null
+  await loadUsers()
 }
 
 function closeShownLink() {
@@ -950,6 +984,39 @@ function inviteRoleLabel(invite: InviteInfo) {
             @click="issueResetLink"
             >{{ resetAction.pending.value ? t('users.resetCreating') : t('users.resetConfirm') }}
           </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <UiDialog
+      :open="mfaTarget"
+      :title="t('users.mfaResetTitle', { login: mfaTarget?.login ?? '' })"
+      width="480px"
+      alert
+      :static="mfaAction.pending.value"
+      @close="closeMfaDialog"
+    >
+      <div class="dlg-body" data-test="mfa-reset-confirm">
+        <p class="users-warning">{{ t('users.mfaResetBody', { login: mfaTarget?.login ?? '' }) }}</p>
+        <p class="muted">{{ t('users.mfaResetEffect') }}</p>
+        <UiErrorInline
+          v-if="mfaAction.error.value"
+          :error="mfaAction.errorDetail.value ?? mfaAction.error.value"
+        />
+        <div class="dlg-acts">
+          <UiButton type="button" :disabled="mfaAction.pending.value" @click="closeMfaDialog">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="danger"
+            type="button"
+            data-test="confirm-mfa-reset"
+            :disabled="mfaAction.pending.value"
+            @click="resetMfa"
+            >{{
+              mfaAction.pending.value ? t('users.mfaResetting') : t('users.mfaResetConfirm')
+            }}</UiButton
+          >
         </div>
       </div>
     </UiDialog>

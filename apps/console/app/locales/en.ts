@@ -720,6 +720,7 @@ export const en = {
   'users.actions.disable': 'Disable account',
   'users.actions.enable': 'Enable account',
   'users.actions.resetLink': 'Reset link',
+  'users.actions.resetMfa': 'Reset two-factor',
   'users.roleDialogTitle': 'Change role for {login}',
   'users.roleLabel': 'Console role',
   'users.roleHint':
@@ -773,6 +774,14 @@ export const en = {
   'users.resetExpiry': 'The single-use link is valid for 24 hours.',
   'users.resetConfirm': 'Create reset link',
   'users.resetCreating': 'Creating…',
+  'users.mfaResetTitle': 'Reset two-factor authentication for {login}?',
+  'users.mfaResetBody':
+    'This removes the authenticator app, every passkey and the recovery codes. Until {login} sets them up again, the password alone signs in.',
+  'users.mfaResetEffect':
+    'All of their sessions end, and their API keys and MCP connections are revoked.',
+  'users.mfaResetConfirm': 'Reset two-factor',
+  'users.mfaResetting': 'Resetting…',
+  'users.mfaResetDone': 'Two-factor authentication reset for {login}',
 
   'workers.title': 'Workers',
   'workers.subtitle':
@@ -2846,6 +2855,37 @@ export const en = {
   'apiKeys.allowedTeams': 'Allowed teams',
   'apiKeys.allowedScopes': 'Allowed scopes',
   'apiKeys.reload': 'Reload',
+  'securityProfile.title': 'Profile and password',
+  'securityProfile.subtitle': 'Your name, email and password',
+  'securityProfile.signedInAs': 'Signed in as {login}',
+  'securityProfile.emailHint': 'Used for password resets and account notices.',
+  'securityProfile.emailProof': 'Needed to change your email.',
+  'securityProfile.currentPassword': 'Current password',
+  'securityProfile.currentCredential': 'Current credential',
+  'securityProfile.currentCredentialHint':
+    'This account has no password yet. Enter the credential you signed in with.',
+  'securityProfile.currentRequired': 'Enter it to confirm this change.',
+  'securityProfile.saved': 'Profile updated',
+  'securityProfile.changePassword': 'Change password',
+  'securityProfile.setPassword': 'Set a password',
+  'securityProfile.savePassword': 'Save password',
+  'securityProfile.passwordEffectMember':
+    'You stay signed in here; every other session and connected MCP client is signed out. Your API keys keep working: revoke any you no longer trust under API keys.',
+  'securityProfile.passwordEffectAdmin':
+    'You stay signed in here; every other session ends. API keys you created are revoked too, including ones your scripts use.',
+  'securityProfile.passwordChanged': 'Password saved. Other sessions ended: {count}',
+  'memberKeyPolicy.title': 'Member API keys',
+  'memberKeyPolicy.subtitle': 'Limits for keys members create, and every key in use',
+  'memberKeyPolicy.enabled': 'Let members create and use API keys',
+  'memberKeyPolicy.disableEffect': 'Existing member keys stop working while this is off.',
+  'memberKeyPolicy.maxExpiry': 'Longest lifetime (days)',
+  'memberKeyPolicy.newKeysOnly': 'Applies to keys created from now on.',
+  'memberKeyPolicy.maxKeys': 'Active keys per member',
+  'memberKeyPolicy.rangeError': 'Enter a whole number from 1 to {max}.',
+  'memberKeyPolicy.saved': 'Member API key limits saved',
+  'memberKeyPolicy.keysTitle': 'Keys members created',
+  'memberKeyPolicy.member': 'Member',
+  'memberKeyPolicy.allTeams': "All of the member's teams",
 
   'adminApiKeys.eyebrow': 'Access',
   'adminApiKeys.title': 'API keys',
@@ -7766,6 +7806,9 @@ export const en = {
   'doClass.inactiveWorker': '{worker} (inactive)',
   'appsNew.versionDefault': '{version} (default)',
   'notifications.emailNotConfigured': 'Email (SMTP not configured)',
+  'notifications.emailSetup': 'Email needs an SMTP server.',
+  'notifications.emailSetupLink': 'Set it up in platform settings',
+  'notifications.emailAskAdmin': 'Email needs an SMTP server. Ask an administrator to set it up.',
   'hyperdrive.detail.portDefault': '{port} (default)',
   'hyperdrive.detail.noCellBody':
     'Hyperdrive configs live on a cell — select or add a cell to view {name}.',

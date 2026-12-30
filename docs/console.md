@@ -279,6 +279,20 @@ member-usable resource scopes (see
 broader than the member's current access, and revoking a key, removing a team,
 changing a role or disabling/resetting the member takes effect immediately.
 
+The administrator sets the limits in Settings → Platform → **Member API keys**:
+whether members may use keys at all, the longest lifetime and how many active
+keys each member may hold. Turning keys off also stops existing ones until it
+is turned on again. The same panel lists every member's keys and can revoke
+them.
+
+#### Profile and password
+
+**Profile and password** in Settings → Account (Workspace for members) changes
+your own display name, email and password. A new email needs the current
+password. A new password keeps the current session and ends every other one. An
+administrator's own API keys are revoked with it; a member's API keys keep
+working until revoked.
+
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 
 A passkey is bound to one site: `CONSOLE_PUBLIC_ORIGIN` on the control plane,
@@ -302,7 +316,8 @@ existing passkey stops working: browsers offer it only on the old origin. A
 user who has an authenticator app or a recovery code signs in with it, removes
 the old passkeys and adds new ones. A user whose only factor is a passkey and
 who has no recovery code left is locked out: the administrator resets a
-member (`DELETE /api/v1/members/{login}/mfa`), and the admin's own factor is
+member (Users → the member's menu → **Reset two-factor**, or
+`DELETE /api/v1/members/{login}/mfa`), and the admin's own factor is
 cleared with the break-glass command in
 [operations.md](operations.md#admin-second-factor-break-glass). Before moving
 the console, make sure everyone has a recovery code or a second kind of
@@ -315,7 +330,8 @@ report zero, as synced passkeys do. Challenges are kept by the plane, valid
 for 5 minutes, bound to the session and purpose that asked, and used once.
 
 The administrator can reset a member who lost every factor
-(`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
+(Users → the member's menu → **Reset two-factor**, or
+`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
 recovery codes), which also ends that member's sessions. An administrator who lost the app and every recovery code uses the
 break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
 

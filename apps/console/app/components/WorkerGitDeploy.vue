@@ -12,6 +12,7 @@ import { apiGitDeploymentJobs } from '~/composables/useConsoleApi'
 import GitSourceBindingForm from './GitSourceBindingForm.vue'
 import GitSourceBindingSummary from './GitSourceBindingSummary.vue'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import {
   formatGitTimestamp,
   isValidGitBranchName,
@@ -518,9 +519,12 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
     </div>
 
     <div v-if="initiallyLoading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
-    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">{{
-      t('gitDeployments.notConfigured')
-    }}</div>
+    <div v-else-if="unavailable" class="muted" style="padding: 14px 16px">
+      <OperatorSetup
+        :docs="OPERATOR_DOCS.githubInstallations"
+        message-key="gitDeployments.notConfigured"
+      />
+    </div>
 
     <template v-else>
       <div

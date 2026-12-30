@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import {
   formatGitTimestamp,
   gitDeploymentBuildLogTail,
@@ -49,7 +50,10 @@ const buildLogTailLabel = computed(() =>
 <template>
   <div v-if="error" role="alert" style="color: var(--err); font-size: 12.5px">{{ error }}</div>
   <div v-else-if="unavailable" class="muted" style="font-size: 13px">
-    {{ t('gitDeployments.notConfigured') }}
+    <OperatorSetup
+      :docs="OPERATOR_DOCS.githubInstallations"
+      message-key="gitDeployments.notConfigured"
+    />
   </div>
   <div v-else-if="!job" class="muted" style="font-size: 13px">{{
     t('gitDeployments.noDeployments')

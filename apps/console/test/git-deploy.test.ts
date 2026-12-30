@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import GitDeploymentSummary from '~/components/GitDeploymentSummary.vue'
 import WorkerGitDeploy from '~/components/WorkerGitDeploy.vue'
 import Badge from '~/components/ui/Badge.vue'
@@ -109,6 +110,7 @@ const NuxtLink = defineComponent({
 
 const global = {
   components: {
+    OperatorSetup,
     NuxtLink,
     UiBadge: Badge,
     UiButton: Button,

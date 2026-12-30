@@ -7,6 +7,7 @@ import {
   standalonePath,
 } from '~/utils/standaloneContainers'
 import { statusLabel } from '~/utils/statusLabel'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 /**
  * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
@@ -74,7 +75,9 @@ const { copy } = useCopy()
     <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('appDetail.loading')" />
     <div v-else-if="unsupported" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('appDetail.unsupportedTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px"><I18nText keypath="appDetail.unsupportedBody"><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></p>
+      <OperatorSetup :docs="OPERATOR_DOCS.standaloneContainers" style="margin-bottom: 10px">
+        <template #message><I18nText keypath="appDetail.unsupportedBody"><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></template>
+      </OperatorSetup>
       <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
