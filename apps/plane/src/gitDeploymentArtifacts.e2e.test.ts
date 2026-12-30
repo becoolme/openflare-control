@@ -82,7 +82,7 @@ let installationCounter = 3_000_000_000 + (randomBytes(2).readUInt16BE(0) % 1000
 maybe('trusted-runner artifact deployment API', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
-  let legacyRunnerAuthApp: ReturnType<typeof createApp>
+  let noRunnerTokenApp: ReturnType<typeof createApp>
   const bundles = new MemoryBundles()
   const assetStore = new MemoryAssetStore()
   const adminJson = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
@@ -111,7 +111,7 @@ maybe('trusted-runner artifact deployment API', () => {
       gitRunnerLeaseMs: 30_000,
     }
     app = createApp({ ...deps, gitRunnerToken: RUNNER_TOKEN })
-    legacyRunnerAuthApp = createApp({ ...deps, gitRunnerToken: '' })
+    noRunnerTokenApp = createApp({ ...deps, gitRunnerToken: '' })
   })
 
   afterAll(async () => {
@@ -763,7 +763,7 @@ maybe('trusted-runner artifact deployment API', () => {
     )
   })
 
-  it('enforces scoped runner auth, runner ownership, and the documented admin fallback', async () => {
+  it('enforces scoped runner auth and runner ownership with no admin fallback', async () => {
     const fixture = await createFixture()
     await claimAndAdvance(fixture.jobId, 'UPLOADING')
     const bundle = makeBundle(`auth-${fixture.suffix}`)
@@ -787,14 +787,16 @@ maybe('trusted-runner artifact deployment API', () => {
     expect(wrongRunner.status).toBe(409)
     expect(wrongRunner.body.error.code).toBe('OF_GIT_DEPLOYMENT_RUNNER_MISMATCH')
 
-    const fallback = await raw(
+    // No scoped token configured: the admin bearer is still refused.
+    const noScopedToken = await raw(
       'PUT',
       path,
       bundle.bytes,
       { authorization: `Bearer ${TOKEN}`, 'x-git-runner-id': RUNNER_ID },
-      legacyRunnerAuthApp
+      noRunnerTokenApp
     )
-    expect(fallback.status).toBe(201)
+    expect(noScopedToken.status).toBe(401)
+    expect(noScopedToken.body.error.code).toBe('OF_GIT_RUNNER_UNAUTHORIZED')
   })
 
   it('rejects uploads outside UPLOADING and rejects terminal jobs', async () => {

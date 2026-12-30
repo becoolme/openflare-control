@@ -55,7 +55,7 @@ export interface AdminDeps {
       passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
       passkeys are unavailable. */
   consolePublicOrigin?: string
-  /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
+  /** Scoped credential for /api/internal/git-deploy; when absent every runner request is refused. */
   gitRunnerToken?: string
   /** Dedicated credential for /api/internal/image-builds; no admin or git-runner fallback. */
   buildRunnerToken?: string
