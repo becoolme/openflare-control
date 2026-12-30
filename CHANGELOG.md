@@ -2,18 +2,20 @@
 
 ## 2026-12-30 — 0.22.0: passkey-only sign-in, add-node wizard and console coverage
 
-0.22.0 carries 7 reviewed changes since 0.21.0. The headline changes:
+0.22.0 carries 8 reviewed changes since 0.21.0. The headline changes:
 
 - **Sign in with a passkey alone.** The sign-in page has a "Sign in with a passkey" button and, where the browser supports it, passkey autofill in the login field. A discoverable passkey signs in without a password and ends in the same verified session as password plus second factor (#2580).
 - **Add a node from the console.** The Cells page has an "Add node" wizard that registers the cell, sets its endpoint, issues the enrollment token and shows the install command, so a second host no longer needs `docs/cells.md` and four API calls (#2582).
 - **Top Paths on by default.** Projects store their top request paths unless they are turned off. The Worker Analytics page and project settings have a switch, and Worker Analytics no longer needs the `analytics` feature or ClickHouse (#2581).
 - **API features reach the console.** Profile and password editing, member API key policy and revocation, two-factor reset for members, R2 S3 tokens, team rename and delete, extension credentials and app stack value rotation now have console controls (#2583, #2584).
+- **Git runner needs its own token.** The deprecated `ADMIN_FALLBACK` is gone: the plane no longer accepts the master admin token on the git-runner queue, and the runner no longer falls back to `PLANE_ADMIN_TOKEN` (#2587).
 - **Translated plane copy.** Step-up action descriptions, Browser Run notes, official template descriptions and several plane errors show in the user's language (#2579).
 
 The pinned Runtime stays at OpenFlare `550935ef`.
 
 ### Upgrade notes
 
+- **Breaking: configure the scoped git-runner token before upgrading** (#2587). A plane without `PLANE_GIT_RUNNER_TOKEN` now refuses every git-runner request, and a runner without `GIT_RUNNER_TOKEN` refuses to start. Set the same scoped credential, distinct from the admin token, as `PLANE_GIT_RUNNER_TOKEN`/`PLANE_GIT_RUNNER_TOKEN_FILE` on the plane and `GIT_RUNNER_TOKEN`/`GIT_RUNNER_TOKEN_FILE` on the runner. All-in-one installs already generate and mount this pair. Before upgrading, check that `diagnostics.gitRunnerAuth.scopedTokenConfigured` on `GET /healthz` is `true` wherever git deployments are used. The healthz diagnostic now carries only `scopedTokenConfigured`.
 - **Upgrade the plane first.** This release adds the `plane_passkey_sign_in_challenges` table and changes the `plane_traffic_settings.top_paths_enabled` default to `true` (#2580, #2581). Both are additive. Upgrade the management plane before remote node updaters; the all-in-one updater already applies this order.
 - **Top Paths starts recording for existing projects** (#2581). A project with no Top Paths setting now counts as on, so the plane starts storing its path rows after the upgrade. Projects that were explicitly turned off stay off. Turn it off per project in project settings or on the Worker Analytics page.
 - **Worker Analytics routes moved to core** (#2581). `GET /teams/:teamId/analytics` and `GET`/`PUT` on `.../analytics/settings` no longer depend on the `analytics` feature. Installations that turned `analytics` off still serve Worker Analytics.
@@ -25,6 +27,7 @@ The pinned Runtime stays at OpenFlare `550935ef`.
 
 - Passwordless passkey sign-in: `POST /api/v1/auth/passkey/options` and `POST /api/v1/auth/passkey/sign-in`, single-use five-minute challenges, shared sign-in limiters and `auth.sign_in` audit events with `method: 'passkey'` (#2580).
 - Top Paths defaults to on; Worker Analytics routes move to the core routes (#2581).
+- Git-runner authentication accepts only `PLANE_GIT_RUNNER_TOKEN`; the `ADMIN_FALLBACK` path, its startup warning and the `adminFallback*` healthz fields are removed (#2587).
 - Browser Run support notes and queue stats notes carry a stable `noteCode` next to `note` (#2579).
 
 ### Console
