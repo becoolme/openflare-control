@@ -175,9 +175,13 @@ function teamOptionLabel(team: { teamId: string; name?: string | null }) {
   if (!name) return team.teamId
   return name === team.teamId ? name : `${name} · ${team.teamId}`
 }
+/** The closed select shows the chosen option's text right after the status
+ * badge, so the chosen cell is named by id alone. Other cells carry their
+ * status only when it is not ACTIVE, the state worth noticing in the list. */
 function cellOptionLabel(cell: { cellId: string; status?: string | null }) {
-  const status = cell.status ? statusLabel('cell', cell.status).label : ''
-  return status ? `${status} · ${cell.cellId}` : cell.cellId
+  if (!cell.status || cell.status === 'ACTIVE' || cell.cellId === activeCell.value)
+    return cell.cellId
+  return `${statusLabel('cell', cell.status).label} · ${cell.cellId}`
 }
 // Cell the cached workers belong to. Results are only offered while this
 // still matches the active cell, so a previous cell's workers can never be

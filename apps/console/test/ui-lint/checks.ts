@@ -34,6 +34,9 @@
  *                 right edge (the block has no padding on that side).
  *  - gutter       page content touches the side of the main area (the page
  *                 forgot the shared `.wrap` gutter).
+ *  - repeat       two pieces of text side by side on one line say the same
+ *                 word (a status badge next to a select whose option text
+ *                 repeats that status), so the UI reads as a stutter.
  *  - untranslated (only with `locale` set to a non-English locale) a phrase
  *                 of three or more English words in the page text, a
  *                 placeholder or an aria-label. Monospace text (ids, code,
@@ -66,6 +69,7 @@ export type UiLintRule =
   | 'text-gap'
   | 'inset'
   | 'gutter'
+  | 'repeat'
   | 'untranslated'
   | 'focus-ring'
   | 'theme'
@@ -76,6 +80,9 @@ export interface UiLintConfig {
   root?: string
   /** Boxes that controls must stay inside. */
   containers: string
+  /** Wrappers drawn as the field itself (an input with an icon); the
+   * control inside must fit them both ways. */
+  fieldBoxes: string
   /** Elements that must not overflow their container. */
   controls: string
   /** Elements whose text must fit (no clipping without ellipsis). */
@@ -121,6 +128,7 @@ export interface RawViolation {
 
 export const DEFAULT_CONFIG: UiLintConfig = {
   containers: '[role="dialog"], [role="alertdialog"], .dlg, .card, form, fieldset',
+  fieldBoxes: 'div.inp, div.inp-grp',
   controls:
     'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea, button, [role="button"], [role="combobox"], a.btn',
   textBoxes:
@@ -226,6 +234,21 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
             ? `only reachable by scrolling ${sel(box)} sideways (${Math.round(by)}px past its edge)`
             : `sticks out of ${sel(box)} by ${Math.round(by)}px`
         )
+      }
+    }
+  }
+  // A control taller or wider than the field box drawn around it (a
+  // textarea inside a one-line input wrapper) spills over what follows.
+  for (const box of all(cfg.fieldBoxes)) {
+    if (!visible(box)) continue
+    const b = box.getBoundingClientRect()
+    for (const el of box.querySelectorAll(cfg.controls)) {
+      if (seen.has(el) || !visible(el)) continue
+      const r = el.getBoundingClientRect()
+      const by = Math.max(r.bottom - b.bottom, b.top - r.top, r.right - b.right, b.left - r.left)
+      if (by > 1) {
+        seen.add(el)
+        push('overflow', el, `sticks out of its field box ${sel(box)} by ${Math.round(by)}px`)
       }
     }
   }
@@ -791,6 +814,68 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
               `field background ${hex(bg)} is ${r.toFixed(1)}:1 against its surface ${hex(s)} (max ${cfg.fieldSurfaceRatio})`
             )
         }
+      }
+    }
+  }
+
+  // ---- repeat ---------------------------------------------------------------
+  {
+    // A status badge followed by a select whose shown option repeats the
+    // status ("● active  active · local"). Only badges and closed selects are
+    // compared: a heading and its subtitle, or a row of segment buttons,
+    // share words by design.
+    type Piece = { el: Element; text: string; r: DOMRect; select?: boolean }
+    const pieces: Piece[] = []
+    const seen = new Set<Element>()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement
+      if (!el || seen.has(el) || el.closest('option, script, style, svg, select')) continue
+      const text = (n.textContent || '').replace(/\s+/g, ' ').trim()
+      if (!text || text.length > 60 || !visible(el)) continue
+      if (!el.closest('.st, .badge, .pill, .tag, [data-test$="status"]')) continue
+      seen.add(el)
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const r = range.getBoundingClientRect()
+      if (r.width && r.height) pieces.push({ el, text, r })
+    }
+    for (const el of all('select')) {
+      const opt = (el as HTMLSelectElement).selectedOptions[0]
+      if (opt && visible(el))
+        pieces.push({
+          el,
+          text: opt.text.replace(/\s+/g, ' ').trim(),
+          r: el.getBoundingClientRect(),
+          select: true,
+        })
+    }
+    // Words of two or more letters; numbers and punctuation do not count.
+    const words = (t: string) =>
+      new Set(
+        t
+          .toLowerCase()
+          .split(/[\s·•|:/,()[\]—–-]+/)
+          .filter((w) => w.length >= 2 && !/^[\d.%]+$/.test(w))
+      )
+    const done = new Set<Element>()
+    for (const a of pieces) {
+      for (const b of pieces) {
+        if (a === b || done.has(b.el) || a.el.contains(b.el) || b.el.contains(a.el)) continue
+        if (!a.select && !b.select) continue
+        // b starts right after a on the same line.
+        const gap = b.r.left - a.r.right
+        const sameLine = Math.abs(a.r.top + a.r.height / 2 - (b.r.top + b.r.height / 2)) <= 4
+        if (!sameLine || gap < 0 || gap > 24) continue
+        const wa = words(a.text)
+        const shared = [...words(b.text)].filter((w) => wa.has(w))
+        if (!shared.length) continue
+        done.add(b.el)
+        push(
+          'repeat',
+          b.el,
+          `says "${shared[0]}" again right after "${a.text.slice(0, 30)}" (${sel(a.el)})`
+        )
       }
     }
   }

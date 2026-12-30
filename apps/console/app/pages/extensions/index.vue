@@ -739,18 +739,18 @@ onBeforeUnmount(() => {
           :error="installErrors.env"
           v-slot="{ id, describedBy }"
         >
-          <UiInputBox :invalid="Boolean(installErrors.env)">
-            <textarea
-              :id="id"
-              :aria-describedby="describedBy"
-              v-model="installForm.env"
-              name="extension-env"
-              rows="3"
-              spellcheck="false"
-              class="mono"
-              :placeholder="t('extensionsAdmin.envPlaceholder')"
-            />
-          </UiInputBox>
+          <!-- A bare textarea.inp: UiInputBox is a one-line, fixed-height box. -->
+          <textarea
+            :id="id"
+            :aria-describedby="describedBy"
+            :aria-invalid="installErrors.env ? 'true' : undefined"
+            v-model="installForm.env"
+            name="extension-env"
+            rows="3"
+            spellcheck="false"
+            class="inp mono"
+            :placeholder="t('extensionsAdmin.envPlaceholder')"
+          />
         </UiField>
         <details class="registry-auth">
           <summary>{{ t('extensionsAdmin.registryAuth') }}</summary>

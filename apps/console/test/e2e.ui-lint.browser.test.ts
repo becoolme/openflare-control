@@ -47,7 +47,7 @@ const NARROW = { width: 768, height: 1024 }
  * fire-and-forget actions (Delete, Deploy, Run…) are deliberately absent. */
 // "+ Field" / "+ And" / "+ Or" grow condition builders such as the firewall rule form.
 const OPENERS =
-  /^\s*(\+\s*(Field|Condition|And|Or)\b|(\+\s*)?(Create|New|Add|Attach|Upload|Import|Bind|Invite|Generate|Connect|Register|Edit|Rename|Configure|Set|Change|Schedule|Query|Copy to|Move|Write|Put|Assign|Paste|Endpoints|Public access|Bulk|Back up|Registry|Scan)\b)/i
+  /^\s*(\+\s*(Field|Condition|And|Or)\b|(\+\s*)?(Create|New|Add|Attach|Upload|Import|Bind|Invite|Generate|Connect|Register|Edit|Rename|Configure|Set|Change|Schedule|Query|Copy to|Move|Write|Put|Assign|Paste|Endpoints|Public access|Bulk|Back up|Registry|Scan|Install extension)\b)/i
 const MAX_PAGES = 120
 
 describe.skipIf(!run)('ui lint crawl', () => {
@@ -156,6 +156,17 @@ describe.skipIf(!run)('ui lint crawl', () => {
       viewport: WIDE,
       colorScheme: 'light',
     })
+    // No updater runs in the test plane, which disables "Install extension";
+    // answer for it so the install dialog is opened and linted too.
+    await ctx.route('**/api/update/extensions', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ data: { extensions: [], job: null } }),
+          })
+        : route.continue()
+    )
     const page = await ctx.newPage()
     await page.goto(url(path), { waitUntil: 'domcontentloaded' })
     await page.getByRole('main').first().waitFor()
