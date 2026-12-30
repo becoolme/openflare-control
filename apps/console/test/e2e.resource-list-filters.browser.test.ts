@@ -118,9 +118,12 @@ describe.skipIf(!run)('resource list filter browser e2e', () => {
     it(`${item.kind} restores, navigates forward, and clears its saved filter`, async () => {
       const page = await openPage(item.list)
       const input = page.locator('input[type="search"]').first()
-      const rows = page.locator('tbody tr')
-      const targetRows = page.locator('tbody tr', { hasText: item.target })
-      const otherRows = page.locator('tbody tr', { hasText: item.other })
+      // The list table is the page's first table; later panels (R2 S3 tokens)
+      // render their own tables and must not count as resource rows.
+      const list = page.locator('table').first()
+      const rows = list.locator('tbody tr')
+      const targetRows = list.locator('tbody tr', { hasText: item.target })
+      const otherRows = list.locator('tbody tr', { hasText: item.other })
       await input.waitFor()
       await expect.poll(() => targetRows.count(), T).toBe(1)
       await expect.poll(() => otherRows.count(), T).toBe(1)
