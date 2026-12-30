@@ -1061,6 +1061,22 @@ describe('command palette keyboard interaction', () => {
     expect(unknown.get('[data-test="cell-status"]').classes()).toContain('neu')
     unknown.unmount()
   })
+
+  it('names the chosen cell by id only, since the badge already shows its status', () => {
+    cellRefs.cells.value = [
+      { cellId: 'cell-1', status: 'DRAINING' },
+      { cellId: 'cell-2', status: 'ACTIVE' },
+      { cellId: 'cell-3', status: 'LOST' },
+    ]
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    const labels = w
+      .findAll('option')
+      .map((o) => o.text())
+      .filter((text) => text.includes('cell-'))
+    expect(labels).toEqual(['cell-1', 'cell-2', 'lost · cell-3'])
+    expect(w.get('[data-test="cell-status"]').text()).toContain('draining')
+    w.unmount()
+  })
 })
 
 describe('live tail filter labels', () => {

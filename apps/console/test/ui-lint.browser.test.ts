@@ -47,6 +47,14 @@ describe('ui lint rules', () => {
     ).toContain('overflow')
   })
 
+  it('overflow: a textarea inside a one-line field box', async () => {
+    expect(
+      await rules(
+        `<div class="card"><div class="inp" style="height:32px;display:flex;align-items:center"><textarea rows="3" style="width:100%"></textarea></div></div>`
+      )
+    ).toContain('overflow')
+  })
+
   it('page-hscroll: content wider than the viewport', async () => {
     expect(await rules(`<div style="width:1200px;height:10px"></div>`)).toContain('page-hscroll')
   })
@@ -201,6 +209,25 @@ describe('ui lint rules', () => {
     expect(
       await rules(
         `<select style="height:32px;padding:4px 8px;font-size:13px;box-sizing:border-box"><option>App / clickhouse</option></select>`
+      )
+    ).toEqual([])
+  })
+
+  it('repeat: a badge next to a select whose option repeats it', async () => {
+    expect(
+      await rules(
+        `<div style="display:flex;align-items:center;gap:6px"><span class="st" style="font-size:12px">active</span><select style="height:32px;padding:4px 8px"><option>active · local</option></select></div>`
+      )
+    ).toContain('repeat')
+    expect(
+      await rules(
+        `<div style="display:flex;align-items:center;gap:6px"><span class="st" style="font-size:12px">active</span><select style="height:32px;padding:4px 8px"><option>local</option></select></div>`
+      )
+    ).toEqual([])
+    // A title and its subtitle may share a word.
+    expect(
+      await rules(
+        `<div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;font-size:14px">Worker dependencies</h3><span style="font-size:12px">Bindings to this Worker</span></div>`
       )
     ).toEqual([])
   })
