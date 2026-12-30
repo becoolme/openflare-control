@@ -11,7 +11,7 @@ Pick the first translation and do not introduce the banned variant:
 
 | English                   | zh-CN        | zh-TW        | Banned variants                                         |
 | ------------------------- | ------------ | ------------ | ------------------------------------------------------- |
-| Cell                      | 单元         | 單元         | `Cell` inside Chinese copy                              |
+| Cell                      | 节点         | 節點         | `Cell` inside Chinese copy, `单元` / `單元`             |
 | Host                      | 主机         | 主機         |                                                         |
 | Hostname                  | 主机名       | 主機名稱     | `域名` / `網域` for Hostname (reserve those for Domain) |
 | Team                      | 团队         | 團隊         |                                                         |

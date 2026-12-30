@@ -6,7 +6,7 @@
 > https://docs.openflare.app/getting-started/quickstart/
 > 本中文版为简要版，内容变化时以英文版为准。
 
-本文帮助你在几分钟内启动 OpenFlare：控制面、一个真实的 workerd 单元，以及 Web 控制台。
+本文帮助你在几分钟内启动 OpenFlare：控制面、一个真实的 workerd 节点，以及 Web 控制台。
 更完整的安装、备份、升级和排障说明见
 [一键安装指南](one-click-installation.zh-CN.md)。
 
@@ -68,7 +68,7 @@ release：验证过的 compose 包里的 tag 是版本坐标，digest 才是实�
 与 `-f` 参数。
 
 `all-in-one-setup.mjs` 只写一次 `.env`，并生成数据库、签名和会话所需的随机密钥。
-`cell-init` 随后创建单元、签发拉取令牌、渲染配置并写入共享密钥，重复运行是安全的。
+`cell-init` 随后创建节点、签发拉取令牌、渲染配置并写入共享密钥，重复运行是安全的。
 
 检查状态：
 
@@ -105,7 +105,7 @@ macOS 需要 `sudo`。该脚本只处理 `workers.local` 后缀，不会修改�
 node scripts/hello-all-in-one.mjs
 ```
 
-脚本会在控制面内创建团队、Worker 和主机名，上传真实 bundle，部署并发布，等待单元应用
+脚本会在控制面内创建团队、Worker 和主机名，上传真实 bundle，部署并发布，等待节点应用
 签名快照，然后通过租户入口调用 Worker。成功时输出：
 
 ```

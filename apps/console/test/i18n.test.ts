@@ -44,8 +44,10 @@ describe('console locale catalogs', () => {
 
   it('keeps console glossary terms consistent across catalogs', () => {
     expect(en['edge.rate']).not.toMatch(/\bnode\b/i)
-    expect(zhCN['edge.rate']).not.toContain('\u8282\u70b9')
-    expect(zhTW['edge.rate']).not.toContain('\u7bc0\u9ede')
+    expect(zhCN['edge.rate']).not.toContain('\u5355\u5143')
+    expect(zhTW['edge.rate']).not.toContain('\u55ae\u5143')
+    expect(zhCN['nav.Cells']).toBe('\u8282\u70b9')
+    expect(zhTW['nav.Cells']).toBe('\u7bc0\u9ede')
     expect(zhCN['nav.Operations']).toBe('\u8fd0\u7ef4')
     expect(zhTW['nav.Operations']).toBe('\u7dad\u904b')
     expect(zhCN['nav.Tail']).toBe('\u5b9e\u65f6\u65e5\u5fd7')
