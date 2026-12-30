@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
+import { browserRunSupportNote } from '~/utils/serverCopy'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -592,7 +593,7 @@ const restSnippet = `# OpenFlare control-plane binding record
               <td
                 ><UiBadge :tone="statusTone(row.status)">{{ statusLabel(row.status) }}</UiBadge></td
               >
-              <td class="muted" style="font-size: 12.5px; line-height: 1.45">{{ row.note }}</td>
+              <td class="muted" style="font-size: 12.5px; line-height: 1.45">{{ browserRunSupportNote(t, row) }}</td>
             </tr>
           </tbody>
         </table>

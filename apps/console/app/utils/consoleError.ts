@@ -51,6 +51,7 @@ export const CONSOLE_ERROR_CODE_KEYS: Readonly<Record<string, string>> = {
   OF_D1_OPS_PENDING: 'errorState.code.d1OpsPending',
   OF_D1_WRITER_FENCED: 'errorState.code.d1WriterFenced',
   OF_VOLUME_BACKUP_BUSY: 'errorState.code.volumeBackupBusy',
+  OF_BACKUP_BUSY: 'errorState.code.backupBusy',
   OF_CONTAINER_MIGRATION_UNAVAILABLE: 'errorState.code.containerMigrationUnavailable',
   OF_SETUP_CLOSED: 'errorState.code.setupClosed',
   OF_SETUP_TOKEN_INVALID: 'errorState.code.setupTokenInvalid',

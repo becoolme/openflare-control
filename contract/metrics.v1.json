@@ -628,6 +628,14 @@
           "coveredBy": "metrics.queue.actual-use-stats"
         },
         {
+          "path": "noteCode",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
           "path": "oldestMessageAgeMs",
           "status": "covered-observation",
           "owner": "queues",

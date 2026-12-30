@@ -242,6 +242,12 @@
         },
         {
           "endpoint": "queueStats",
+          "path": "noteCode",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
           "path": "sampleIntervalMs",
           "op": "positiveOrNull",
           "proof": "observation"

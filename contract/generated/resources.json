@@ -9483,6 +9483,11 @@
               "coveredBy": "metrics.queue.actual-use-stats"
             },
             {
+              "path": "noteCode",
+              "status": "covered-observation",
+              "coveredBy": "metrics.queue.actual-use-stats"
+            },
+            {
               "path": "oldestMessageAgeMs",
               "status": "covered-observation",
               "coveredBy": "metrics.queue.actual-use-stats"

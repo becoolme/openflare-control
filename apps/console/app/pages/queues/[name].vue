@@ -2,6 +2,7 @@
 import I18nText from '~/components/I18nText.vue'
 import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { queueStatsNote } from '~/utils/serverCopy'
 import { workerPath } from '~/utils/workerPath'
 import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -872,7 +873,7 @@ watch(
         >
       </div>
       <p v-if="stats?.note" class="muted" style="margin: -8px 0 0; font-size: 12px">{{
-        stats.note
+        queueStatsNote(t, stats)
       }}</p>
 
       <ResourceMetricHistory

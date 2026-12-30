@@ -233,18 +233,29 @@ describe('UiErrorState', () => {
   })
 
   it('does not repeat a summary shown verbatim inside Details but still copies it', async () => {
-    const message = 'A backup job is already pending or running'
+    const message = 'An exec session is already running in this container'
     const wrapper = mount(ErrorState, {
-      props: { error: new ConsoleApiError(409, message, 'OF_BACKUP_BUSY', 'err_3') },
+      props: { error: new ConsoleApiError(409, message, 'OF_CONTAINER_EXEC_BUSY', 'err_3') },
     })
     expect(wrapper.get('.error-state-summary').text()).toBe(message)
     const pre = wrapper.get('details pre').text()
     expect(pre).not.toContain(message)
-    expect(pre).toContain('code: OF_BACKUP_BUSY')
+    expect(pre).toContain('code: OF_CONTAINER_EXEC_BUSY')
     expect(pre).toContain('errorId: err_3')
     await wrapper.get('[data-error-copy]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(message))
+  })
+
+  it('localizes a mapped busy code and keeps the server message in Details', () => {
+    const message = 'A backup job is already pending or running — backups are serialized'
+    const wrapper = mount(ErrorState, {
+      props: { error: new ConsoleApiError(409, message, 'OF_BACKUP_BUSY', 'err_4') },
+    })
+    expect(wrapper.get('.error-state-summary').text()).toBe(
+      'A backup job is already pending or running. Backups run one at a time.'
+    )
+    expect(wrapper.get('details pre').text()).toContain(message)
   })
 
   it('keeps a server message in Details when the localized summary differs', () => {

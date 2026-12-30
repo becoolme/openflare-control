@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import { stepUpActionLabel } from '~/utils/serverCopy'
 /**
  * Step-up policy (2FA step-up, #374): which management actions ask a console
  * session to confirm a second factor again, and how. Admin only; the plane
@@ -442,7 +443,7 @@ const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
             :data-test="`step-up-action-${a.id}`"
           >
             <div class="su-row-main">
-              <span class="su-row-name">{{ a.label }}</span>
+              <span class="su-row-name">{{ stepUpActionLabel(t, a) }}</span>
               <span class="pnl-note"
                 ><span class="mono">{{ a.id }}</span> ·
                 {{ t(`stepUpPolicy.recommended.${a.recommended}`)

@@ -1,17 +1,25 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
+import { BROWSER_RUN_SUPPORT_NOTES } from '../../plane/src/admin/browserRun'
+import { QUEUE_STATS_NOTES } from '../../plane/src/admin/stats'
+import { GENERATED_CONTAINER_TEMPLATES } from '../../plane/src/containerTemplates.generated'
 import { bucketDefaults } from '../../plane/src/metrics/config'
 import { NOTIFICATION_EVENTS } from '../../plane/src/notifications/events'
 import { settingGroups } from '../../plane/src/settingGroups'
+import { STEP_UP_ACTIONS } from '../../plane/src/stepUp/catalog'
 import { en } from '../app/locales/en'
 import { zhCN } from '../app/locales/zh-CN'
 import { zhTW } from '../app/locales/zh-TW'
 import {
+  browserRunSupportNote,
+  containerTemplateDescription,
   notificationEventDescription,
+  queueStatsNote,
   settingFieldLabel,
   settingFieldUnit,
   settingGroupTitle,
   settingOptionLabel,
+  stepUpActionLabel,
 } from '../app/utils/serverCopy'
 
 // The plane sends these labels in English and scripts/check-console-i18n.mjs
@@ -81,6 +89,27 @@ for (const [type, { description }] of Object.entries(NOTIFICATION_EVENTS))
     resolve: (t) => notificationEventDescription(t, { type, description }),
   })
 
+for (const { id, label } of STEP_UP_ACTIONS)
+  labels.push({ where: id, server: label, resolve: (t) => stepUpActionLabel(t, { id, label }) })
+for (const [noteCode, note] of Object.entries(BROWSER_RUN_SUPPORT_NOTES))
+  labels.push({
+    where: `browserRun ${noteCode}`,
+    server: note,
+    resolve: (t) => browserRunSupportNote(t, { noteCode, note }),
+  })
+for (const { id, description } of GENERATED_CONTAINER_TEMPLATES)
+  labels.push({
+    where: `template ${id}`,
+    server: description,
+    resolve: (t) => containerTemplateDescription(t, { id, description }),
+  })
+for (const [noteCode, note] of Object.entries(QUEUE_STATS_NOTES))
+  labels.push({
+    where: `queue stats ${noteCode}`,
+    server: note,
+    resolve: (t) => queueStatsNote(t, { noteCode, note }),
+  })
+
 /** Copy whose lookup missed at least one key, so the user would see server English. */
 function untranslated(catalog: Record<string, string>): string[] {
   return [...labels, ...values].flatMap(({ where, resolve }) => {
@@ -95,7 +124,7 @@ function untranslated(catalog: Record<string, string>): string[] {
 }
 
 describe('copy supplied by the plane', () => {
-  it('walks every settings group and notification event', () => {
+  it('walks every settings group, notification event, step-up action and plane note', () => {
     expect(Object.keys(groups).sort()).toEqual([
       'alerts',
       'metrics',
@@ -104,7 +133,8 @@ describe('copy supplied by the plane', () => {
       'sessions',
       'smtp',
     ])
-    expect(labels.length).toBeGreaterThan(70)
+    expect(STEP_UP_ACTIONS.length).toBeGreaterThan(200)
+    expect(labels.length).toBeGreaterThan(70 + STEP_UP_ACTIONS.length)
     expect(values.length).toBeGreaterThan(30)
   })
 
@@ -132,5 +162,17 @@ describe('copy supplied by the plane', () => {
     expect(
       notificationEventDescription(t, { type: 'future.event', description: 'Future event.' })
     ).toBe('Future event.')
+    expect(stepUpActionLabel(t, { id: 'future.action', label: 'Future action' })).toBe(
+      'Future action'
+    )
+    expect(browserRunSupportNote(t, { noteCode: 'future', note: 'Future note.' })).toBe(
+      'Future note.'
+    )
+    expect(browserRunSupportNote(t, { note: 'Older plane note.' })).toBe('Older plane note.')
+    expect(containerTemplateDescription(t, { id: 'future', description: 'Future db.' })).toBe(
+      'Future db.'
+    )
+    expect(queueStatsNote(t, { noteCode: 'future', note: 'Future note.' })).toBe('Future note.')
+    expect(queueStatsNote(t, { note: 'Older plane note.' })).toBe('Older plane note.')
   })
 })

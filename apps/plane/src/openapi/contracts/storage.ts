@@ -1154,6 +1154,7 @@ export const storageContracts: Record<string, OperationContract> = {
       sampledAt: z.string().nullable().optional(),
       sampleIntervalMs: z.number().nullable().optional(),
       nextExpectedSampleAt: z.string().nullable().optional(),
+      noteCode: z.enum(['queue_data_plane', 'not_reported']).optional(),
       note: z.string().optional(),
       windowMs: z.number().optional(),
       stepMs: z.number().optional(),

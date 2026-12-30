@@ -71,10 +71,21 @@ describe('passkeySupport', () => {
     expect(passkeySupportText(withMessage, (key, params) => translate('en', key, params))).toBe(
       'plane says no'
     )
+    const notConfigured = passkeySupport(
+      {
+        available: false,
+        unavailableReason: 'not_configured',
+        unavailableMessage: 'plane says no',
+      },
+      secure
+    )
+    expect(passkeySupportText(notConfigured, (key) => translate('zh-CN', key))).toBe(
+      translate('zh-CN', 'signIn.passkey.unavailable')
+    )
     const withoutMessage = passkeySupport({ available: false }, secure)
     expect(withoutMessage).toEqual({ ok: false, code: 'unavailable' })
     expect(passkeySupportText(withoutMessage, (key) => translate('en', key))).toBe(
-      'Passkeys are not configured on this control plane.'
+      "Passkeys need CONSOLE_PUBLIC_ORIGIN on the control plane: the console's https:// origin (or http://localhost for development)."
     )
     expect(passkeySupportText({ ok: true }, (key) => translate('en', key))).toBe('')
   })

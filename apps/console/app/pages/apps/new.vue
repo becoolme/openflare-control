@@ -4,6 +4,7 @@ import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
+import { containerTemplateDescription } from '~/utils/serverCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { createRowKeyer } from '~/utils/rowKeys'
@@ -1519,7 +1520,7 @@ async function focusFirstInvalid() {
               @click="pickTemplate(t)"
             >
               <span style="font-weight: 600">{{ t.name }}</span>
-              <span class="muted" style="font-size: 12.5px">{{ t.description }}</span>
+              <span class="muted" style="font-size: 12.5px">{{ containerTemplateDescription(tr, t) }}</span>
               <span class="dim mono" style="font-size: 11.5px">{{
                 tr('appsNew.templateCardMeta', { license: t.license, port: t.port.containerPort })
               }}</span>

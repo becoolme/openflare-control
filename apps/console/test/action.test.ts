@@ -3,11 +3,28 @@ import { ref } from 'vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 
 vi.stubGlobal('ref', ref)
-vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+const toastErr = vi.fn()
+vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: toastErr }))
 
 const { useAction } = await import('~/composables/useAction')
 
 describe('useAction', () => {
+  it('toasts localized copy for a mapped plane code and the server text otherwise', async () => {
+    const action = useAction()
+    toastErr.mockClear()
+    await action.run(async () => {
+      throw new ConsoleApiError(409, 'A backup job is already pending', 'OF_BACKUP_BUSY', 'err_b')
+    })
+    expect(toastErr).toHaveBeenLastCalledWith(
+      'A backup job is already pending or running. Backups run one at a time. (errorId: err_b)'
+    )
+    expect(action.error.value).toBe('A backup job is already pending (errorId: err_b)')
+    await action.run(async () => {
+      throw new ConsoleApiError(409, 'name already exists')
+    })
+    expect(toastErr).toHaveBeenLastCalledWith('name already exists')
+  })
+
   it('preserves typed plane error details alongside the legacy string error', async () => {
     const action = useAction()
     const result = await action.run(
