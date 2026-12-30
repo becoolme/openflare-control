@@ -425,8 +425,8 @@ export const labels = {
   'bad.cell': '\u6b64 cell \u5c1a\u672a\u786e\u8ba4',
   'bad.plane': '\u91cd\u65b0\u521b\u5efa plane \u5bb9\u5668',
   'bad.node': '\u6bcf node \u8bf7\u6c42\u6570',
-  'bad.drift': '\u8bf7\u5207\u6362\u5230\u5de5\u4f5c\u533a\u5e76\u68c0\u67e5\u670d\u52a1\u5668\u8282\u70b9',
-  'ok.placeholder': '\u5355\u5143 {cell} \u5df2\u5c31\u7eea',
+  'bad.drift': '\u8bf7\u5207\u6362\u5230\u5de5\u4f5c\u533a\u5e76\u68c0\u67e5\u670d\u52a1\u5668\u5355\u5143',
+  'ok.placeholder': '\u8282\u70b9 {cell} \u5df2\u5c31\u7eea',
   'ok.product': 'Node.js \u7248\u672c',
 }
 `,
@@ -444,7 +444,7 @@ export const labels = {
   it('accepts clean Chinese catalogs with placeholders and product names', () => {
     const root = fixture({
       'locales/zh-TW.ts': `export const zhTW = {
-  'edge.rate': '\u6bcf\u55ae\u5143\u6bcf IP \u8acb\u6c42\u6578',
+  'edge.rate': '\u6bcf\u7bc0\u9ede\u6bcf IP \u8acb\u6c42\u6578',
   'workers.empty': '\u5718\u968a {team} \u5728 {cell} \u4e0a\u9084\u6c92\u6709 Worker',
   'appSource.version': 'Node.js \u7248\u672c',
 }

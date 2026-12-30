@@ -113,7 +113,7 @@ describe('MetricAlertBanner', () => {
     await flushPromises()
     await w.get('[data-alert-toggle]').trigger('click')
     const text = w.get('[data-alert-item]').text()
-    expect(text).toContain('\u5355\u5143\u505c\u6b62\u4e0a\u62a5')
+    expect(text).toContain('\u8282\u70b9\u505c\u6b62\u4e0a\u62a5')
     expect(text).toContain('\u5df2\u9759\u9ed8 5.0 \u5206\u949f')
     expect(text).toContain('\u81ea 5 \u5206\u949f\u524d')
     expect(text).not.toContain('Cell stopped reporting')

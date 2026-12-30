@@ -384,3 +384,22 @@ describe('cells node upgrade', () => {
     expect(toastOk).toHaveBeenCalled()
   })
 })
+
+describe('cells add-cell entry points', () => {
+  it('opens the add-cell wizard from the header and offers it while only one cell exists', async () => {
+    const wrapper = await mountCells()
+    expect(wrapper.find('[data-test="add-node-solo"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="add-node-id"]').exists()).toBe(false)
+
+    await wrapper.get('[data-test="add-node-open"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="add-node-id"]').exists()).toBe(true)
+  })
+
+  it('hides the single-cell prompt once a second cell exists', async () => {
+    cellsData.value = { cells: [cell(), { ...cell(), cellId: 'cell-2' }] }
+    const wrapper = await mountCells()
+    expect(wrapper.find('[data-test="add-node-solo"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="add-node-open"]').exists()).toBe(true)
+  })
+})

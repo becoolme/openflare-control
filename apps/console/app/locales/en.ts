@@ -6815,6 +6815,64 @@ export const en = {
   'cellsPage.subtitle':
     "A cell is one host's runtime. The edge router reaches it through registered endpoints — without endpoints its Workers stay placed but receive no tenant traffic. Follow the guides for {add} and {remove}.",
   'cellsPage.addGuide': 'adding a cell',
+  'addNode.open': 'Add cell',
+  'addNode.title': 'Add a cell',
+  'addNode.intro':
+    'Register a new server as a cell. The console creates the cell, registers its endpoint and mints its one-time pull token; then you run the printed command on the new server.',
+  'addNode.cellId': 'Cell ID',
+  'addNode.cellIdHint':
+    'Lowercase letters, digits and hyphens, up to 63 characters. It cannot be changed later.',
+  'addNode.endpointsHint':
+    "Where the management node's edge reaches the new server's ingress, one host:port per line (default port 8080).",
+  'addNode.planeUrl': 'Control plane URL',
+  'addNode.planeUrlHint':
+    "The control plane's internal API as the new server reaches it. Must be HTTPS.",
+  'addNode.trustedCidr': 'Trusted CIDR',
+  'addNode.trustedCidrHint':
+    "The management node's egress address as the new server sees it, for example 203.0.113.10/32. Only this range may reach the node's ingress.",
+  'addNode.privateCa': "The control plane's certificate is issued by a private CA",
+  'addNode.privateCaNote': 'Copy the issuing CA certificate to {file} next to the installer first.',
+  'addNode.networkNote':
+    'Tenant traffic between cells is not encrypted. Use a private network or an overlay such as WireGuard or Tailscale for the endpoint.',
+  'addNode.submit': 'Create and get install command',
+  'addNode.working': 'Creating…',
+  'addNode.error.cellId':
+    'Use 1–63 lowercase letters, digits or hyphens, starting with a letter or digit.',
+  'addNode.error.exists':
+    'A cell named {cell} already exists. Minting a new token would cut off the server that uses the current one, so pick another ID.',
+  'addNode.error.endpointsRequired': 'Enter at least one endpoint.',
+  'addNode.error.planeUrl': 'Enter an https:// URL without credentials or quotes.',
+  'addNode.error.trustedCidr': 'Enter a CIDR such as 203.0.113.10/32.',
+  'addNode.failed.create': 'Could not register the cell',
+  'addNode.failed.endpoint':
+    'The cell was registered, but setting its endpoint failed. Fix it and try again.',
+  'addNode.failed.token': 'Could not mint the pull token',
+  'addNode.failed.info': 'Could not read the signing key',
+  'addNode.tokenOnce':
+    'The token in this command is shown only once. The control plane keeps only its hash, so copy the command before closing this dialog.',
+  'addNode.runOnServer':
+    'On the new server, open a release bundle or checkout of openflare-control and run this as root:',
+  'addNode.copy': 'Copy command',
+  'addNode.copiedLabel': 'Copied',
+  'addNode.copied': 'Install command copied',
+  'addNode.waiting':
+    "Waiting for the cell's first poll. This page updates by itself once the installer finishes.",
+  'addNode.connected': '{cell} is connected.',
+  'addNode.troubleTitle': 'Not connecting?',
+  'addNode.trouble.planeUrl':
+    'From the new server, check that the control plane URL answers over HTTPS (curl it).',
+  'addNode.trouble.cidr':
+    'If health stays "silent", check the trusted CIDR and the firewall between the two servers.',
+  'addNode.trouble.rerun':
+    'If the installer stopped with an error, fix the input and rerun the same command; it is safe to repeat.',
+  'addNode.done': 'Done',
+  'addNode.confirmClose':
+    'You have not copied the command. After closing, the token cannot be shown again and you would have to rotate it.',
+  'addNode.confirmCloseAria': 'Close without copying the command',
+  'addNode.closeAnyway': 'Close anyway',
+  'addNode.soloTitle': 'Only one cell so far',
+  'addNode.soloBody':
+    'Add a cell to run apps on another server. Each cell pulls its own desired state, so one server going down does not stop the others.',
   'cellsPage.removeGuide': 'removing a cell',
   'cellsPage.edgeEndpoints': 'Edge endpoints',
   'cellsPage.revision': 'Revision',

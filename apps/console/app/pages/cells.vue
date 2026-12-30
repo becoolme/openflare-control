@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AddNodeDialog from '~/components/AddNodeDialog.vue'
 import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -91,6 +92,13 @@ function healthTitle(cell: CellInfo) {
 function heartbeatText(cell: CellInfo) {
   if (cell.lastHeartbeatAt === null) return t('cellsPage.lastHeartbeatNever')
   return fmtDate(cell.lastHeartbeatAt)
+}
+
+/* ---------- add a cell ---------- */
+const addOpen = ref(false)
+async function onAddChanged() {
+  await refresh()
+  await refreshCellSelection()
 }
 
 /* ---------- endpoint editing ---------- */
@@ -359,16 +367,29 @@ async function submitUpgrade() {
 
 <template>
   <div class="wrap pg-cells" style="display: flex; flex-direction: column; gap: 20px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">{{ t('cellsPage.eyebrow') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-        <I18nText keypath="cellsPage.subtitle">
-          <template #add><a :href="addCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.addGuide') }}</a></template>
-          <template #remove><a :href="removeCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.removeGuide') }}</a></template>
-        </I18nText>
-      </p>
+    <div class="cells-head">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('cellsPage.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
+          <I18nText keypath="cellsPage.subtitle">
+            <template #add><a :href="addCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.addGuide') }}</a></template>
+            <template #remove><a :href="removeCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.removeGuide') }}</a></template>
+          </I18nText>
+        </p>
+      </div>
+      <UiButton variant="primary" data-test="add-node-open" @click="addOpen = true"
+        ><UiIcon name="plus" :size="12" />{{ t('addNode.open') }}</UiButton
+      >
     </div>
+
+    <section v-if="!pending && !error && cells.length === 1" class="card cells-solo" data-test="add-node-solo">
+      <div>
+        <div class="cells-solo-t">{{ t('addNode.soloTitle') }}</div>
+        <p class="muted cells-solo-b">{{ t('addNode.soloBody') }}</p>
+      </div>
+      <UiButton variant="secondary" size="sm" @click="addOpen = true">{{ t('addNode.open') }}</UiButton>
+    </section>
 
     <section class="card" style="padding: 0">
       <table class="tbl">
@@ -391,7 +412,7 @@ async function submitUpgrade() {
             <td colspan="9" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
-            <td colspan="9" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
+            <td colspan="9" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="addOpen = true">{{ t('addNode.open') }}</UiButton></td>
           </tr>
           <tr v-for="cell in cells" v-else :key="cell.cellId">
             <td>
@@ -471,6 +492,8 @@ async function submitUpgrade() {
         </tbody>
       </table>
     </section>
+
+    <AddNodeDialog :open="addOpen" @close="addOpen = false" @changed="onAddChanged" />
 
     <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value || endpointSubmitting" @close="closeEndpoints">
       <div class="dlg-h">
@@ -610,3 +633,32 @@ async function submitUpgrade() {
     </UiDialog>
   </div>
 </template>
+
+<style scoped>
+.cells-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.cells-head > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.cells-solo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+}
+.cells-solo-t {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.cells-solo-b {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+</style>
