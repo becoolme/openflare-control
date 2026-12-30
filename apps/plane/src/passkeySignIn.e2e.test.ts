@@ -74,6 +74,7 @@ maybe('passwordless passkey sign-in e2e', () => {
     try {
       json = JSON.parse(text)
     } catch {
+      // ignore: error responses may be non-JSON; the test asserts on text instead
       json = null
     }
     return { status: res.status, headers: res.headers, body: json, text }
