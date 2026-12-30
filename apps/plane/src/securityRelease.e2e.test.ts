@@ -72,6 +72,11 @@ const PUBLIC_ROUTES = new Set([
   // Console sign-in: the login and password in the body are the credential;
   // it is rate limited per login and per client address.
   'POST /api/v1/auth/sign-in',
+  // Passwordless passkey sign-in: the discoverable-credential assertion is the
+  // credential, bound to a single-use challenge; options are capped per client
+  // address and by live challenges, and failures share the sign-in limiters.
+  'POST /api/v1/auth/passkey/options',
+  'POST /api/v1/auth/passkey/sign-in',
   // Invitation and password reset links: the single-use token in the body is
   // the credential; failures are rate limited per client address.
   'POST /api/v1/invites/inspect',
