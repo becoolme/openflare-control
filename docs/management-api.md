@@ -1003,7 +1003,13 @@ design and as-built record.
 
 Team creation is strict: a duplicate `teamId` returns 409 `OF_TEAM_EXISTS` and
 leaves the existing team unchanged. Use PATCH to update its name, plan or
-quotas.
+quotas. The console renames and deletes teams under Settings → Team.
+
+A team that still has Workers or containers cannot be deleted: the request
+returns 409 `OF_TEAM_NOT_EMPTY`. Otherwise deletion is permanent and also removes
+the team's R2 buckets, KV namespaces, D1 databases, queues, Hyperdrive and
+Vectorize configurations, secrets, certificates, projects, retained volumes,
+logs, usage and alerts. Audit events are kept.
 
 Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
 thresholds for reporting and notifications and never reject a request.
@@ -1993,7 +1999,9 @@ incoming request bodies are capped at the same 4 MiB inline cell-op limit as
 the management R2 operations. Multipart uploads and CreateBucket/DeleteBucket
 are not implemented in this phase and return `501 NotImplemented`.
 
-Create S3 API credentials with the master-token-only token routes:
+Create, list and revoke S3 API credentials on the console's R2 page, under
+**S3 API tokens**, or with the token routes (master token or an administrator's
+console session):
 
 | Request                                             | Behavior                                                                                                                                                                                                                                                                                              |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -2692,6 +2700,31 @@ transfer-cap enforcement, retention pruning and capability gating all apply.
 Because SQL generation expands input data, a CSV below the input cap can still
 produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
 means chunk the input rather than bypassing the cap.
+
+### Rotate a shared value of an app stack
+
+Services installed together from a template can share generated values, such as
+a database password. `GET /api/v1/cells/{cellId}/teams/{teamId}/containers`
+lists them per service as `stack.sharedValues`. Rotate one from the Services tab
+of the app, or with:
+
+```http
+POST /api/v1/cells/{cellId}/teams/{teamId}/container-stacks/{stackId}/shared-values/{valueId}/rotate
+{"confirm": true, "value": "optional replacement"}
+```
+
+Without `value` the plane generates one and returns it once. Every service that
+uses the value is redeployed, dependencies first.
+
+Rotation only rewrites the variables and secrets of the services. A database
+that is already initialized keeps its old password, so change the password in
+the database first and pass that same password as `value`.
+
+The request returns 409 `OF_STACK_VALUE_REFERENCE_CHANGED` when a service no
+longer uses the shared value, and 409 `OF_STACK_VALUE_NOT_ROTATABLE` when the
+value is combined with another generated value. If a redeploy fails, the previous
+value is restored; 500 `OF_STACK_VALUE_ROTATION_PARTIAL` means some services
+could not be restored.
 
 ### Mediated standalone-container exec
 

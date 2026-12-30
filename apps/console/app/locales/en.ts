@@ -155,6 +155,14 @@ export const en = {
   'errorState.code.userExists': 'A user with this login already exists.',
   'errorState.code.userEmailTaken': 'An account already uses this email address.',
   'errorState.code.teamExists': 'A team with this ID already exists. Choose another ID.',
+  'errorState.code.teamNotEmpty':
+    'This team still has Workers or containers. Delete them first, then delete the team.',
+  'errorState.code.stackValueNotRotatable':
+    'This value is combined with another generated value, so it cannot be rotated on its own.',
+  'errorState.code.stackValueReferenceChanged':
+    'A service no longer uses the shared value: its variable or secret was changed by hand. Restore the shared value on that service, then rotate again.',
+  'errorState.code.stackValueRotationPartial':
+    'The rotation failed and some services could not be restored to the old value. Check the variables and secrets of every service in this stack.',
   'errorState.code.lastOwner':
     'The installation must keep at least one enabled owner. Add another owner before changing this one.',
   'errorState.code.teamLastOwner':
@@ -1368,7 +1376,7 @@ export const en = {
   'settings.tab.platform': 'Platform',
   'settings.tab.integrations': 'Integrations',
   'settings.tabDescription.account': 'Your sign-in security and active sessions.',
-  'settings.tabDescription.team': 'Team membership and member roles.',
+  'settings.tabDescription.team': 'Team names, membership and member roles.',
   'settings.tabDescription.platform': 'Platform updates, access policy, and system behavior.',
   'settings.tabDescription.integrations': 'Git providers and deployment connections.',
   'settings.title': 'Settings',
@@ -1728,6 +1736,30 @@ export const en = {
   'r2.rotateTitle': 'Rotate credentials · {name}',
   'r2.rotateHint': 'The new keys are probed with a write test before they replace the stored ones.',
   'r2.testAndRotate': 'Test and rotate',
+  'r2.tokens.title': 'S3 API tokens',
+  'r2.tokens.subtitle':
+    'Access keys that let S3 clients read and write the buckets of team {team}.',
+  'r2.tokens.endpoint':
+    'Endpoint {endpoint} (your control plane address), region {region}, path-style addressing. Multipart uploads are not supported, and each object can be up to 4 MiB.',
+  'r2.tokens.create': 'Create token',
+  'r2.tokens.createTitle': 'Create S3 API token',
+  'r2.tokens.copyNow': 'Copy these credentials now. The secret will never be shown again',
+  'r2.tokens.bucket': 'Bucket',
+  'r2.tokens.bucketHint':
+    'A token pinned to a bucket stops working when that bucket is deleted, even if you recreate it with the same name.',
+  'r2.tokens.allBuckets': 'All buckets in the team',
+  'r2.tokens.deletedBucket': 'Deleted bucket',
+  'r2.tokens.neverUsed': 'Never used',
+  'r2.tokens.expired': 'Expired',
+  'r2.tokens.noExpiry': 'No expiry',
+  'r2.tokens.expiryFuture': 'Choose a time in the future.',
+  'r2.tokens.empty': 'No S3 API tokens yet.',
+  'r2.tokens.truncated': 'Only the newest 200 tokens are listed.',
+  'r2.tokens.revokeTitle': 'Revoke {label}',
+  'r2.tokens.revokeBody':
+    'Clients using this token are refused from their next request. This cannot be undone.',
+  'r2.tokens.created': 'Created {label}',
+  'r2.tokens.revoked': 'Revoked {label}',
 
   'queues.title': 'Queues',
   'queues.subtitle': 'Message queues with at-least-once delivery to Worker consumers.',
@@ -2853,6 +2885,7 @@ export const en = {
     'Scoped credentials for the management API — plural, labeled, expirable, revocable. Use them for CI, scripts and integrations instead of the master admin token. Keys are shown once at creation; only the hash is stored. Key management itself always requires the master token, so a leaked key can never mint new credentials. The {workersScope} and {containersScope} scopes also authorize the per-request deploy hooks ({deployHook}) shown on Worker and app settings pages.',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',
   'adminApiKeys.copyNowTitle': 'Copy this key now — it will never be shown again',
+  'oneTimeSecret.copyAria': 'Copy {label}',
   'adminApiKeys.done': 'Done',
   'adminApiKeys.new': 'New API key',
   'adminApiKeys.expiresAtOptional': 'Expires at (optional)',
@@ -3610,6 +3643,24 @@ export const en = {
   'teamMembers.teamsAndRoles': 'Teams and roles',
   'teamMembers.noTeams': 'No teams',
   'teamMembers.empty': 'No members yet — create the first login above.',
+  'teamsSettings.title': 'Teams',
+  'teamsSettings.subtitle': 'Rename a team, or delete one that is no longer needed.',
+  'teamsSettings.empty': 'No teams yet.',
+  'teamsSettings.rename': 'Rename',
+  'teamsSettings.renameTitle': 'Rename {name}',
+  'teamsSettings.renameHint':
+    'The team ID {id} stays the same, so API paths and configuration keep working.',
+  'teamsSettings.nameRequired': 'Enter a team name.',
+  'teamsSettings.renamed': 'Renamed the team to {name}',
+  'teamsSettings.delete': 'Delete team',
+  'teamsSettings.deleteTitle': 'Delete team {name}',
+  'teamsSettings.deleteBody':
+    'This permanently deletes everything the team owns: R2 buckets, KV namespaces, D1 databases, queues, Hyperdrive and Vectorize configurations, secrets, certificates, projects, retained volumes, logs, usage and alerts. Members lose access to it. Audit events are kept.',
+  'teamsSettings.blockers': 'Workers and containers that block deletion',
+  'teamsSettings.noBlockers': 'No Workers or containers are left in this team.',
+  'teamsSettings.workers.one': '{count} Worker',
+  'teamsSettings.workers.many': '{count} Workers',
+  'teamsSettings.deleted': 'Deleted team {name}',
   'teamMembers.roleSaved': 'Role saved for {name} in {team}.',
   'teamMembers.removed': 'Removed {name} from {team}.',
   'teamMembers.revokedAll': 'Revoked all access for {name}.',
@@ -5179,6 +5230,26 @@ export const en = {
     'Applies to the primary service; other services use their template defaults.',
   'apps.catalog.stack.createdApps': 'Created apps',
   'apps.catalog.stack.generatedFor': 'Generated for {service}',
+  'stackValues.title': 'Shared values',
+  'stackValues.subtitle':
+    'Values generated at install and shared by several services, such as a database password.',
+  'stackValues.value': 'Value',
+  'stackValues.usedBy': 'Used by',
+  'stackValues.rotate': 'Rotate',
+  'stackValues.rotateTitle': 'Rotate {name}',
+  'stackValues.rotateBody':
+    '{services} will be redeployed one after another with the new value, dependencies first.',
+  'stackValues.databaseWarning':
+    'An existing database keeps its old password: rotation only changes the variables and secrets of the services. Change the password inside the database first, then enter that same password here. Otherwise the services lose access.',
+  'stackValues.newValue': 'New value',
+  'stackValues.modeGenerate': 'Generate a random value',
+  'stackValues.modeCustom': 'Enter a value',
+  'stackValues.custom': 'Your value',
+  'stackValues.customRequired': 'Enter the new value.',
+  'stackValues.rotateConfirm': 'Rotate and redeploy',
+  'stackValues.copyNow': 'Copy the new value now. It will never be shown again',
+  'stackValues.rotated.one': 'Rotated. {count} service is redeploying.',
+  'stackValues.rotated.many': 'Rotated. {count} services are redeploying.',
   'appsNew.source.github.title': 'Import from GitHub',
   'appsNew.source.github.description':
     'Pick a repository, branch and root directory. The plane detects the Dockerfile or framework, builds the image and deploys it.',
@@ -7517,6 +7588,9 @@ export const en = {
   'extensionsAdmin.installTitle': 'Install extension',
   'extensionsAdmin.id': 'Extension ID',
   'extensionsAdmin.idPlaceholder': 'for example hello',
+  'extensionsAdmin.manageCredentials': 'Manage credentials',
+  'extensionsAdmin.manageCredentialsHint':
+    'You can issue credentials before the extension registers.',
   'extensionsAdmin.image': 'Image (digest-pinned)',
   'extensionsAdmin.imagePlaceholder': 'registry.example/extension@sha256:…',
   'extensionsAdmin.imageHint':
@@ -7537,7 +7611,7 @@ export const en = {
   'extensionsAdmin.installStarted': 'Extension install started.',
   'extensionsAdmin.upgradeStarted': 'Extension upgrade started.',
   'extensionsAdmin.removeStarted': 'Extension removal started.',
-  'extensionsAdmin.configure': 'Configuration',
+  'extensionsAdmin.configure': 'Configuration and credentials',
   'extensionConfig.subtitle': 'Extension configuration',
   'extensionConfig.title': 'Configuration',
   'extensionConfig.hint':
@@ -7553,6 +7627,23 @@ export const en = {
   'extensionConfig.conflict':
     'This configuration changed while uploading. Review the key and upload again to replace the newer revision.',
   'extensionConfig.failed': 'Configuration upload failed (status {status}).',
+  'extensionCredentials.title': 'Credentials',
+  'extensionCredentials.subtitle':
+    'API keys bound to this extension ID. The extension uses one to register and to call the control plane. They are not listed on the API keys page.',
+  'extensionCredentials.create': 'Issue credential',
+  'extensionCredentials.copyNow': 'Copy this credential now. It will never be shown again',
+  'extensionCredentials.token': 'Credential',
+  'extensionCredentials.empty': 'No credentials issued yet.',
+  'extensionCredentials.neverUsed': 'Never used',
+  'extensionCredentials.expired': 'Expired',
+  'extensionCredentials.noExpiry': 'No expiry',
+  'extensionCredentials.expiryFuture': 'Choose a time in the future.',
+  'extensionCredentials.truncated': 'Only the newest 200 credentials are listed.',
+  'extensionCredentials.revokeTitle': 'Revoke {label}',
+  'extensionCredentials.revokeBody':
+    'The extension can no longer call the control plane with this credential. This cannot be undone.',
+  'extensionCredentials.created': 'Issued {label}',
+  'extensionCredentials.revoked': 'Revoked {label}',
   'appVolumes.title': 'Volumes',
   'appVolumes.retainedHint': 'kept when the app is deleted unless you purge them',
   'appVolumes.readOnlyHint': 'read-only; volumes are declared when creating the app',

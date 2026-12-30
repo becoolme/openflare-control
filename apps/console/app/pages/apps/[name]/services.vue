@@ -55,44 +55,60 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 </script>
 
 <template>
-  <section class="card">
-    <p v-if="error" class="pnl-empty" role="alert">
-      {{ error.message }}
-      <UiButton size="sm" @click="refresh()">{{ t('common.retry') }}</UiButton>
-    </p>
-    <p v-else-if="pending && !data" class="pnl-empty">{{ t('common.loading') }}</p>
-    <p v-else-if="!data?.length" class="pnl-empty">{{ t('apps.noMatches') }}</p>
-    <table v-else class="tbl">
-      <thead>
-        <tr>
-          <th>{{ t('common.name') }}</th>
-          <th>{{ t('common.status') }}</th>
-          <th>{{ t('apps.domains') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="service in data" :key="service.name" :data-service="service.stack?.serviceKey">
-          <td>
-            <strong v-if="service.name === name" aria-current="page">{{ service.name }}</strong>
-            <NuxtLink v-else class="nm" :to="standalonePath(service)">{{ service.name }}</NuxtLink>
-            <div class="sm"
-              >{{ service.stack?.serviceKey
-              }}<template v-if="service.stack?.primary">
-                · {{ t('apps.catalog.stack.primary') }}</template
-              ></div
+  <div class="services">
+    <section class="card">
+      <p v-if="error" class="pnl-empty" role="alert">
+        {{ error.message }}
+        <UiButton size="sm" @click="refresh()">{{ t('common.retry') }}</UiButton>
+      </p>
+      <p v-else-if="pending && !data" class="pnl-empty">{{ t('common.loading') }}</p>
+      <p v-else-if="!data?.length" class="pnl-empty">{{ t('apps.noMatches') }}</p>
+      <table v-else class="tbl">
+        <thead>
+          <tr>
+            <th>{{ t('common.name') }}</th>
+            <th>{{ t('common.status') }}</th>
+            <th>{{ t('apps.domains') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="service in data" :key="service.name" :data-service="service.stack?.serviceKey">
+            <td>
+              <strong v-if="service.name === name" aria-current="page">{{ service.name }}</strong>
+              <NuxtLink v-else class="nm" :to="standalonePath(service)">{{ service.name }}</NuxtLink>
+              <div class="sm"
+                >{{ service.stack?.serviceKey
+                }}<template v-if="service.stack?.primary">
+                  · {{ t('apps.catalog.stack.primary') }}</template
+                ></div
+              >
+            </td>
+            <td
+              ><UiBadge :tone="statusLabel('app', service.status).tone" dot>{{
+                statusLabel('app', service.status).label
+              }}</UiBadge></td
             >
-          </td>
-          <td
-            ><UiBadge :tone="statusLabel('app', service.status).tone" dot>{{
-              statusLabel('app', service.status).label
-            }}</UiBadge></td
-          >
-          <td>
-            <span v-if="!service.hostnames.length" class="sm">{{ t('apps.internal') }}</span>
-            <div v-for="host in service.hostnames" :key="host" class="mono sm">{{ host }}</div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-  </section>
+            <td>
+              <span v-if="!service.hostnames.length" class="sm">{{ t('apps.internal') }}</span>
+              <div v-for="host in service.hostnames" :key="host" class="mono sm">{{ host }}</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <AppStackSharedValues
+      v-if="current?.stack"
+      :cell="activeCell"
+      :team="current.teamId"
+      :stack-id="current.stack.id"
+      @rotated="refresh()"
+    />
+  </div>
 </template>
+
+<style scoped>
+.services {
+  display: grid;
+  gap: 20px;
+}
+</style>

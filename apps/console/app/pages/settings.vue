@@ -66,6 +66,7 @@ function tabTo(tab: SettingsTab) {
       data-settings-section="team"
       style="display: flex; flex-direction: column; gap: 20px"
     >
+      <TeamsSettings />
       <TeamMembers open />
     </div>
     <div

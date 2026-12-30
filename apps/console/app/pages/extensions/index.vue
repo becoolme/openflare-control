@@ -320,6 +320,24 @@ function buildRegistryAuth(
   }
 }
 
+/** Credentials can be issued before an extension registers, when no row links to
+ *  its page yet, so the operator names the extension here. */
+const credentialOpen = ref(false)
+const credentialId = ref('')
+const credentialError = ref('')
+function openCredential() {
+  credentialId.value = ''
+  credentialError.value = ''
+  credentialOpen.value = true
+}
+async function submitCredential() {
+  const id = credentialId.value.trim()
+  credentialError.value = EXTENSION_ID.test(id) ? '' : t('extensionsAdmin.invalidId')
+  if (credentialError.value) return
+  credentialOpen.value = false
+  await navigateTo(`/extensions/${encodeURIComponent(id)}`)
+}
+
 function openInstall(id = '') {
   resetInstallForm(id)
   installOpen.value = true
@@ -473,15 +491,20 @@ onBeforeUnmount(() => {
         <h1>{{ t('extensionsAdmin.title') }}</h1>
         <p class="page-sub">{{ t('extensionsAdmin.subtitle') }}</p>
       </div>
-      <UiButton
-        variant="primary"
-        :disabled="!updaterAvailable || loading"
-        :loading="installAction.pending.value"
-        data-test="extension-install-open"
-        @click="openInstall()"
-      >
-        {{ t('extensionsAdmin.install') }}
-      </UiButton>
+      <div class="head-acts">
+        <UiButton data-test="extension-credential-open" @click="openCredential">
+          {{ t('extensionsAdmin.manageCredentials') }}
+        </UiButton>
+        <UiButton
+          variant="primary"
+          :disabled="!updaterAvailable || loading"
+          :loading="installAction.pending.value"
+          data-test="extension-install-open"
+          @click="openInstall()"
+        >
+          {{ t('extensionsAdmin.install') }}
+        </UiButton>
+      </div>
     </header>
 
     <UiErrorState v-if="registryError" :error="registryError" :retry="refresh" />
@@ -663,6 +686,38 @@ onBeforeUnmount(() => {
         </table>
       </div>
     </section>
+
+    <UiDialog
+      :open="credentialOpen"
+      :title="t('extensionsAdmin.manageCredentials')"
+      width="min(440px, 100%)"
+      @close="credentialOpen = false"
+    >
+      <form class="dlg-body" novalidate @submit.prevent="submitCredential">
+        <UiField
+          :label="t('extensionsAdmin.id')"
+          :hint="t('extensionsAdmin.manageCredentialsHint')"
+          :error="credentialError"
+        >
+          <input
+            v-model="credentialId"
+            class="inp mono"
+            name="extension-credential-id"
+            autocomplete="off"
+            spellcheck="false"
+            autofocus
+            :placeholder="t('extensionsAdmin.idPlaceholder')"
+            @input="credentialError = ''"
+          />
+        </UiField>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" @click="credentialOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" type="submit">{{ t('setup.continue') }}</UiButton>
+        </div>
+      </form>
+    </UiDialog>
 
     <UiDialog
       :open="installOpen"
@@ -984,6 +1039,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.head-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .page-head {
   display: flex;

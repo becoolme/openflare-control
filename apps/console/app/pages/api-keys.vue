@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ApiKeyScopePicker from '~/components/ApiKeyScopePicker.vue'
+import { scopesFromPicks } from '~/utils/apiKeyScopes'
 import { formatDate } from '~/utils/format'
 import { confirmDirtyDiscard, dirtyGuardActive, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
@@ -26,14 +28,6 @@ interface ApiKey {
   revokedAt: string | null
   lastUsedAt: string | null
 }
-
-// Resource groups mirror the console's own mental model: picking a resource
-// grants read, write, or both. '*' exists for operators who want a revocable
-// full-access credential — it still cannot manage keys.
-const RESOURCES = [
-  'workers', 'kv', 'd1', 'r2', 'queues', 'k2', 'hyperdrive', 'pg', 'workflows',
-  'durable-objects', 'domains', 'cells', 'teams', 'backups', 'edge', 'git-deploy', 'assets', 'projects', 'containers', 'browser-run', 'notifications', 'log-exports', 'observability', 'vectorize', 'flagship', 'system',
-] as const
 
 const { activeTeam, teams, resolving: teamResolving, refresh: loadTeams } = useTeamSelection()
 const cfTeam = ref(activeTeam.value)
@@ -64,6 +58,8 @@ const showCreate = ref(false)
 const label = ref('')
 const expiresAt = ref('')
 const fullAccess = ref(false)
+// '*' exists for operators who want a revocable full-access credential — it
+// still cannot manage keys.
 // resource → 'read' | 'write' | 'both' | undefined
 const picks = reactive<Record<string, string | undefined>>({})
 const createError = ref<string | null>(null)
@@ -80,16 +76,6 @@ const createDirty = computed(
 )
 useDirtyGuard(createDirty, { contextSensitive: false })
 
-function scopesFromPicks(): string[] {
-  if (fullAccess.value) return ['*']
-  const out: string[] = []
-  for (const r of RESOURCES) {
-    if (picks[r] === 'read' || picks[r] === 'both') out.push(`${r}:read`)
-    if (picks[r] === 'write' || picks[r] === 'both') out.push(`${r}:write`)
-  }
-  return out
-}
-
 async function createKey() {
   createError.value = null
   fieldErrors.label = ''
@@ -101,7 +87,7 @@ async function createKey() {
     fieldErrors.label = t('adminApiKeys.validation.labelLength')
   if (expiresAt.value && Number.isNaN(new Date(expiresAt.value).getTime()))
     fieldErrors.expiresAt = t('adminApiKeys.validation.expiryInvalid')
-  const scopes = scopesFromPicks()
+  const scopes = scopesFromPicks(picks, fullAccess.value)
   if (scopes.length === 0) fieldErrors.scopes = t('adminApiKeys.validation.permissionRequired')
   if (fieldErrors.label || fieldErrors.expiresAt || fieldErrors.scopes) {
     await focusFirstInvalidControl(createForm.value)
@@ -125,7 +111,7 @@ async function createKey() {
     label.value = ''
     expiresAt.value = ''
     fullAccess.value = false
-    for (const r of RESOURCES) delete picks[r]
+    for (const r of Object.keys(picks)) delete picks[r]
     await refresh()
   } else {
     const detail = action.errorDetail.value
@@ -228,45 +214,12 @@ async function copyToken() {
           </UiField>
         </UiFormGrid>
 
-        <div class="api-key-scopes">
-          <label class="chk-inline">
-            <input v-model="fullAccess" type="checkbox" @change="fieldErrors.scopes = ''">
-            <span>
-              <I18nText keypath="adminApiKeys.fullAccess">
-                <template #star><span class="mono">*</span></template>
-              </I18nText>
-            </span>
-          </label>
-          <table v-if="!fullAccess" class="tbl key-scopes">
-            <thead>
-              <tr><th>{{ t('adminApiKeys.resource') }}</th><th>{{ t('adminApiKeys.permission') }}</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in RESOURCES" :key="r">
-                <td class="sm mono">{{ r }}</td>
-                <td>
-                  <UiSelect
-                    :id="r === 'workers' ? 'api-key-permission-first' : undefined"
-                    v-model="picks[r]"
-                    :aria-label="t('adminApiKeys.permissionAria', { resource: r })"
-                    :aria-invalid="r === 'workers' && fieldErrors.scopes ? 'true' : undefined"
-                    :aria-describedby="r === 'workers' && fieldErrors.scopes ? 'api-key-scopes-error' : undefined"
-                    style="width: 180px"
-                    @change="fieldErrors.scopes = ''"
-                  >
-                    <option :value="undefined">{{ t('adminApiKeys.permission.none') }}</option>
-                    <option value="read">{{ t('adminApiKeys.permission.read') }}</option>
-                    <option value="write">{{ t('adminApiKeys.permission.write') }}</option>
-                    <option value="both">{{ t('adminApiKeys.permission.both') }}</option>
-                  </UiSelect>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-if="fieldErrors.scopes" id="api-key-scopes-error" role="alert" class="key-field-error">
-            {{ fieldErrors.scopes }}
-          </p>
-        </div>
+        <ApiKeyScopePicker
+          v-model:full-access="fullAccess"
+          :picks="picks"
+          :error="fieldErrors.scopes"
+          @change="fieldErrors.scopes = ''"
+        />
 
         <UiFormActions>
           <template v-if="createError" #start><span role="alert">{{ createError }}</span></template>
@@ -337,9 +290,5 @@ async function copyToken() {
 .api-key-form {
   display: grid;
   gap: 14px;
-}
-.api-key-scopes {
-  display: grid;
-  gap: 10px;
 }
 </style>
