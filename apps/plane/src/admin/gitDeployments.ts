@@ -1214,10 +1214,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     return c.json({ data: result }, result.outcome === 'CANCELED' ? 200 : 202)
   })
 
-  // Trusted-runner queue API. When a scoped runner token is configured it is
-  // the only accepted credential; otherwise the admin bearer is accepted only
-  // as the documented pre-split transition fallback. This path is never
-  // exposed by the hooks edge route.
+  // Trusted-runner queue API. The scoped runner token is the only accepted
+  // credential; the admin bearer is always rejected and a plane without a
+  // runner token rejects every request. This path is never exposed by the
+  // hooks edge route.
   app.use('/api/internal/git-deploy/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     requireGitRunner(c, deps)

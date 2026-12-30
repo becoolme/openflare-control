@@ -37,7 +37,6 @@ test('file-first secrets take precedence over direct environment values', async 
     )
     assert.equal(config.bearerToken, 'file-runner-token-0123456789abcdef')
     assert.equal(config.githubPrivateKey, 'file-private-key')
-    assert.equal(config.bearerTokenName, 'GIT_RUNNER_TOKEN')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -91,21 +90,20 @@ test('a runner without a mounted GitHub App key uses plane-issued tokens', () =>
   )
 })
 
-test('plane admin token is only the documented transitional fallback', () => {
+test('the plane admin token is never used as the runner credential', () => {
   const admin = 'plane-admin-token-0123456789abcdef'
-  const config = loadConfig(
-    baseEnv({
-      GIT_RUNNER_TOKEN: '',
-      PLANE_ADMIN_TOKEN: admin,
-    })
-  )
-  assert.equal(config.bearerToken, admin)
-  assert.equal(config.bearerTokenName, 'PLANE_ADMIN_TOKEN')
-
-  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_TOKEN: '' })), /TOKEN.*required/)
+  try {
+    loadConfig(baseEnv({ GIT_RUNNER_TOKEN: '', PLANE_ADMIN_TOKEN: admin }))
+    assert.fail('expected a runner without GIT_RUNNER_TOKEN to fail closed')
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    assert.match(message, /GIT_RUNNER_TOKEN.*required/)
+    assert.equal(message.includes(admin), false, 'the error must never copy credential material')
+  }
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_TOKEN: '' })), /GIT_RUNNER_TOKEN.*required/)
 })
 
-test('the narrow runner token always wins over a simultaneously configured admin token', () => {
+test('the narrow runner token is used alongside a distinct admin token', () => {
   const narrow = 'narrow-runner-token-0123456789abcdef'
   const admin = 'plane-admin-token-0123456789abcdef'
   const config = loadConfig(
@@ -115,7 +113,6 @@ test('the narrow runner token always wins over a simultaneously configured admin
     })
   )
   assert.equal(config.bearerToken, narrow)
-  assert.equal(config.bearerTokenName, 'GIT_RUNNER_TOKEN')
 })
 
 test('identical runner and admin tokens fail closed without leaking either value', () => {
