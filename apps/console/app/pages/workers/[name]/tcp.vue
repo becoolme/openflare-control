@@ -9,6 +9,7 @@ import { paramText } from '~/utils/routeParam'
 import { cidrError, opensToInternet, splitCidrs } from '~/utils/standaloneContainers'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
 definePageMeta({
   nav: 'Workers',
@@ -190,10 +191,8 @@ function endpoint(r: TcpRoute): string {
     <section class="card" style="padding: 0">
       <div class="ch-h" style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
         <span class="t">{{ t('worker.tcp.title') }}</span>
-        <span class="muted" style="font-size: 12px">{{
-          portRange
-            ? t('worker.tcp.subtitle', { from: portRange[0], to: portRange[1] })
-            : t('worker.tcp.notOffered')
+        <span v-if="portRange" class="muted" style="font-size: 12px">{{
+          t('worker.tcp.subtitle', { from: portRange[0], to: portRange[1] })
         }}</span>
         <UiButton
           variant="primary"
@@ -204,10 +203,22 @@ function endpoint(r: TcpRoute): string {
           >{{ t('worker.tcp.add') }}</UiButton
         >
       </div>
-      <p v-if="!routes.length" class="muted" style="padding: 16px; margin: 0; font-size: 13px">
+      <div v-if="!portRange" style="padding: 14px 16px" data-test="tcp-not-offered">
+        <OperatorSetup
+          :docs="OPERATOR_DOCS.cellCapabilities"
+          message-key="worker.tcp.notOffered"
+        >
+          <p class="muted" style="margin: 0; font-size: 13px">
+            {{ t('common.operatorEnableCommand') }}
+            <!-- i18n-ignore: CLI command; ux-lint-ignore: operator-hint shown to administrators only, inside OperatorSetup; the command is the fix -->
+            <span class="mono">install.sh --reconfigure --tcp-ingress-ports MIN-MAX</span>
+          </p>
+        </OperatorSetup>
+      </div>
+      <p v-if="!routes.length && portRange" class="muted" style="padding: 16px; margin: 0; font-size: 13px">
         {{ t('worker.tcp.empty') }}
       </p>
-      <table v-else class="tbl">
+      <table v-else-if="routes.length" class="tbl">
         <tbody>
           <tr v-for="r in routes" :key="r.port" :data-tcp-route="r.port">
             <td class="mono">

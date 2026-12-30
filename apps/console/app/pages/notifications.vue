@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { statusLabel } from '~/utils/statusLabel'
@@ -119,6 +120,10 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 )
 const channels = computed(() =>
   (data.value ?? []).filter((channel) => (channel.teamId ?? '') === scope.value)
+)
+const { principal, legacyBasicAuth } = useConsoleAuth()
+const isAdmin = computed(
+  () => legacyBasicAuth.value || principal.value?.kind === 'admin'
 )
 const smtpConfigured = computed(() => catalog.value?.smtpConfigured === true)
 // Team channels only see team-scoped events; global channels see everything.
@@ -509,7 +514,10 @@ async function copySecret(secret: string) {
       </header>
       <form class="pnl-form notif-form" data-test="notification-channel-form" @submit.prevent="submitChannel">
         <UiFormGrid>
-          <UiField :label="t('notifications.type')">
+          <UiField
+            :label="t('notifications.type')"
+            :hint="catalog && !smtpConfigured && !isAdmin ? t('notifications.emailAskAdmin') : ''"
+          >
             <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')" :disabled="!!editing">
               <option value="webhook">Webhook</option>
               <option value="slack">Slack</option>
@@ -542,6 +550,15 @@ async function copySecret(secret: string) {
             <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
           </UiField>
         </UiFormGrid>
+        <p
+          v-if="catalog && !smtpConfigured && isAdmin"
+          class="pnl-note"
+          data-test="notification-smtp-setup"
+          >{{ t('notifications.emailSetup') }}
+          <NuxtLink class="lnk" to="/settings?tab=platform">{{
+            t('notifications.emailSetupLink')
+          }}</NuxtLink></p
+        >
 
         <fieldset class="events">
           <legend class="sm muted">{{ t('notifications.events') }}</legend>

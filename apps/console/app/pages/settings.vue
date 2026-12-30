@@ -58,6 +58,7 @@ function tabTo(tab: SettingsTab) {
       data-settings-section="account"
       style="display: flex; flex-direction: column; gap: 20px"
     >
+      <SecurityProfile />
       <SecurityTwoFactor />
       <SecuritySessions />
     </div>
@@ -75,6 +76,7 @@ function tabTo(tab: SettingsTab) {
     >
       <SettingsPlatform />
       <SecurityStepUp />
+      <SecurityMemberKeyPolicy />
       <RuntimeSettings />
     </div>
     <div

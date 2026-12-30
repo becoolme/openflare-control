@@ -366,12 +366,6 @@ const teamText = (key: MemberApiKey) =>
                 maxDays: policy.maxExpiryDays,
               })
             }}</span>
-            <span class="pnl-note" v-if="policy">{{
-              t('apiKeys.policyLimits', {
-                maxKeys: policy.maxKeysPerMember,
-                maxDays: policy.maxExpiryDays,
-              })
-            }}</span>
           </template>
           <UiButton
             variant="primary"

@@ -131,6 +131,7 @@ function guardWorkerSelection(value: unknown) {
       </div>
       <TeamFeatures v-for="team in ownedTeams" :key="`features-${team.teamId}`" :team="team.teamId" />
     </template>
+    <SecurityProfile />
     <SecurityTwoFactor />
     <SecurityApiKeys />
     <SecuritySessions />

@@ -137,7 +137,10 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     </div>
     <div v-if="loading" style="padding: 14px 16px"><UiSkeleton :lines="3" /></div>
     <div v-else-if="unavailable && !loadError" class="muted" style="padding: 14px 16px">
-      {{ t('gitDeployments.notConfigured') }}
+      <OperatorSetup
+        :docs="OPERATOR_DOCS.githubInstallations"
+        message-key="gitDeployments.notConfigured"
+      />
     </div>
     <table v-else-if="installations.length > 0 || !loadError" class="tbl">
       <thead>

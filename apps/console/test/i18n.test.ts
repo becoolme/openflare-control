@@ -522,6 +522,8 @@ const LOCALIZED_SOURCES = [
   'app/components/observability/LogsExplorer.vue',
   'app/components/EdgeSecurity.vue',
   'app/components/SecurityApiKeys.vue',
+  'app/components/SecurityProfile.vue',
+  'app/components/SecurityMemberKeyPolicy.vue',
   'app/components/DeployHookCard.vue',
   'app/pages/api-keys.vue',
   'app/pages/apps/[name]/domains.vue',

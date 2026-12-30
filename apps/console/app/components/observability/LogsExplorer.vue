@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatDate, formatDuration } from '~/utils/format'
 import OperatorSetup from '~/components/OperatorSetup.vue'
+import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
@@ -614,6 +615,12 @@ interface RequestBodyView {
   settingsUrl?: string
 }
 
+// Only an admin can turn capture back on for the whole instance.
+const { principal, legacyBasicAuth } = useConsoleAuth()
+const instanceSettingsUrl = computed(() =>
+  legacyBasicAuth.value || principal.value?.kind === 'admin' ? '/settings?tab=platform' : undefined
+)
+
 const requestBodyView = computed<RequestBodyView | null>(() => {
   const rows = drawer.value?.logs ?? []
   if (!rows.length) return null
@@ -638,7 +645,7 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
       message: instanceOff
         ? t('logsExplorer.requestBody.instanceOff')
         : t('logsExplorer.requestBody.absent'),
-      settingsUrl: instanceOff ? undefined : settingsUrl,
+      settingsUrl: instanceOff ? instanceSettingsUrl.value : settingsUrl,
     }
   }
   const rb = row.meta!.requestBody as Record<string, unknown>
@@ -723,7 +730,7 @@ const requestBodyView = computed<RequestBodyView | null>(() => {
     contentType,
     reason,
     message: messages[reason] ?? t('logsExplorer.requestBody.notCaptured'),
-    settingsUrl: instanceOff ? undefined : settingsUrl,
+    settingsUrl: instanceOff ? instanceSettingsUrl.value : settingsUrl,
   }
 })
 

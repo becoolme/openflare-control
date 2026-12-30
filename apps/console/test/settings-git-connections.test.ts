@@ -11,6 +11,7 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
@@ -137,6 +138,7 @@ function mountPage(attach = false) {
     ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {
+        OperatorSetup,
         GitConnections,
         GitInstallations,
         GitProviderRemoveDialog,
@@ -156,6 +158,7 @@ function mountRemoveDialog(target: GitProviderRemoveTarget | null) {
     props: { target },
     global: {
       components: {
+        OperatorSetup,
         UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
         UiSkeleton: { template: '<div>Loading…</div>' },
       },
