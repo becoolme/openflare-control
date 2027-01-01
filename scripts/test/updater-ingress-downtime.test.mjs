@@ -20,7 +20,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, parseAllDocuments } from 'yaml'
+import { parse as parseToml } from 'smol-toml'
 import { rolloutStagePlan } from '../../apps/updater/lib/rollout.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -88,4 +89,28 @@ test('the default edge hold outlasts a runtime-chain recreate', () => {
   // The v0.20.0 prod runtime stage took ~40 s, ~30 s of it a Docker network
   // attach; the hold must cover that with margin.
   assert.ok(Number(match[1]) >= 45_000, `default hold ${match[1]} ms is too short`)
+})
+
+test('draining cell services size stop grace above their shutdown budgets', () => {
+  // Keep Docker aligned with the Kubernetes termination budgets in
+  // deploy/k8s/base: the same processes receive the same SIGTERM in both
+  // deployment shapes, and Docker's 10 s default otherwise SIGKILLs them
+  // long before their graceful drain/lease-release work can finish.
+  const firstYamlDoc = (file) => parseAllDocuments(readFileSync(join(root, file), 'utf8'))[0].toJS()
+  const hostK8s = firstYamlDoc('deploy/k8s/base/of-host.yaml')
+  const sqlK8s = firstYamlDoc('deploy/k8s/base/of-sql.yaml')
+  assert.equal(hostK8s.spec.template.spec.terminationGracePeriodSeconds, 80)
+  assert.equal(sqlK8s.spec.template.spec.terminationGracePeriodSeconds, 50)
+  assert.equal(model.services['of-host'].stop_grace_period, '80s')
+  assert.equal(model.services['of-sql'].stop_grace_period, '50s')
+
+  // of-provider has no separate Kubernetes pod budget because it shares the
+  // of-host pod there. Its own drainTimeoutMs is the budget that matters in
+  // the compose split-container shape; the grace must exceed it with margin
+  // for listener teardown and process exit.
+  const providerDrainMs = parseToml(
+    readFileSync(join(root, 'deploy/docker/all-in-one/config/of-provider.toml'), 'utf8')
+  ).drainTimeoutMs
+  assert.equal(providerDrainMs, 30000)
+  assert.equal(model.services['of-provider'].stop_grace_period, '45s')
 })
