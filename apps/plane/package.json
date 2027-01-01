@@ -28,7 +28,7 @@
     "@peculiar/x509": "2.2.0",
     "@simplewebauthn/server": "14.2.1",
     "hono": "^5.0.6",
-    "nodemailer": "^10.6.10",
+    "nodemailer": "^11.4.1",
     "openflare-advisory-feed": "workspace:*",
     "openflare-app-build": "workspace:*",
     "openflare-control": "workspace:*",

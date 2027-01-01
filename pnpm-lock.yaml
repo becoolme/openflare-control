@@ -107,8 +107,8 @@ importers:
         specifier: ^6.44.5
         version: 6.44.5
       '@fontsource/geist':
-        specifier: 5.3.1
-        version: 5.3.1
+        specifier: 6.0.1
+        version: 6.0.1
       '@fontsource/geist-mono':
         specifier: 6.0.1
         version: 6.0.1
@@ -188,8 +188,8 @@ importers:
         specifier: ^5.0.6
         version: 5.0.6
       nodemailer:
-        specifier: ^10.6.10
-        version: 10.6.10
+        specifier: ^11.4.1
+        version: 11.4.1
       openflare-advisory-feed:
         specifier: workspace:*
         version: link:../../packages/advisory-feed
@@ -726,8 +726,8 @@ packages:
   '@fontsource/geist-mono@6.0.1':
     resolution: {integrity: sha512-WUNAb8cVE25AV5xVRjdBUjre57rjDun0PlblCTf/3b6AuTUuOJmouJVKVmMy6Rk7eedYPpVwW0onJ6PZ1PVvuQ==}
 
-  '@fontsource/geist@5.3.1':
-    resolution: {integrity: sha512-6qMzazwZ7/0dEGlaMOdLrTa79YpWIEs/OLQ7OOD2K2dSnAguZj08gcVa6/6rviX7Gp+OLMaUYRpA8xnW37A0+w==}
+  '@fontsource/geist@6.0.1':
+    resolution: {integrity: sha512-h6hGmfEm5lMd8PFJ6+Bc3iR1AydF/LdbhGahs5M9of9eFB/czNxns++zCk+foBsAdkOWTo5+vambtulS179vSg==}
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
@@ -2996,8 +2996,8 @@ packages:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.10:
-    resolution: {integrity: sha512-/KBL4vgOhNpd+PHMs/OgZlRE/wcuMi1yQGqL4vewNNqmDxmnHF4QIx7fTdNEOsTpF/HWQPFVvuekno2YQNfA2Q==}
+  nodemailer@11.4.1:
+    resolution: {integrity: sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg==}
     engines: {node: '>=20.0.0'}
 
   nopt@10.0.1:
@@ -4663,7 +4663,7 @@ snapshots:
 
   '@fontsource/geist-mono@6.0.1': {}
 
-  '@fontsource/geist@5.3.1': {}
+  '@fontsource/geist@6.0.1': {}
 
   '@hexagon/base64@1.1.28': {}
 
@@ -7262,7 +7262,7 @@ snapshots:
 
   node-releases@2.0.69: {}
 
-  nodemailer@10.6.10: {}
+  nodemailer@11.4.1: {}
 
   nopt@10.0.1:
     dependencies:
