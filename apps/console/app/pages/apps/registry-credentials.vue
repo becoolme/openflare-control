@@ -231,17 +231,12 @@ function usedLabels(c: RegistryCredential): string[] {
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px; max-width: 1120px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('apps.title') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em"
-          >{{ t('apps.registryCredentials') }}</h1
-        >
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('registryCredentials.subtitle') }}
-        </p>
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+    <UiPageHeader
+      :eyebrow="t('apps.title')"
+      :title="t('apps.registryCredentials')"
+      :subtitle="t('registryCredentials.subtitle')"
+    >
+      <template #actions>
         <span v-if="teamsError" role="alert" style="color: var(--err); font-size: 12.5px"
           >{{ t('registryCredentials.teamsError', { error: String(teamsError) }) }}
           <UiButton size="sm" type="button" @click="loadTeams">{{ t('common.retry') }}</UiButton></span
@@ -256,11 +251,11 @@ function usedLabels(c: RegistryCredential): string[] {
         <UiButton variant="primary" type="button" @click="toggleCreate(!showCreate)"
           ><UiIcon name="plus" />{{ t('registryCredentials.add') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <form v-if="showCreate" ref="createForm" class="card csf-sec" novalidate @submit.prevent="create">
-      <div class="ch-h"><span class="t">{{ t('registryCredentials.newTitle') }}</span></div>
+      <UiCardHeader :title="t('registryCredentials.newTitle')" />
       <UiFormGrid :cols="3">
         <UiField :label="t('common.name')" :error="fieldErrors.name">
           <input
@@ -455,7 +450,7 @@ function usedLabels(c: RegistryCredential): string[] {
         <p v-if="action.error.value" role="alert" class="ui-form-error">
           {{ action.error.value }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -472,7 +467,7 @@ function usedLabels(c: RegistryCredential): string[] {
                 : t('registryCredentials.deleteAction')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

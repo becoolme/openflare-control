@@ -571,17 +571,13 @@ function inviteRoleLabel(invite: InviteInfo) {
 
 <template>
   <div class="wrap users-page">
-    <div class="pg-head">
-      <div>
-        <h1 class="users-title">{{ t('users.title') }}</h1>
-        <p class="users-sub">{{ t('users.subtitle') }}</p>
-      </div>
-      <div>
+    <UiPageHeader :title="t('users.title')" :subtitle="t('users.subtitle')">
+      <template #actions>
         <UiButton variant="primary" data-test="create-invite" @click="openInviteDialog">{{
           t('users.invites.create')
         }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <UiSkeleton v-if="loading" :lines="6" />
 
@@ -749,14 +745,14 @@ function inviteRoleLabel(invite: InviteInfo) {
         </template>
         <p class="muted">{{ t('users.invites.expiryNote') }}</p>
         <UiErrorInline v-if="createAction.error.value" :error="createAction.errorDetail.value ?? createAction.error.value" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton type="button" @click="inviteDialogOpen = false">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="createAction.pending.value">{{
             createAction.pending.value ? t('users.invites.creating') : t('users.invites.create')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -786,7 +782,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="roleAction.error.value"
           :error="roleAction.errorDetail.value ?? roleAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             type="button"
             :disabled="roleAction.pending.value"
@@ -807,7 +803,7 @@ function inviteRoleLabel(invite: InviteInfo) {
               roleAction.pending.value ? t('users.changingRole') : t('users.actions.changeRole')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -831,7 +827,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="statusAction.error.value"
           :error="statusAction.errorDetail.value ?? statusAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             type="button"
             :disabled="statusAction.pending.value"
@@ -846,7 +842,7 @@ function inviteRoleLabel(invite: InviteInfo) {
             @click="submitStatus"
             >{{ statusConfirmLabel }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -883,7 +879,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="detailsAction.error.value"
           :error="detailsAction.errorDetail.value ?? detailsAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             type="button"
             :disabled="detailsAction.pending.value"
@@ -897,7 +893,7 @@ function inviteRoleLabel(invite: InviteInfo) {
             :disabled="detailsSaveDisabled"
             >{{ detailsAction.pending.value ? t('common.saving') : t('common.save') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -935,7 +931,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="renameAction.error.value"
           :error="renameAction.errorDetail.value ?? renameAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             type="button"
             :disabled="renameAction.pending.value"
@@ -949,7 +945,7 @@ function inviteRoleLabel(invite: InviteInfo) {
             :disabled="renameSaveDisabled"
             >{{ renameAction.pending.value ? t('users.renaming') : t('users.renameAction') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -969,7 +965,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="resetAction.error.value"
           :error="resetAction.errorDetail.value ?? resetAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             type="button"
             :disabled="resetAction.pending.value"
@@ -984,7 +980,7 @@ function inviteRoleLabel(invite: InviteInfo) {
             @click="issueResetLink"
             >{{ resetAction.pending.value ? t('users.resetCreating') : t('users.resetConfirm') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1003,7 +999,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           v-if="mfaAction.error.value"
           :error="mfaAction.errorDetail.value ?? mfaAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton type="button" :disabled="mfaAction.pending.value" @click="closeMfaDialog">{{
             t('common.cancel')
           }}</UiButton>
@@ -1017,7 +1013,7 @@ function inviteRoleLabel(invite: InviteInfo) {
               mfaAction.pending.value ? t('users.mfaResetting') : t('users.mfaResetConfirm')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1052,12 +1048,12 @@ function inviteRoleLabel(invite: InviteInfo) {
         <p v-else-if="shownLink.kind === 'invite'" class="muted">{{
           t('users.link.notEmailed')
         }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton type="button" variant="primary" @click="copy(shownLink.link)">{{
             t('users.link.copy')
           }}</UiButton>
           <UiButton type="button" @click="closeShownLink">{{ t('users.link.done') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1077,17 +1073,6 @@ function inviteRoleLabel(invite: InviteInfo) {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-.users-title {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-.users-sub {
-  margin: 6px 0 0;
-  color: var(--t3);
-  font-size: 13.5px;
 }
 .users-section {
   margin-top: 22px;

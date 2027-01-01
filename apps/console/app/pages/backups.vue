@@ -372,42 +372,33 @@ async function download(job: BackupJob) {
 
 <template>
   <div class="wrap pg-backups" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('backups.infrastructure') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-          t('backups.title')
-        }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          <span style="display: block; margin-bottom: 4px">{{ t('backups.subtitle') }}</span>
-          <template v-if="tab === 'system'">
-            <I18nText keypath="backups.systemIntro">
-              <template #script
-                ><span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span></template
-              >
-            </I18nText>
-          </template>
-          <template v-else-if="tab === 'destinations'">
-            {{ t('backups.destinationsIntro') }}
-          </template>
-          <template v-else>
-            <I18nText keypath="backups.appsIntro">
-              <template #script
-                ><span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span></template
-              >
-            </I18nText>
-          </template>
-        </p>
-      </div>
-      <UiButton
-        v-if="tab === 'system'"
-        variant="primary"
-        :loading="action.pending.value"
-        @click="triggerBackup"
-      >
-        {{ t('backups.backUpNow') }}
-      </UiButton>
-    </div>
+    <UiPageHeader :eyebrow="t('backups.infrastructure')" :title="t('backups.title')">
+      <template #subtitle>
+        <span style="display: block; margin-bottom: 4px">{{ t('backups.subtitle') }}</span>
+        <template v-if="tab === 'system'">
+          <I18nText keypath="backups.systemIntro">
+            <template #script
+              ><span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span></template
+            >
+          </I18nText>
+        </template>
+        <template v-else-if="tab === 'destinations'">
+          {{ t('backups.destinationsIntro') }}
+        </template>
+        <template v-else>
+          <I18nText keypath="backups.appsIntro">
+            <template #script
+              ><span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span></template
+            >
+          </I18nText>
+        </template>
+      </template>
+      <template v-if="tab === 'system'" #actions>
+        <UiButton variant="primary" :loading="action.pending.value" @click="triggerBackup">
+          {{ t('backups.backUpNow') }}
+        </UiButton>
+      </template>
+    </UiPageHeader>
     <UiTabs
       ><UiTab
         v-for="t in TABS"
@@ -421,19 +412,16 @@ async function download(job: BackupJob) {
     <VolumeBackups v-if="tab === 'apps'" />
     <template v-else-if="tab === 'destinations'">
       <section class="card pnl">
-        <header class="pnl-h">
-          <div class="pnl-hd">
-            <h2 class="pnl-t">{{ t('backups.offsiteDestinations') }}</h2>
-            <p class="pnl-sub">
-              {{ t('backups.secretKeysHint') }}
-            </p>
-          </div>
-          <div v-if="!showDestForm" class="pnl-acts">
+        <UiPanelHeader
+          :title="t('backups.offsiteDestinations')"
+          :subtitle="t('backups.secretKeysHint')"
+        >
+          <template v-if="!showDestForm" #actions>
             <UiButton variant="secondary" size="sm" @click="openAddDestination">
               <UiIcon name="plus" :size="12" />{{ t('backups.addDestination') }}
             </UiButton>
-          </div>
-        </header>
+          </template>
+        </UiPanelHeader>
 
         <form
           v-if="showDestForm"

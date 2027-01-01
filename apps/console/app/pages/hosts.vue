@@ -101,28 +101,22 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
 
 <template>
   <div class="wrap pg-hosts" style="display: flex; flex-direction: column; gap: 20px">
-    <div
-      style="
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
-      "
+    <UiPageHeader
+      :eyebrow="t('hosts.eyebrow')"
+      :title="t('hosts.title')"
+      :subtitle="t('hosts.description')"
     >
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('hosts.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('hosts.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('hosts.description') }}</p>
-      </div>
-      <div class="pnl-acts">
-        <UiSelect v-model="nodeChoice" :aria-label="t('hosts.node')" :disabled="!nodes.length">
-          <option v-if="pending && !data" value="" disabled>{{ t('common.loading') }}</option>
-          <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
-        </UiSelect>
-        <MetricRangePicker v-model="range" />
-      </div>
-    </div>
+      <template #actions>
+        <!-- .pnl-acts keeps the node select at the range picker's small height. -->
+        <div class="pnl-acts">
+          <UiSelect v-model="nodeChoice" :aria-label="t('hosts.node')" :disabled="!nodes.length">
+            <option v-if="pending && !data" value="" disabled>{{ t('common.loading') }}</option>
+            <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
+          </UiSelect>
+          <MetricRangePicker v-model="range" />
+        </div>
+      </template>
+    </UiPageHeader>
 
     <section v-if="error" class="card" style="padding: 16px 18px">
       <p class="muted" style="margin: 0 0 8px; font-size: 12.5px">

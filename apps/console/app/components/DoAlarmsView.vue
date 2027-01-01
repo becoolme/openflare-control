@@ -70,17 +70,13 @@ async function copy(text: string) {
 
 <template>
   <div class="wrap pg-durable-objects do-page">
-    <div class="do-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('doList.title') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          {{ t('doAlarms.title') }}
-        </h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('doAlarms.subtitle') }}
-        </p>
-      </div>
-      <div class="do-acts">
+    <UiPageHeader
+      class="do-head"
+      :eyebrow="t('doList.title')"
+      :title="t('doAlarms.title')"
+      :subtitle="t('doAlarms.subtitle')"
+    >
+      <template #actions>
         <UiButton to="/durable-objects" variant="secondary" size="sm">{{
           t('doClass.allClasses')
         }}</UiButton>
@@ -91,8 +87,8 @@ async function copy(text: string) {
           @click="emit('refresh')"
           >{{ t('common.refresh') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <UiError v-if="props.error" :message="props.error" />
     <div v-else-if="!props.activeCell" class="card" style="padding: 18px">{{
@@ -128,13 +124,15 @@ async function copy(text: string) {
       </div>
 
       <section class="card" style="padding: 16px 18px">
-        <div class="ch-h do-alarm-h">
-          <span class="t">{{ t('doAlarms.earliestAlarms') }}</span>
-          <span class="v">{{
+        <UiCardHeader
+          class="do-alarm-h"
+          :title="t('doAlarms.earliestAlarms')"
+          :value="
             entries.length !== total
               ? t('doList.filteredCount', { filtered: entries.length, total })
               : entries.length
-          }}</span>
+          "
+        >
           <div style="flex: 1"></div>
           <label class="do-filter"
             >{{ t('secretReferences.worker') }}
@@ -154,7 +152,7 @@ async function copy(text: string) {
               <option v-for="k in classKeys" :key="k" :value="k">{{ shortId(k) }}</option>
             </select></label
           >
-        </div>
+        </UiCardHeader>
         <div class="do-scroll">
           <table class="tbl rg">
             <thead>
@@ -213,9 +211,7 @@ async function copy(text: string) {
         class="card"
         style="padding: 16px 18px"
       >
-        <div class="ch-h"
-          ><span class="t">{{ t('doAlarms.unsafeClasses') }}</span></div
-        >
+        <UiCardHeader :title="t('doAlarms.unsafeClasses')" />
         <div
           v-for="c in props.data.snapshot.unknown"
           :key="`u:${c.tenantId}:${c.classKey}`"

@@ -35,14 +35,13 @@ async function openWorker(ref: WorkerReference) {
 </script>
 <template>
   <section class="sr-box" :aria-label="t('secretReferences.aria')">
-    <header class="pnl-h"
-      ><h4 class="pnl-t">{{ t('secretReferences.title') }}</h4>
-      <div class="pnl-acts"
-        ><UiButton size="sm" :loading="status === 'pending'" @click="refresh()"
+    <UiPanelHeader level="h4" :title="t('secretReferences.title')">
+      <template #actions>
+        <UiButton size="sm" :loading="status === 'pending'" @click="refresh()"
           ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
-        ></div
-      ></header
-    >
+        >
+      </template>
+    </UiPanelHeader>
     <p v-if="error" role="alert">{{ error.message }}</p>
     <UiSkeleton v-if="!data && status === 'pending'" :lines="2" />
     <p v-else-if="data && !data.workers?.length" class="pnl-empty">{{

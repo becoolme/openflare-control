@@ -68,12 +68,11 @@ async function save() {
 
 <template>
   <section class="card pnl" data-test="worker-labels">
-    <header class="pnl-h">
-      <h2 class="pnl-t">{{ t('workerLabels.title') }}</h2>
-      <div v-if="!editing" class="pnl-acts">
+    <UiPanelHeader :title="t('workerLabels.title')">
+      <template v-if="!editing" #actions>
         <UiButton size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
-      </div>
-    </header>
+      </template>
+    </UiPanelHeader>
     <p v-if="action.error.value" role="alert">{{ action.error.value }}</p>
     <template v-if="editing">
       <form class="wl-form" @submit.prevent="save">

@@ -69,8 +69,14 @@ Page skeleton:
 - Do not reuse a global class name for a different job. `.sub` is the tab strip
   (border-bottom), `.kind` is a bordered chip. Write `class="sub"` on a
   subtitle and it gets an underline. Use `.muted`, `.pnl-sub` or a scoped name.
-- Panels are `.card.pnl` with `header.pnl-h > .pnl-hd > h2.pnl-t + p.pnl-sub`,
-  actions in `.pnl-acts`. A `.card` with `padding: 0` gives every child its own
+- A page opens with `UiPageHeader` (eyebrow, title, subtitle, `actions`
+  slot). Do not hand-write an `h1` with inline font styles.
+- Panels are `.card.pnl` whose header is `UiPanelHeader` (`title`, `subtitle`,
+  `level`, `actions` slot), which renders
+  `header.pnl-h > .pnl-hd > h2.pnl-t + p.pnl-sub` and `.pnl-acts`. Do not
+  write `.pnl-h` by hand (UX guard rule `hand-built-layout`). The compact
+  title strip of a small `.card` is `UiCardHeader` (`title`, `hint`, `value`,
+  default slot on the right), never a hand-written `.ch-h`. A `.card` with `padding: 0` gives every child its own
   side padding, including the empty state (lint rule `inset`). Use
   `.pnl-empty` for empty states.
 
@@ -83,8 +89,8 @@ Forms:
   caption for screen readers only (compact inline forms).
 - Create and edit forms (dialogs, inline panels) use stacked `UiField`s laid
   out in a `UiFormGrid` (`span` for a full-width field). Actions go last, in
-  `.dlg-acts` in a dialog or `UiFormActions` elsewhere, right-aligned; a
-  status or error goes in its `start` slot.
+  `UiDialogActions` in a dialog or `UiFormActions` elsewhere, right-aligned;
+  a status or error goes in their `start` slot.
 - Settings forms (one value per row, saved together) use
   `UiField layout="row"`: label and help text on the left, the control in a
   fixed column on the right, a divider between rows. Do not place a control at

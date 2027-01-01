@@ -159,33 +159,32 @@ async function copyToken() {
 
 <template>
   <div class="wrap pg-apikeys" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('adminApiKeys.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('adminApiKeys.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          <I18nText keypath="adminApiKeys.description">
-            <template #workersScope><span class="mono">workers:write</span></template>
-            <template #containersScope><span class="mono">containers:write</span></template>
-            <template #deployHook><span class="mono">POST …/deploy-hook?env=…&amp;build=…&amp;cache=…</span></template>
-          </I18nText>
-        </p>
-      </div>
-      <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
-        <UiIcon name="plus" />{{ t('apiKeys.create') }}
-      </UiButton>
-    </div>
+    <UiPageHeader :eyebrow="t('adminApiKeys.eyebrow')" :title="t('adminApiKeys.title')">
+      <template #subtitle>
+        <I18nText keypath="adminApiKeys.description">
+          <template #workersScope><span class="mono">workers:write</span></template>
+          <template #containersScope><span class="mono">containers:write</span></template>
+          <template #deployHook><span class="mono">POST …/deploy-hook?env=…&amp;build=…&amp;cache=…</span></template>
+        </I18nText>
+      </template>
+      <template v-if="!showCreate" #actions>
+        <UiButton variant="primary" @click="showCreate = true">
+          <UiIcon name="plus" />{{ t('apiKeys.create') }}
+        </UiButton>
+      </template>
+    </UiPageHeader>
 
     <section v-if="teamResolving && !teams.length" class="card pnl">
       <UiSkeleton :lines="3" />
     </section>
     <section v-else-if="teams.length" class="card pnl">
-      <header class="pnl-h">
-        <h2 class="pnl-t">{{ t('adminApiKeys.cloudflareDns') }}</h2>
-        <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" :aria-label="t('common.team')">
-          <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ team.name || team.teamId }}</option>
-        </UiSelect>
-      </header>
+      <UiPanelHeader :title="t('adminApiKeys.cloudflareDns')">
+        <template #actions>
+          <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" :aria-label="t('common.team')">
+            <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ team.name || team.teamId }}</option>
+          </UiSelect>
+        </template>
+      </UiPanelHeader>
       <CloudflareTokens v-if="cfTeam" :key="cfTeam" :team="cfTeam" manage />
     </section>
 
@@ -203,7 +202,7 @@ async function copyToken() {
 
     <!-- create form -->
     <section v-if="showCreate" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">{{ t('adminApiKeys.new') }}</h2></header>
+      <UiPanelHeader :title="t('adminApiKeys.new')" />
       <form ref="createForm" class="pnl-form api-key-form" novalidate @submit.prevent="createKey">
         <UiFormGrid>
           <UiField :label="t('apiKeys.label')" :error="fieldErrors.label">
@@ -272,7 +271,7 @@ async function copyToken() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('adminApiKeys.revokeBody') }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRevoke">{{ t('common.cancel') }}</UiButton>
           <UiButton
             variant="danger"
@@ -280,7 +279,7 @@ async function copyToken() {
             @click="revokeKey(revokeTarget!)"
             >{{ action.pending.value ? t('adminApiKeys.revoking') : t('adminApiKeys.revokeKey') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

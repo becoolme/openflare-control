@@ -189,11 +189,13 @@ function endpoint(r: TcpRoute): string {
   <div v-else style="display: flex; flex-direction: column; gap: 16px" data-worker-tcp>
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <section class="card" style="padding: 0">
-      <div class="ch-h" style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
-        <span class="t">{{ t('worker.tcp.title') }}</span>
-        <span v-if="portRange" class="muted" style="font-size: 12px">{{
+      <UiCardHeader
+        :title="t('worker.tcp.title')"
+        style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"
+      >
+        <template v-if="portRange" #hint>{{
           t('worker.tcp.subtitle', { from: portRange[0], to: portRange[1] })
-        }}</span>
+        }}</template>
         <UiButton
           variant="primary"
           size="sm"
@@ -202,7 +204,7 @@ function endpoint(r: TcpRoute): string {
           @click="openCreate"
           >{{ t('worker.tcp.add') }}</UiButton
         >
-      </div>
+      </UiCardHeader>
       <div v-if="list && !portRange" style="padding: 14px 16px" data-test="tcp-not-offered">
         <OperatorSetup
           :docs="OPERATOR_DOCS.cellCapabilities"
@@ -270,24 +272,25 @@ function endpoint(r: TcpRoute): string {
     }}</template>
     <div v-if="editing" class="dlg-body">
       <template v-if="editing.existing === null">
-        <label class="muted" style="font-size: 12.5px">{{ t('worker.tcp.port') }}</label>
-        <input
-          v-model="editing.port"
-          class="inp mono"
-          inputmode="numeric"
-          :aria-label="t('worker.tcp.port')"
-          :placeholder="t('worker.tcp.portAuto')"
-        />
-        <p v-if="portError" role="alert" class="nc-errs">{{ portError }}</p>
+        <UiField :label="t('worker.tcp.port')" :error="portError">
+          <input
+            v-model="editing.port"
+            class="inp mono"
+            inputmode="numeric"
+            :aria-label="t('worker.tcp.port')"
+            :placeholder="t('worker.tcp.portAuto')"
+          />
+        </UiField>
       </template>
-      <label class="muted" style="font-size: 12.5px">{{ t('worker.tcp.hostname') }}</label>
-      <input
-        v-model="editing.hostname"
-        class="inp mono"
-        :aria-label="t('worker.tcp.hostname')"
-        placeholder="db.example.com"
-        spellcheck="false"
-      />
+      <UiField :label="t('worker.tcp.hostname')">
+        <input
+          v-model="editing.hostname"
+          class="inp mono"
+          :aria-label="t('worker.tcp.hostname')"
+          placeholder="db.example.com"
+          spellcheck="false"
+        />
+      </UiField>
       <p class="dlg-hint">
         <I18nText keypath="publicTcp.cidrHint"
           ><template #example><span class="mono">203.0.113.5/32</span></template
@@ -323,12 +326,12 @@ function endpoint(r: TcpRoute): string {
           {{ t('publicTcp.confirmWide') }}</label
         >
       </template>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" @click="editing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{
           editing.existing !== null ? t('common.save') : t('worker.tcp.add')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
   <UiDialog
@@ -341,12 +344,12 @@ function endpoint(r: TcpRoute): string {
     <template #title>{{ t('worker.tcp.deleteTitle', { port: removing ?? '' }) }}</template>
     <div class="dlg-body">
       <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.tcp.deleteBody') }}</p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" @click="removing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="danger" :disabled="action.pending.value" @click="remove">{{
           t('common.delete')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

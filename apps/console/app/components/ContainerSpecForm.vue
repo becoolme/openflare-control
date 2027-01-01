@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
-import { reactive, useId } from 'vue'
+import { reactive } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
 import { specFieldErrors } from '~/utils/containerSpecFieldErrors'
@@ -39,9 +39,7 @@ function markValidationTouched(event: FocusEvent) {
   const validationKey = control?.dataset.validate
   if (validationKey) validationTouched[validationKey] = true
 }
-const uid = useId()
 const rowKey = createRowKeyer()
-const fieldId = (name: string) => `${uid}-${name}`
 
 watch(
   () => props.volumeCount,
@@ -104,11 +102,12 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
 <template>
   <div class="csf" @focusout="markValidationTouched">
     <section class="card csf-sec">
-      <div class="ch-h"
-        ><span class="t">{{ t('containerSpec.image') }}</span></div
+      <UiCardHeader :title="t('containerSpec.image')" />
+      <UiField
+        :label="t('containerSpec.imageReference')"
+        :error="fieldError(fieldErrors.image, 'image')"
+        :hint="t('containerSpec.imageHint')"
       >
-      <label class="csf-f"
-        ><span class="csf-l">{{ t('containerSpec.imageReference') }}</span>
         <input
           v-model="spec.image"
           class="inp mono"
@@ -116,24 +115,18 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           :aria-label="t('containerSpec.imageReference')"
           spellcheck="false"
           data-validate="image"
-          :aria-invalid="!!fieldError(fieldErrors.image, 'image')"
-          :aria-describedby="
-            fieldError(fieldErrors.image, 'image') ? fieldId('image-error') : undefined
-          "
         />
-        <span
-          v-if="fieldError(fieldErrors.image, 'image')"
-          :id="fieldId('image-error')"
-          class="csf-error"
-          role="alert"
-          >{{ fieldError(fieldErrors.image, 'image') }}</span
-        >
-        <span class="csf-hint">{{ t('containerSpec.imageHint') }}</span>
-      </label>
-      <label class="csf-f"
-        ><span class="csf-l"
+      </UiField>
+      <UiField>
+        <template #label
           >{{ t('containerSpec.registryCredential') }}
-          <span class="dim">{{ t('containerSpec.optional') }}</span></span
+          <span class="dim">{{ t('containerSpec.optional') }}</span></template
+        >
+        <template #hint
+          >{{ t('containerSpec.credentialHint') }}
+          <NuxtLink class="csf-link" :to="REGISTRY_CREDENTIALS_PAGE">{{
+            t('containerSpec.manageCredentials')
+          }}</NuxtLink></template
         >
         <UiSelect
           v-if="credentials"
@@ -156,93 +149,63 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           :placeholder="t('containerSpec.credentialPlaceholder')"
           :aria-label="t('containerSpec.registryCredential')"
         />
-        <span class="csf-hint"
-          >{{ t('containerSpec.credentialHint') }}
-          <NuxtLink class="csf-link" :to="REGISTRY_CREDENTIALS_PAGE">{{
-            t('containerSpec.manageCredentials')
-          }}</NuxtLink></span
-        >
-      </label>
+      </UiField>
       <div class="csf-row">
-        <label class="csf-f"
-          ><span class="csf-l"
+        <UiField>
+          <template #label
             >{{ t('containerSpec.command') }}
-            <span class="dim">{{ t('containerSpec.optional') }}</span></span
-          ><input
+            <span class="dim">{{ t('containerSpec.optional') }}</span></template
+          >
+          <input
             v-model="spec.command"
             class="inp mono"
             :placeholder="t('containerSpec.imageDefault')"
             :aria-label="t('containerSpec.command')"
-        /></label>
-        <label class="csf-f"
-          ><span class="csf-l"
+          />
+        </UiField>
+        <UiField>
+          <template #label
             >{{ t('containerSpec.args') }}
-            <span class="dim">{{ t('containerSpec.optional') }}</span></span
-          ><input
+            <span class="dim">{{ t('containerSpec.optional') }}</span></template
+          >
+          <input
             v-model="spec.args"
             class="inp mono"
             :placeholder="t('containerSpec.imageDefault')"
             :aria-label="t('containerSpec.args')"
-        /></label>
+          />
+        </UiField>
       </div>
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"
-        ><span class="t">{{ t('containerSpec.ports') }}</span
-        ><span class="muted" style="font-size: 12px">{{ t('containerSpec.portsHint') }}</span></div
-      >
+      <UiCardHeader :title="t('containerSpec.ports')" :hint="t('containerSpec.portsHint')" />
       <div v-for="(p, i) in spec.ports" :key="rowKey(p)" class="csf-row csf-port" data-port-row>
-        <label class="csf-f"
-          >{{ t('containerSpec.portName')
-          }}<input
+        <UiField
+          :label="t('containerSpec.portName')"
+          :error="fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)"
+        >
+          <input
             v-model="p.name"
             class="inp mono"
             :aria-label="t('containerSpec.portNameAria', { n: i + 1 })"
             :data-validate="`port-${rowKey(p)}-name`"
-            :aria-invalid="!!fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)"
-            :aria-describedby="
-              fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)
-                ? fieldId(`port-${rowKey(p)}-name-error`)
-                : undefined
-            "
           />
-          <span
-            v-if="fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)"
-            :id="fieldId(`port-${rowKey(p)}-name-error`)"
-            class="csf-error"
-            role="alert"
-            >{{ fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`) }}</span
-          >
-        </label>
-        <label class="csf-f"
-          >{{ t('containerSpec.containerPort')
-          }}<input
+        </UiField>
+        <UiField
+          :label="t('containerSpec.containerPort')"
+          :error="fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)"
+        >
+          <input
             :value="p.containerPort ?? ''"
             class="inp mono"
             inputmode="numeric"
             :aria-label="t('containerSpec.portNumberAria', { n: i + 1 })"
             :data-validate="`port-${rowKey(p)}-number`"
-            :aria-invalid="
-              !!fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)
-            "
-            :aria-describedby="
-              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)
-                ? fieldId(`port-${rowKey(p)}-number-error`)
-                : undefined
-            "
             @input="setPort(i, ($event.target as HTMLInputElement).value)"
           />
-          <span
-            v-if="fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)"
-            :id="fieldId(`port-${rowKey(p)}-number-error`)"
-            class="csf-error"
-            role="alert"
-            >{{ fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`) }}</span
-          >
-        </label>
-        <label class="csf-f" style="max-width: 120px"
-          >{{ t('containerSpec.protocol') }}
+        </UiField>
+        <UiField style="max-width: 120px" :label="t('containerSpec.protocol')">
           <UiSelect
             :model-value="p.protocol ?? 'http'"
             :aria-label="t('containerSpec.portProtocolAria', { n: i + 1 })"
@@ -250,8 +213,8 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >
             <option value="http">http</option>
             <option value="tcp">tcp</option>
-          </UiSelect></label
-        >
+          </UiSelect>
+        </UiField>
         <UiButton
           variant="secondary"
           size="sm"
@@ -277,9 +240,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"
-        ><span class="t">{{ t('containerSpec.resources') }}</span></div
-      >
+      <UiCardHeader :title="t('containerSpec.resources')" />
       <div class="csf-presets" role="radiogroup" :aria-label="t('containerSpec.instanceSize')">
         <button
           v-for="p in INSTANCE_PRESETS"
@@ -319,8 +280,11 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
       </div>
       <p class="csf-hint">{{ t('containerSpec.diskHint') }}</p>
       <div class="csf-row csf-row-top">
-        <label class="csf-f"
-          >{{ t('containerSpec.replicas') }}
+        <UiField
+          :label="t('containerSpec.replicas')"
+          :error="fieldError(fieldErrors.replicas, 'replicas')"
+          :hint="volumeCount > 0 ? t('containerSpec.replicasFixed') : ''"
+        >
           <input
             v-model.number="spec.replicas"
             class="inp mono"
@@ -330,31 +294,19 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             :disabled="volumeCount > 0"
             :aria-label="t('containerSpec.replicas')"
             data-validate="replicas"
-            :aria-invalid="!!fieldError(fieldErrors.replicas, 'replicas')"
-            :aria-describedby="
-              fieldError(fieldErrors.replicas, 'replicas') ? fieldId('replicas-error') : undefined
-            "
           />
-          <span
-            v-if="fieldError(fieldErrors.replicas, 'replicas')"
-            :id="fieldId('replicas-error')"
-            class="csf-error"
-            role="alert"
-            >{{ fieldError(fieldErrors.replicas, 'replicas') }}</span
-          >
-          <span v-if="volumeCount > 0" class="csf-hint">{{
-            t('containerSpec.replicasFixed')
-          }}</span>
-        </label>
-        <label class="csf-f"
-          >{{ t('containerSpec.restartPolicy') }}
+        </UiField>
+        <UiField :label="t('containerSpec.restartPolicy')">
           <UiSelect v-model="spec.restartPolicy" :aria-label="t('containerSpec.restartPolicy')">
             <option value="always">{{ t('containerSpec.restart.always') }}</option>
             <option value="onFailure">{{ t('containerSpec.restart.onFailure') }}</option>
           </UiSelect>
-        </label>
-        <label class="csf-f"
-          >{{ t('containerSpec.stopTimeout') }}
+        </UiField>
+        <UiField
+          :label="t('containerSpec.stopTimeout')"
+          :error="fieldError(fieldErrors.stopTimeout, 'stop-timeout')"
+          :hint="t('containerSpec.stopTimeoutHint')"
+        >
           <input
             :value="spec.stopTimeoutSecs ?? ''"
             class="inp mono"
@@ -364,23 +316,9 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             :placeholder="t('containerSpec.cellDefault')"
             :aria-label="t('containerSpec.stopTimeoutAria')"
             data-validate="stop-timeout"
-            :aria-invalid="!!fieldError(fieldErrors.stopTimeout, 'stop-timeout')"
-            :aria-describedby="
-              fieldError(fieldErrors.stopTimeout, 'stop-timeout')
-                ? fieldId('stop-timeout-error')
-                : undefined
-            "
             @input="setStopTimeout(($event.target as HTMLInputElement).value)"
           />
-          <span
-            v-if="fieldError(fieldErrors.stopTimeout, 'stop-timeout')"
-            :id="fieldId('stop-timeout-error')"
-            class="csf-error"
-            role="alert"
-            >{{ fieldError(fieldErrors.stopTimeout, 'stop-timeout') }}</span
-          >
-          <span class="csf-hint">{{ t('containerSpec.stopTimeoutHint') }}</span>
-        </label>
+        </UiField>
       </div>
       <label class="csf-check">
         <input
@@ -403,9 +341,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"
-        ><span class="t">{{ t('containerSpec.healthCheck') }}</span></div
-      >
+      <UiCardHeader :title="t('containerSpec.healthCheck')" />
       <label class="csf-check">
         <input
           v-model="spec.healthCheck.enabled"
@@ -416,156 +352,90 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
       </label>
       <template v-if="spec.healthCheck.enabled">
         <div class="csf-row">
-          <label class="csf-f"
-            >{{ t('containerSpec.kind') }}
+          <UiField :label="t('containerSpec.kind')">
             <UiSelect v-model="spec.healthCheck.kind" :aria-label="t('containerSpec.kindAria')">
               <option value="http">HTTP</option>
               <option value="tcp">TCP</option>
             </UiSelect>
-          </label>
-          <label class="csf-f"
-            >{{ t('containerSpec.port') }}
+          </UiField>
+          <UiField
+            :label="t('containerSpec.port')"
+            :error="fieldError(fieldErrors.healthCheckPort, 'health-port')"
+          >
             <UiSelect
               v-model="spec.healthCheck.portName"
               :aria-label="t('containerSpec.portAria')"
               data-validate="health-port"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckPort, 'health-port')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckPort, 'health-port')
-                  ? fieldId('health-port-error')
-                  : undefined
-              "
             >
               <option v-for="n in portNames" :key="n" :value="n">{{ n }}</option>
             </UiSelect>
-            <span
-              v-if="fieldError(fieldErrors.healthCheckPort, 'health-port')"
-              :id="fieldId('health-port-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckPort, 'health-port') }}</span
-            >
-          </label>
-          <label v-if="spec.healthCheck.kind === 'http'" class="csf-f"
-            >{{ t('containerSpec.path')
-            }}<input
+          </UiField>
+          <UiField
+            v-if="spec.healthCheck.kind === 'http'"
+            :label="t('containerSpec.path')"
+            :error="fieldError(fieldErrors.healthCheckPath, 'health-path')"
+          >
+            <input
               v-model="spec.healthCheck.path"
               class="inp mono"
               :aria-label="t('containerSpec.pathAria')"
               data-validate="health-path"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckPath, 'health-path')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckPath, 'health-path')
-                  ? fieldId('health-path-error')
-                  : undefined
-              "
             />
-            <span
-              v-if="fieldError(fieldErrors.healthCheckPath, 'health-path')"
-              :id="fieldId('health-path-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckPath, 'health-path') }}</span
-            ></label
-          >
+          </UiField>
         </div>
         <div class="csf-row">
-          <label class="csf-f"
-            >{{ t('containerSpec.interval')
-            }}<input
+          <UiField
+            :label="t('containerSpec.interval')"
+            :error="fieldError(fieldErrors.healthCheckInterval, 'health-interval')"
+          >
+            <input
               v-model.number="spec.healthCheck.intervalSecs"
               class="inp mono"
               type="number"
               min="1"
               :aria-label="t('containerSpec.intervalAria')"
               data-validate="health-interval"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckInterval, 'health-interval')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckInterval, 'health-interval')
-                  ? fieldId('health-interval-error')
-                  : undefined
-              "
             />
-            <span
-              v-if="fieldError(fieldErrors.healthCheckInterval, 'health-interval')"
-              :id="fieldId('health-interval-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckInterval, 'health-interval') }}</span
-            ></label
+          </UiField>
+          <UiField
+            :label="t('containerSpec.timeout')"
+            :error="fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')"
           >
-          <label class="csf-f"
-            >{{ t('containerSpec.timeout')
-            }}<input
+            <input
               v-model.number="spec.healthCheck.timeoutSecs"
               class="inp mono"
               type="number"
               min="1"
               :aria-label="t('containerSpec.timeoutAria')"
               data-validate="health-timeout"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')
-                  ? fieldId('health-timeout-error')
-                  : undefined
-              "
             />
-            <span
-              v-if="fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')"
-              :id="fieldId('health-timeout-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckTimeout, 'health-timeout') }}</span
-            ></label
+          </UiField>
+          <UiField
+            :label="t('containerSpec.retries')"
+            :error="fieldError(fieldErrors.healthCheckRetries, 'health-retries')"
           >
-          <label class="csf-f"
-            >{{ t('containerSpec.retries')
-            }}<input
+            <input
               v-model.number="spec.healthCheck.retries"
               class="inp mono"
               type="number"
               min="1"
               :aria-label="t('containerSpec.retriesAria')"
               data-validate="health-retries"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckRetries, 'health-retries')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckRetries, 'health-retries')
-                  ? fieldId('health-retries-error')
-                  : undefined
-              "
             />
-            <span
-              v-if="fieldError(fieldErrors.healthCheckRetries, 'health-retries')"
-              :id="fieldId('health-retries-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckRetries, 'health-retries') }}</span
-            ></label
+          </UiField>
+          <UiField
+            :label="t('containerSpec.startPeriod')"
+            :error="fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')"
           >
-          <label class="csf-f"
-            >{{ t('containerSpec.startPeriod')
-            }}<input
+            <input
               v-model.number="spec.healthCheck.startPeriodSecs"
               class="inp mono"
               type="number"
               min="0"
               :aria-label="t('containerSpec.startPeriodAria')"
               data-validate="health-start"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')"
-              :aria-describedby="
-                fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')
-                  ? fieldId('health-start-error')
-                  : undefined
-              "
             />
-            <span
-              v-if="fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')"
-              :id="fieldId('health-start-error')"
-              class="csf-error"
-              role="alert"
-              >{{ fieldError(fieldErrors.healthCheckStartPeriod, 'health-start') }}</span
-            ></label
-          >
+          </UiField>
         </div>
       </template>
     </section>
@@ -578,6 +448,9 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
   margin: 4px 0 0;
   color: var(--err);
   font-size: 12px;
+}
+.csf .csf-row > .ui-field {
+  flex: 1;
 }
 .csf-presets {
   display: grid;

@@ -140,7 +140,7 @@ watch(
         <p v-if="copied" class="sm" role="status" data-version-preview-copied>
           {{ t('versionPreview.linkCopied') }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="pending" @click="emit('close')">
             {{ t('common.close') }}
           </UiButton>
@@ -162,11 +162,11 @@ watch(
           >
             {{ t('versionPreview.copyLink') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </template>
-      <div v-else-if="!pending" class="dlg-acts">
+      <UiDialogActions v-else-if="!pending">
         <UiButton variant="secondary" @click="emit('close')">{{ t('common.close') }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

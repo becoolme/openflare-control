@@ -657,8 +657,11 @@ const secretLabel = computed(
       </UiBanner>
 
       <div class="aup-build" data-upload-build>
-        <label class="csf-f aup-dockerfile">
-          <span class="csf-l">{{ t('appUpload.dockerfilePath') }}</span>
+        <UiField
+          class="aup-dockerfile"
+          :label="t('appUpload.dockerfilePath')"
+          :hint="t('appUpload.dockerfilePathHint')"
+        >
           <input
             v-model="dockerfilePath"
             class="inp mono"
@@ -667,8 +670,7 @@ const secretLabel = computed(
             spellcheck="false"
             data-upload-dockerfile-path
           />
-          <span class="csf-hint">{{ t('appUpload.dockerfilePathHint') }}</span>
-        </label>
+        </UiField>
         <AppBuildDetection
           :preview="detectionPreview"
           :pending="detecting"
@@ -690,8 +692,11 @@ const secretLabel = computed(
       </div>
 
       <div v-if="mode === 'create'" class="csf-row aup-fields">
-        <label class="csf-f">
-          <span class="csf-l">{{ t('common.name') }}</span>
+        <UiField
+          :label="t('common.name')"
+          :error="fieldErrors.name"
+          :hint="fieldErrors.name ? '' : t('appUpload.nameHint')"
+        >
           <input
             id="app-upload-name"
             v-model="draftName"
@@ -700,17 +705,15 @@ const secretLabel = computed(
             :aria-label="t('appUpload.appName')"
             spellcheck="false"
             data-upload-name
-            :aria-invalid="fieldErrors.name ? 'true' : undefined"
-            :aria-describedby="fieldErrors.name ? 'app-upload-name-error' : undefined"
             @input="fieldErrors.name = ''"
           />
-          <span v-if="fieldErrors.name" id="app-upload-name-error" class="csf-error" role="alert">{{
-            fieldErrors.name
-          }}</span>
-          <span v-else class="csf-hint">{{ t('appUpload.nameHint') }}</span>
-        </label>
-        <label class="csf-f" style="max-width: 160px">
-          <span class="csf-l">{{ t('appUpload.containerPort') }}</span>
+        </UiField>
+        <UiField
+          style="max-width: 160px"
+          :label="t('appUpload.containerPort')"
+          :error="fieldErrors.port"
+          :hint="fieldErrors.port ? '' : t('appUpload.portHint')"
+        >
           <input
             id="app-upload-port"
             v-model.number="port"
@@ -720,15 +723,9 @@ const secretLabel = computed(
             max="65535"
             :aria-label="t('appUpload.containerPort')"
             data-upload-port
-            :aria-invalid="fieldErrors.port ? 'true' : undefined"
-            :aria-describedby="fieldErrors.port ? 'app-upload-port-error' : undefined"
             @input="onPortInput"
           />
-          <span v-if="fieldErrors.port" id="app-upload-port-error" class="csf-error" role="alert">{{
-            fieldErrors.port
-          }}</span>
-          <span v-else class="csf-hint">{{ t('appUpload.portHint') }}</span>
-        </label>
+        </UiField>
       </div>
       <p v-else class="csf-hint">
         {{ t('appUpload.deployHint') }}
@@ -908,6 +905,9 @@ const secretLabel = computed(
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.aup-fields > .ui-field {
+  flex: 1;
 }
 .aup-result-head {
   display: flex;

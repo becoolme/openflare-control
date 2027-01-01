@@ -151,7 +151,7 @@ function dismiss() {
       </UiField>
       <p v-if="error" role="alert" data-test="step-up-error" class="err">{{ error }}</p>
       <p v-if="waiting" class="dlg-hint">{{ plural('stepUpDialog.waiting', waiting) }}</p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton
           variant="secondary"
           type="button"
@@ -167,7 +167,7 @@ function dismiss() {
               ? t('signIn.usePasskey')
               : t('stepUpDialog.confirm')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </form>
   </UiDialog>
 </template>

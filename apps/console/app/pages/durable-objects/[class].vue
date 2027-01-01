@@ -222,35 +222,25 @@ async function copy(text: string) {
 
 <template>
   <div class="wrap pg-durable-objects do-page">
-    <div class="do-head">
-      <div style="min-width: 0">
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center">
+    <UiPageHeader class="do-head">
+      <template #eyebrow>
+        <span style="display: flex; gap: 8px; align-items: center">
           <ResourceBindingChip kind="do" />{{ t('doClass.eyebrow') }}
-        </div>
-        <h1
-          style="
-            margin: 0;
-            font-size: 26px;
-            font-weight: 600;
-            letter-spacing: -0.03em;
-            overflow-wrap: anywhere;
-          "
-          class="mono"
-          >{{ className }}</h1
-        >
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          <I18nText keypath="doClass.subtitle">
-            <template #dir><span class="mono">localDisk</span></template>
-          </I18nText>
-          <span v-if="stats">{{
-            t('doClass.workersBindings', {
-              workers: plural('doClass.workerCount', stats.workers),
-              bindings: plural('doClass.bindingCount', stats.bindings),
-            })
-          }}</span>
-        </p>
-      </div>
-      <div class="do-acts">
+        </span>
+      </template>
+      <template #title><span class="mono">{{ className }}</span></template>
+      <template #subtitle>
+        <I18nText keypath="doClass.subtitle">
+          <template #dir><span class="mono">localDisk</span></template>
+        </I18nText>
+        <span v-if="stats">{{
+          t('doClass.workersBindings', {
+            workers: plural('doClass.workerCount', stats.workers),
+            bindings: plural('doClass.bindingCount', stats.bindings),
+          })
+        }}</span>
+      </template>
+      <template #actions>
         <label class="do-filter" :title="t('doClass.autoRefreshTitle')"
           ><input v-model="auto" type="checkbox" /> {{ t('doClass.autoRefresh') }}</label
         >
@@ -266,8 +256,8 @@ async function copy(text: string) {
         <UiButton to="/durable-objects" variant="secondary"
           ><UiIcon name="chev" :size="13" />{{ t('doClass.allClasses') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <UiBanner v-if="ambiguous" tone="warn" icon="warn">
       <div>
@@ -324,9 +314,7 @@ async function copy(text: string) {
     </div>
 
     <section class="card" style="padding: 16px 18px">
-      <div class="ch-h"
-        ><span class="t">{{ t('doList.class') }}</span></div
-      >
+      <UiCardHeader :title="t('doList.class')" />
       <dl class="do-facts">
         <dt>{{ t('doClass.declaredBy') }}</dt>
         <dd>
@@ -516,12 +504,14 @@ async function copy(text: string) {
     </section>
 
     <section class="card" style="padding: 16px 18px" :aria-label="t('doClass.pendingAlarms')">
-      <div class="ch-h do-alarm-h">
-        <span class="t">{{ t('doClass.pendingAlarms') }}</span>
-        <span v-if="classAlarms" class="v">{{ classAlarms.length }}</span>
+      <UiCardHeader
+        class="do-alarm-h"
+        :title="t('doClass.pendingAlarms')"
+        :value="classAlarms ? classAlarms.length : undefined"
+      >
         <div style="flex: 1"></div>
         <NuxtLink to="/do-alarms" class="hint">{{ t('doClass.cellAlarmIndex') }}</NuxtLink>
-      </div>
+      </UiCardHeader>
       <UiError
         v-if="alarmsQ.error.value"
         :message="t('doClass.alarmsError', { error: errorMessage(alarmsQ.error.value) })"

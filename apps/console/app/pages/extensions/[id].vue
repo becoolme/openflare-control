@@ -120,12 +120,7 @@ async function upload() {
 
 <template>
   <div class="wrap page narrow">
-    <header class="page-head">
-      <div>
-        <h1>{{ extensionId }}</h1>
-        <p class="page-sub">{{ t('extensionConfig.subtitle') }}</p>
-      </div>
-    </header>
+    <UiPageHeader :title="extensionId" :subtitle="t('extensionConfig.subtitle')" />
 
     <section class="card panel" aria-labelledby="extension-config-title">
       <h2 id="extension-config-title">{{ t('extensionConfig.title') }}</h2>
@@ -182,18 +177,6 @@ async function upload() {
 </template>
 
 <style scoped>
-/* Same page title as the other console pages (e.g. Workers). */
-.page-head h1 {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-.page-sub {
-  margin: 6px 0 0;
-  color: var(--t3);
-  font-size: 13.5px;
-}
 .narrow {
   max-width: 760px;
 }

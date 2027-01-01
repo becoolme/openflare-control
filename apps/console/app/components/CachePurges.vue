@@ -88,15 +88,13 @@ onMounted(refresh)
 </script>
 <template>
   <section class="card pnl cache-purge">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('cachePurges.title') }}</h3
-      ><span class="pnl-sub">{{ t('cachePurges.subtitle') }}</span>
-      <div class="pnl-acts"
+    <UiPanelHeader level="h3" :title="t('cachePurges.title')" :subtitle="t('cachePurges.subtitle')">
+      <template #actions
         ><UiButton size="sm" :loading="busy" @click="refresh"
           ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
-        ></div
-      ></header
-    >
+        ></template
+      >
+    </UiPanelHeader>
     <div class="pnl-form control-row">
       <template v-if="!worker">
         <UiField :label="t('cachePurges.team', { team })">

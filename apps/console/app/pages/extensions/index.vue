@@ -486,12 +486,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="wrap page">
-    <header class="page-head">
-      <div>
-        <h1>{{ t('extensionsAdmin.title') }}</h1>
-        <p class="page-sub">{{ t('extensionsAdmin.subtitle') }}</p>
-      </div>
-      <div class="head-acts">
+    <UiPageHeader :title="t('extensionsAdmin.title')" :subtitle="t('extensionsAdmin.subtitle')">
+      <template #actions>
         <UiButton data-test="extension-credential-open" @click="openCredential">
           {{ t('extensionsAdmin.manageCredentials') }}
         </UiButton>
@@ -504,8 +500,8 @@ onBeforeUnmount(() => {
         >
           {{ t('extensionsAdmin.install') }}
         </UiButton>
-      </div>
-    </header>
+      </template>
+    </UiPageHeader>
 
     <UiErrorState v-if="registryError" :error="registryError" :retry="refresh" />
     <UiBanner v-if="updaterError" tone="warn" icon="warn">
@@ -710,12 +706,12 @@ onBeforeUnmount(() => {
             @input="credentialError = ''"
           />
         </UiField>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="credentialOpen = false">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" type="submit">{{ t('setup.continue') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -869,7 +865,7 @@ onBeforeUnmount(() => {
           }}</span>
         </details>
         <UiErrorState v-if="installAction.error.value" :error="installAction.error.value" inline />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -886,7 +882,7 @@ onBeforeUnmount(() => {
           >
             {{ t('extensionsAdmin.install') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -981,7 +977,7 @@ onBeforeUnmount(() => {
           }}</span>
         </details>
         <UiErrorState v-if="upgradeAction.error.value" :error="upgradeAction.error.value" inline />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -998,7 +994,7 @@ onBeforeUnmount(() => {
           >
             {{ t('extensionsAdmin.upgrade') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -1023,34 +1019,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Same page title as the other console pages (e.g. Workers). */
-.page-head h1 {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-.page-sub {
-  margin: 6px 0 0;
-  color: var(--t3);
-  font-size: 13.5px;
-}
 .page {
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-.head-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
 }
 .panel {
   padding: 16px 18px;

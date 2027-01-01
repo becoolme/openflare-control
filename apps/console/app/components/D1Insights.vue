@@ -179,17 +179,15 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
 
     <template v-if="meta?.enabled">
       <div class="ins-controls">
-        <label
-          >{{ t('d1Insights.window') }}
+        <UiField :label="t('d1Insights.window')">
           <UiSelect v-model="window">
             <option value="1h">{{ t('d1Insights.window1h') }}</option><option value="24h">{{
               t('d1Insights.window24h')
             }}</option
             ><option value="7d">{{ t('d1Insights.window7d') }}</option>
           </UiSelect>
-        </label>
-        <label
-          >{{ t('d1Insights.sort') }}
+        </UiField>
+        <UiField :label="t('d1Insights.sort')">
           <UiSelect v-model="sort">
             <option value="duration">{{ t('d1Insights.sortDuration') }}</option><option
               value="rows_read"
@@ -200,9 +198,8 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
               >{{ t('d1Insights.sortRowsWritten') }}</option
             >
           </UiSelect>
-        </label>
-        <label
-          >{{ t('d1Insights.source') }}
+        </UiField>
+        <UiField :label="t('d1Insights.source')">
           <UiSelect v-model="source">
             <option value="">{{ t('d1Insights.sourceAll') }}</option><option value="worker">{{
               t('d1Insights.sourceWorker')
@@ -213,7 +210,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
               >{{ t('d1Insights.sourceInternal') }}</option
             ><option value="unknown">{{ t('d1Insights.sourceUnknown') }}</option>
           </UiSelect>
-        </label>
+        </UiField>
       </div>
       <div class="muted" style="font-size: 12px">
         <span v-if="meta.partial">{{ t('d1Insights.partial') }} </span>
@@ -336,12 +333,6 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
   gap: 12px;
   flex-wrap: wrap;
   align-items: end;
-}
-.ins-controls label {
-  display: grid;
-  gap: 4px;
-  color: var(--t3);
-  font-size: 11.5px;
 }
 .ins-empty {
   border: 1px dashed var(--b1);

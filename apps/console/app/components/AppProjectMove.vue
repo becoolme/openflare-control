@@ -138,15 +138,12 @@ async function confirmMove() {
 
 <template>
   <section class="card" style="padding: 16px" data-app-project-move>
-    <div class="ch-h">
-      <span class="t">{{ t('appMove.title') }}</span>
-      <span class="muted" style="font-size: 12.5px"
-        >{{ projectName ?? '—' }} / {{ environmentName ?? '—' }}</span
-      >
-      <span v-if="projectsPending" class="muted" role="status" style="font-size: 12.5px">{{
-        t('common.loading')
-      }}</span>
-    </div>
+    <UiCardHeader :title="t('appMove.title')">
+      <template #hint>{{ projectName ?? '—' }} / {{ environmentName ?? '—' }}</template>
+      <template v-if="projectsPending" #default>
+        <span class="muted" role="status" style="font-size: 12.5px">{{ t('common.loading') }}</span>
+      </template>
+    </UiCardHeader>
     <p class="muted" style="font-size: 13px; margin: 0 0 12px">{{ t('appMove.description') }}</p>
     <p v-if="projectsError" role="alert" class="ui-form-error apm-load-err">
       {{ projectsError }}
@@ -206,14 +203,14 @@ async function confirmMove() {
           {{ t('appMove.confirmBody', { project, environment }) }}
         </p>
         <p v-if="action.error.value" role="alert" class="ui-form-error">{{ action.error.value }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeConfirm">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="confirmMove">
             {{ action.pending.value ? t('common.saving') : t('appMove.confirm') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>

@@ -153,17 +153,15 @@ function counted(key: string, count: number): string {
 
 <template>
   <section class="card csf-sec" data-compose-review>
-    <div class="ch-h">
-      <span class="t">docker-compose.yml</span>
+    <UiCardHeader title="docker-compose.yml">
       <UiBadge v-if="preview" :tone="preview.canDeploy ? 'ok' : 'warn'" dot>
         {{ counted('services', preview.services.length) }}
       </UiBadge>
-    </div>
+    </UiCardHeader>
     <p class="csf-hint" style="margin-top: 0">
       {{ t('composeImport.intro') }}
     </p>
-    <label class="csf-f">
-      <span class="csf-l">{{ t('composeImport.composeFile') }}</span>
+    <UiField :label="t('composeImport.composeFile')">
       <textarea
         v-model="text"
         class="inp mono"
@@ -173,10 +171,9 @@ function counted(key: string, count: number): string {
         placeholder='services:&#10;  web:&#10;    image: nginx:1.27&#10;    ports: ["8080:80"]'
         data-compose-text
       />
-    </label>
-    <div class="csf-row">
-      <label class="csf-f">
-        <span class="csf-l">{{ t('composeImport.project') }}</span>
+    </UiField>
+    <UiFormGrid :cols="2">
+      <UiField :label="t('composeImport.project')">
         <input
           v-model="project"
           class="inp mono"
@@ -184,9 +181,8 @@ function counted(key: string, count: number): string {
           :aria-label="t('composeImport.project')"
           data-compose-project
         />
-      </label>
-      <label class="csf-f">
-        <span class="csf-l">{{ t('composeImport.environment') }}</span>
+      </UiField>
+      <UiField :label="t('composeImport.environment')">
         <input
           v-model="environment"
           class="inp mono"
@@ -194,8 +190,8 @@ function counted(key: string, count: number): string {
           :aria-label="t('composeImport.environment')"
           data-compose-environment
         />
-      </label>
-    </div>
+      </UiField>
+    </UiFormGrid>
     <div style="display: flex; justify-content: flex-end; gap: 8px">
       <UiButton
         variant="primary"
@@ -215,10 +211,9 @@ function counted(key: string, count: number): string {
   </UiBanner>
 
   <section v-if="deployed" class="card csf-sec" data-compose-deployed>
-    <div class="ch-h"
-      ><span class="t">{{ t('composeImport.deployedTitle') }}</span
-      ><UiBadge tone="ok" dot>{{ t('composeImport.done') }}</UiBadge></div
-    >
+    <UiCardHeader :title="t('composeImport.deployedTitle')">
+      <UiBadge tone="ok" dot>{{ t('composeImport.done') }}</UiBadge>
+    </UiCardHeader>
     <p class="csf-hint" style="margin-top: 0">
       <I18nText keypath="composeImport.deployedBody">
         <template #target
@@ -253,8 +248,7 @@ function counted(key: string, count: number): string {
 
   <template v-if="preview && !deployed">
     <section class="card csf-sec" data-compose-issues>
-      <div class="ch-h">
-        <span class="t">{{ t('composeImport.review') }}</span>
+      <UiCardHeader :title="t('composeImport.review')">
         <UiBadge :tone="preview.canDeploy ? 'ok' : 'err'" dot>
           {{
             preview.canDeploy
@@ -262,7 +256,7 @@ function counted(key: string, count: number): string {
               : t('composeImport.blocking', { count: errors.length })
           }}
         </UiBadge>
-      </div>
+      </UiCardHeader>
       <div class="nc-kv">
         <div
           ><span class="muted">{{ t('composeImport.revision') }}</span
@@ -305,12 +299,11 @@ function counted(key: string, count: number): string {
       class="card csf-sec"
       :data-compose-service="service.name"
     >
-      <div class="ch-h">
-        <span class="t mono">{{ service.name }}</span>
+      <UiCardHeader :title="service.name" mono>
         <UiBadge :tone="service.action === 'conflict' ? 'warn' : 'ok'" dot>{{
           t(`composeImport.action.${service.action}`)
         }}</UiBadge>
-      </div>
+      </UiCardHeader>
       <p class="csf-hint" style="margin-top: 0">
         {{ service.service.image }} · {{ counted('ports', service.service.ports.length) }} ·
         {{ counted('volumes', service.service.volumes.length) }} ·

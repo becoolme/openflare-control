@@ -300,14 +300,14 @@ watch([team, selected], () => {
     >
       <div v-if="pendingChangeCopy" class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ pendingChangeCopy.body }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="busy" @click="pendingChange = null">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="danger" :disabled="busy" @click="confirmChange">{{
             pendingChangeCopy.confirm
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </details>

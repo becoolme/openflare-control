@@ -367,21 +367,19 @@ async function submitUpgrade() {
 
 <template>
   <div class="wrap pg-cells" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="cells-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('cellsPage.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          <I18nText keypath="cellsPage.subtitle">
-            <template #add><a :href="addCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.addGuide') }}</a></template>
-            <template #remove><a :href="removeCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.removeGuide') }}</a></template>
-          </I18nText>
-        </p>
-      </div>
-      <UiButton variant="primary" data-test="add-node-open" @click="addOpen = true"
-        ><UiIcon name="plus" :size="12" />{{ t('addNode.open') }}</UiButton
-      >
-    </div>
+    <UiPageHeader :eyebrow="t('cellsPage.eyebrow')" :title="t('nav.Cells')">
+      <template #subtitle>
+        <I18nText keypath="cellsPage.subtitle">
+          <template #add><a :href="addCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.addGuide') }}</a></template>
+          <template #remove><a :href="removeCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.removeGuide') }}</a></template>
+        </I18nText>
+      </template>
+      <template #actions>
+        <UiButton variant="primary" data-test="add-node-open" @click="addOpen = true"
+          ><UiIcon name="plus" :size="12" />{{ t('addNode.open') }}</UiButton
+        >
+      </template>
+    </UiPageHeader>
 
     <section v-if="!pending && !error && cells.length === 1" class="card cells-solo" data-test="add-node-solo">
       <div>
@@ -537,7 +535,7 @@ async function submitUpgrade() {
               >
             </div>
             <UiErrorInline v-if="!endpointValidationError && endpointError" :error="endpointError" />
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 :variant="confirmClearEndpoints ? 'danger' : 'primary'"
@@ -545,7 +543,7 @@ async function submitUpgrade() {
                 :disabled="action.pending.value || endpointSubmitting"
                 >{{ confirmClearEndpoints ? t('cellsPage.confirmClear') : t('common.save') }}</UiButton
               >
-            </div>
+            </UiDialogActions>
           </form>
     </UiDialog>
 
@@ -606,12 +604,12 @@ async function submitUpgrade() {
                 >
               </template>
             </p>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
                 {{ drainTarget && lifecycleActivation(drainTarget) ? t('cellsPage.activate') : t('cellsPage.drain') }}
               </UiButton>
-            </div>
+            </UiDialogActions>
           </div>
     </UiDialog>
 
@@ -623,29 +621,18 @@ async function submitUpgrade() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('cellsPage.upgradeBody', { from: upgradeTarget?.trainVersion || t('cellsPage.versionUnknown'), to: upgradeTarget ? cellUpgradeTarget(upgradeTarget) ?? '' : '' }) }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeUpgrade">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="submitUpgrade">
             {{ t('cellsPage.upgradeTo', { version: upgradeTarget ? cellUpgradeTarget(upgradeTarget) ?? '' : '' }) }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>
 </template>
 
 <style scoped>
-.cells-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.cells-head > div {
-  flex: 1 1 320px;
-  min-width: 0;
-}
 .cells-solo {
   display: flex;
   align-items: center;

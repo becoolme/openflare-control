@@ -54,14 +54,13 @@ const outdated = computed(
 
 <template>
   <section class="card pnl" :aria-label="t('r2Stats.aria')">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('r2Stats.title') }}</h3
-      ><div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy" @click="load(true)">{{
+    <UiPanelHeader level="h3" :title="t('r2Stats.title')">
+      <template #actions>
+        <UiButton size="sm" :disabled="busy" @click="load(true)">{{
           busy ? t('common.loading') : t('r2Stats.scan')
-        }}</UiButton></div
-      ></header
-    >
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt" class="r2s-line">

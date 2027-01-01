@@ -618,13 +618,13 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           :aria-label="t('workerGitDeploy.buildHistory')"
           class="history-filter control-row"
           @submit.prevent="readHistory()"
-          ><label class="control-field"
-            >{{ t('workerGitDeploy.commit') }}
+          ><UiField :label="t('workerGitDeploy.commit')">
             <input
               v-model.trim="commitDraft"
               pattern="[0-9a-fA-F]{4,40}"
               :placeholder="t('workerGitDeploy.commitPlaceholder')"
-          /></label>
+            />
+          </UiField>
           <UiButton size="sm" type="submit" :disabled="searching">{{
             t('workerGitDeploy.findBuilds')
           }}</UiButton>

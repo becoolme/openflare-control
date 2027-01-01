@@ -16,6 +16,7 @@ const feature = computed(() =>
 
 <template>
   <section class="card" style="max-width: 560px; margin: 48px auto; padding: 24px">
+    <!-- ux-lint-ignore: hand-built-layout title of the feature-off card, not a page header -->
     <h1 style="margin: 0 0 8px; font-size: 22px">{{ t('featureOff.title') }}</h1>
     <p class="muted" style="margin: 0 0 16px; font-size: 13.5px">
       {{ t('featureOff.body', { feature }) }}

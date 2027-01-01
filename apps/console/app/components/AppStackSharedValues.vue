@@ -142,12 +142,7 @@ watch(
 
 <template>
   <section v-if="loadError || values?.length || generated" class="card pnl" data-stack-values>
-    <header class="pnl-h">
-      <div>
-        <h2 class="pnl-t">{{ t('stackValues.title') }}</h2>
-        <p class="pnl-sub">{{ t('stackValues.subtitle') }}</p>
-      </div>
-    </header>
+    <UiPanelHeader :title="t('stackValues.title')" :subtitle="t('stackValues.subtitle')" />
     <OneTimeSecret
       v-if="generated"
       :title="t('stackValues.copyNow')"
@@ -229,7 +224,7 @@ watch(
           v-if="action.error.value"
           :error="action.errorDetail.value ?? action.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -244,7 +239,7 @@ watch(
             data-stack-rotate-confirm
             >{{ t('stackValues.rotateConfirm') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </section>

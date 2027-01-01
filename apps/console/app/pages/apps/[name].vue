@@ -74,6 +74,7 @@ const { copy } = useCopy()
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
     <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('appDetail.loading')" />
     <div v-else-if="unsupported" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('appDetail.unsupportedTitle') }}</h1>
       <OperatorSetup :docs="OPERATOR_DOCS.standaloneContainers" style="margin-bottom: 10px">
         <template #message><I18nText keypath="appDetail.unsupportedBody"><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></template>
@@ -81,6 +82,7 @@ const { copy } = useCopy()
       <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('appDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px"><I18nText keypath="appDetail.notFoundBody"><template #name><span class="mono">{{ name }}</span></template><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></p>
       <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
@@ -95,6 +97,7 @@ const { copy } = useCopy()
           <span class="pico" style="width: 44px; height: 44px; border-radius: 11px; color: var(--accent)"><UiIcon name="layers" :size="20" /></span>
           <div style="min-width: 0">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+              <!-- ux-lint-ignore: hand-built-layout app identity header with icon and badges, like the worker page -->
               <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ container.name }}</h1>
               <UiBadge :tone="statusLabel('app', container.status).tone" dot>{{
                 statusLabel('app', container.status).label

@@ -417,7 +417,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
         <p v-if="saveError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
           {{ saveError }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeReview">{{
             t('common.cancel')
           }}</UiButton>
@@ -437,7 +437,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
             @click="save(true)"
             >{{ action.pending.value ? t('worker.saving') : t('worker.files.saveDeploy') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

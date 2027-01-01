@@ -250,10 +250,10 @@ async function submitDelete() {
       <template #title>{{ t('appSettings.restartTitle', { name: container.name }) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.restartBody') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRestart">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appSettings.restarting') : t('appSettings.restartConfirm') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -261,10 +261,10 @@ async function submitDelete() {
       <template #title>{{ t('appSettings.stopTitle', { name: container.name }) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.stopBody') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeStop">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appSettings.stopping') : t('appSettings.stopConfirm') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -274,10 +274,10 @@ async function submitDelete() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('appSettings.resetBody') }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="resetOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" @click="reset">{{ t('appSettings.resetSettings') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 

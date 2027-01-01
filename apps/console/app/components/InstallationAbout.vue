@@ -46,10 +46,11 @@ watch(
 
 <template>
   <section v-if="admin" class="card pnl" data-test="installation-about">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('installation.title') }}</h3
-      ><span class="pnl-sub">{{ t('installation.subtitle') }}</span></header
-    >
+    <UiPanelHeader
+      level="h3"
+      :title="t('installation.title')"
+      :subtitle="t('installation.subtitle')"
+    />
     <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)"
       >{{ error }}
       <UiButton size="sm" style="margin-left: 10px" @click="load">{{

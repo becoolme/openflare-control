@@ -65,13 +65,12 @@ function guardWorkerSelection(value: unknown) {
 </script>
 <template>
   <main class="wrap workspace">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('workspace.eyebrow') }}</div>
-        <h1 class="ws-title">{{ t('workspace.title') }}</h1>
-        <p class="muted ws-sub">{{ t('workspace.subtitle') }}</p>
-      </div>
-      <div class="pg-head-acts">
+    <UiPageHeader
+      :eyebrow="t('workspace.eyebrow')"
+      :title="t('workspace.title')"
+      :subtitle="t('workspace.subtitle')"
+    >
+      <template #actions>
         <UiSelect
           v-if="!error && data?.workers.length"
           v-model="id"
@@ -93,8 +92,8 @@ function guardWorkerSelection(value: unknown) {
           @click="signOut"
           >{{ t('topbar.signOut') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
     <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
     <section v-else-if="!data?.workers.length" class="card pnl">
@@ -111,26 +110,24 @@ function guardWorkerSelection(value: unknown) {
       :name="worker.name"
       :role="worker.role"
     />
-    <div v-if="data && data.teams.length > 1" class="pnl-h">
-      <h2 class="pnl-t">{{ t('workspace.teamUsage') }}</h2>
-      <div class="pnl-acts"
-        ><UiSelect v-model="selectedTeam" :aria-label="t('workspace.usageTeam')"
+    <UiPanelHeader
+      v-if="data && data.teams.length > 1"
+      tag="div"
+      :title="t('workspace.teamUsage')"
+    >
+      <template #actions>
+        <UiSelect v-model="selectedTeam" :aria-label="t('workspace.usageTeam')"
           style="min-width: 200px"
           ><option v-for="tm in data.teams" :key="tm.teamId" :value="tm.teamId">{{
             tm.teamId
-          }}</option></UiSelect
-        ></div
-      >
-    </div>
+          }}</option></UiSelect>
+      </template>
+    </UiPanelHeader>
     <TeamMonthlyUsage v-if="selectedTeam" :key="selectedTeam" :team="selectedTeam" />
     <template v-if="ownedTeams.length">
-      <div class="pnl-h">
-        <h2 class="pnl-t">{{ t('workspace.teamMembership.title') }}</h2>
-      </div>
+      <UiPanelHeader tag="div" :title="t('workspace.teamMembership.title')" />
       <TeamOwnerMembers v-for="team in ownedTeams" :key="team.teamId" :team="team.teamId" />
-      <div class="pnl-h">
-        <h2 class="pnl-t">{{ t('workspace.teamFeatures.title') }}</h2>
-      </div>
+      <UiPanelHeader tag="div" :title="t('workspace.teamFeatures.title')" />
       <TeamFeatures v-for="team in ownedTeams" :key="`features-${team.teamId}`" :team="team.teamId" />
     </template>
     <SecurityProfile @password-changed="sessionsKey++" />
@@ -149,15 +146,5 @@ function guardWorkerSelection(value: unknown) {
   display: flex;
   flex-direction: column;
   gap: 20px;
-}
-.ws-title {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-.ws-sub {
-  margin: 6px 0 0;
-  font-size: 13.5px;
 }
 </style>

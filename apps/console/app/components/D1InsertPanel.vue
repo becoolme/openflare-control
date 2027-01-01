@@ -717,14 +717,14 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
             {{ t('d1Insert.previewMore', { count: pasteRows.length - 5 }) }}
           </div>
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="pasteOpen = false">{{
             t('d1Insert.cancel')
           }}</UiButton>
           <UiButton variant="primary" :disabled="!pasteRows" @click="applyPaste">{{
             plural('d1Insert.useRows', pasteRows?.length ?? 0)
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

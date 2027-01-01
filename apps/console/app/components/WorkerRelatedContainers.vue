@@ -53,9 +53,7 @@ watch(
 
 <template>
   <section v-if="error" class="card" style="padding: 16px" data-related-containers-error>
-    <div class="ch-h"
-      ><span class="t">{{ t('workerRelatedContainers.title') }}</span></div
-    >
+    <UiCardHeader :title="t('workerRelatedContainers.title')" />
     <p class="muted" role="alert" style="font-size: 12.5px; margin: 4px 0 0">
       {{ t('workerRelatedContainers.loadError', { error }) }}
       <UiButton size="sm" @click="loadRelated">{{ t('common.retry') }}</UiButton>
@@ -63,12 +61,11 @@ watch(
   </section>
   <UiSkeleton v-else-if="pending && !rows.length" :lines="2" />
   <section v-else-if="rows.length" class="card" style="padding: 16px" data-related-containers>
-    <div class="ch-h"
-      ><span class="t">{{ t('workerRelatedContainers.title') }}</span
-      ><NuxtLink v-if="hasApps" :to="APPS_PAGE" class="muted" style="font-size: 12.5px">{{
+    <UiCardHeader :title="t('workerRelatedContainers.title')">
+      <NuxtLink v-if="hasApps" :to="APPS_PAGE" class="muted" style="font-size: 12.5px">{{
         t('workerRelatedContainers.allApps')
-      }}</NuxtLink></div
-    >
+      }}</NuxtLink>
+    </UiCardHeader>
     <div
       v-for="r in rows"
       :key="isStandaloneRow(r) ? `s:${r.name}` : `w:${r.className}`"

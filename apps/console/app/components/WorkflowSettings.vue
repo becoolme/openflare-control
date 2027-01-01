@@ -298,7 +298,7 @@ async function save() {
         conflict
       }}</p>
       <p v-else-if="error" role="alert" class="wf-err">{{ error }}</p>
-      <div class="dlg-acts"
+      <UiDialogActions
         ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')">{{
           t('common.cancel')
         }}</UiButton>
@@ -307,7 +307,7 @@ async function save() {
           variant="primary"
           :disabled="loading || busy || !selected || workflowGone"
           >{{ editingExisting ? t('common.save') : t('common.create') }}</UiButton
-        ></div
+        ></UiDialogActions
       >
     </form>
   </UiDialog>

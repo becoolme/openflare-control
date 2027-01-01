@@ -157,11 +157,13 @@ async function save() {
 </script>
 <template>
   <section class="card pnl team-usage" :aria-label="t('teamUsage.title')">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('teamUsage.title') }}</h3
-      ><span class="pnl-sub">{{ t('teamUsage.subtitle', { team }) }}</span
-      ><div class="pnl-acts"
-        ><input
+    <UiPanelHeader
+      level="h3"
+      :title="t('teamUsage.title')"
+      :subtitle="t('teamUsage.subtitle', { team })"
+    >
+      <template #actions>
+        <input
           v-model="month"
           type="month"
           :max="currentMonth"
@@ -170,9 +172,9 @@ async function save() {
         />
         <UiButton size="sm" :disabled="status === 'pending' || editing" @click="refresh()">{{
           t('common.refresh')
-        }}</UiButton></div
-      ></header
-    >
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <UiSkeleton
       v-if="!data && (status === 'pending' || status === 'idle')"
       :lines="3"

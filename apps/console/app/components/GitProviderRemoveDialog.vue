@@ -180,7 +180,7 @@ async function confirmRemove() {
         style="color: var(--err); font-size: 12.5px"
         >{{ error }}</span
       >
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
           t('common.cancel')
         }}</UiButton>
@@ -191,7 +191,7 @@ async function confirmRemove() {
           @click="confirmRemove"
           >{{ action.pending.value ? t('common.deleting') : t('common.delete') }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

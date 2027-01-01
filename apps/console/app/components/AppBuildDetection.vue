@@ -189,8 +189,7 @@ function onPortInput(event: Event) {
     <div v-if="editable" class="abd-block abd-overrides" data-detection-overrides>
       <div class="muted abd-label">{{ t('appBuildDetection.overrides') }}</div>
       <div class="abd-fields">
-        <label class="abd-field">
-          <span>{{ t('appBuildDetection.startCommand') }}</span>
+        <UiField class="abd-field" :label="t('appBuildDetection.startCommand')">
           <input
             type="text"
             class="inp"
@@ -201,9 +200,8 @@ function onPortInput(event: Event) {
             :placeholder="detectedStart ?? t('appBuildDetection.detectedCommand')"
             @input="onStartInput"
           />
-        </label>
-        <label class="abd-field abd-port">
-          <span>{{ t('appBuildDetection.port') }}</span>
+        </UiField>
+        <UiField class="abd-field abd-port" :label="t('appBuildDetection.port')" :error="portError">
           <input
             type="number"
             class="inp"
@@ -215,14 +213,9 @@ function onPortInput(event: Event) {
             :placeholder="
               detectedPort == null ? t('appBuildDetection.detectedPort') : String(detectedPort)
             "
-            :aria-invalid="!!portError"
-            :aria-describedby="portError ? 'abd-port-error' : undefined"
             @input="onPortInput"
           />
-          <span v-if="portError" id="abd-port-error" class="abd-error" role="alert">{{
-            portError
-          }}</span>
-        </label>
+        </UiField>
       </div>
       <p class="muted abd-effective" data-detection-effective>
         {{ t('appBuildDetection.effective') }}
@@ -313,18 +306,6 @@ function onPortInput(event: Event) {
   gap: 8px;
   align-items: end;
 }
-.abd-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--t2);
-}
-.abd-field .inp {
-  width: 100%;
-  box-sizing: border-box;
-}
 .abd-effective {
   margin: 0;
   font-size: 12px;
@@ -343,10 +324,6 @@ function onPortInput(event: Event) {
 .abd-override-note {
   color: var(--warn, var(--t3));
   font-size: 11.5px;
-}
-.abd-error {
-  color: var(--err);
-  font-size: 12px;
 }
 @media (max-width: 560px) {
   .abd-fields {

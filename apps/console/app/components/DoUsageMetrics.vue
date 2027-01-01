@@ -208,9 +208,8 @@ const costRows = computed(() => [
 <template>
   <div class="du" :aria-label="t('doUsage.aria.metrics')">
     <section class="card pnl">
-      <header class="pnl-h">
-        <h3 class="pnl-t">{{ t('doUsage.title') }}</h3>
-        <div class="pnl-acts">
+      <UiPanelHeader level="h3" :title="t('doUsage.title')">
+        <template #actions>
           <UiSelect v-model="period" :aria-label="t('doUsage.period')">
             <option value="1h">{{ t('doUsage.period.1h') }}</option>
             <option value="24h">{{ t('doUsage.period.24h') }}</option>
@@ -219,8 +218,8 @@ const costRows = computed(() => [
           <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">
             {{ t('common.refresh') }}
           </UiButton>
-        </div>
-      </header>
+        </template>
+      </UiPanelHeader>
       <UiSkeleton
         v-if="!data && (status === 'pending' || status === 'idle')"
         :lines="3"
@@ -261,13 +260,14 @@ const costRows = computed(() => [
 
     <template v-if="usagePoints.length">
       <section class="card pnl du-cost" :aria-label="t('doUsage.aria.cost')">
-        <header class="pnl-h">
-          <h3 class="pnl-t">{{ t('doUsage.cost.title') }}</h3>
-          <div class="du-total">
-            <span>{{ t('doUsage.cost.total') }}</span>
-            <strong class="mono">{{ formatUsd(cost.totalCostUsd) }}</strong>
-          </div>
-        </header>
+        <UiPanelHeader level="h3" :title="t('doUsage.cost.title')">
+          <template #actions
+            ><div class="du-total">
+              <span>{{ t('doUsage.cost.total') }}</span>
+              <strong class="mono">{{ formatUsd(cost.totalCostUsd) }}</strong>
+            </div></template
+          >
+        </UiPanelHeader>
         <div class="du-table-wrap">
           <table class="tbl du-table">
             <thead>
@@ -348,6 +348,10 @@ const costRows = computed(() => [
   font-size: 11.5px;
   color: var(--t3);
   margin: 0;
+}
+/* The total reads with the title, not at the far edge. */
+.du-cost :deep(.pnl-acts) {
+  margin-left: 0;
 }
 .du-total {
   display: flex;

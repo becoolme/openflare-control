@@ -178,12 +178,11 @@ watch(
 
 <template>
   <section ref="root" class="card pnl" data-extension-credentials>
-    <header class="pnl-h">
-      <div>
-        <h2 class="pnl-t">{{ t('extensionCredentials.title') }}</h2>
-        <p class="pnl-sub">{{ t('extensionCredentials.subtitle') }}</p>
-      </div>
-      <div class="pnl-acts">
+    <UiPanelHeader
+      :title="t('extensionCredentials.title')"
+      :subtitle="t('extensionCredentials.subtitle')"
+    >
+      <template #actions>
         <UiButton
           v-if="!createOpen"
           size="sm"
@@ -193,8 +192,8 @@ watch(
         >
           <UiIcon name="plus" />{{ t('extensionCredentials.create') }}
         </UiButton>
-      </div>
-    </header>
+      </template>
+    </UiPanelHeader>
     <OneTimeSecret
       v-if="issuedToken"
       :title="t('extensionCredentials.copyNow')"
@@ -341,7 +340,7 @@ watch(
           v-if="revokeAction.error.value"
           :error="revokeAction.errorDetail.value ?? revokeAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="revokeAction.pending.value"
@@ -355,7 +354,7 @@ watch(
             @click="revoke"
             >{{ t('apiKeys.revoke') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>

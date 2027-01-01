@@ -371,23 +371,21 @@ const opStatus = (op: { status: string; error?: string | null }) =>
       <h3>{{ t('d1Transfer.exportTitle') }}</h3>
       <p class="hint">{{ t('d1Transfer.exportHint') }}</p>
       <div class="row">
-        <label>
-          {{ t('d1Transfer.mode') }}
+        <UiField :label="t('d1Transfer.mode')">
           <select v-model="exportMode" :disabled="exportBusy">
             <option value="full">{{ t('d1Transfer.modeFull') }}</option>
             <option value="schema">{{ t('d1Transfer.modeSchema') }}</option>
             <option value="data">{{ t('d1Transfer.modeData') }}</option>
           </select>
-        </label>
-        <label class="grow">
-          {{ t('d1Transfer.tablesLabel') }}
+        </UiField>
+        <UiField class="grow" :label="t('d1Transfer.tablesLabel')">
           <input
             v-model="exportTables"
             type="text"
             :placeholder="t('d1Transfer.tablesPlaceholder')"
             :disabled="exportBusy"
           />
-        </label>
+        </UiField>
         <button class="btn btn-p" :disabled="exportBusy" @click="runExport">
           {{
             exportPending
@@ -443,8 +441,7 @@ const opStatus = (op: { status: string; error?: string | null }) =>
           :disabled="csvBusy"
           @change="pickCsvFile"
         />
-        <label>
-          {{ t('d1Transfer.targetTable') }}
+        <UiField :label="t('d1Transfer.targetTable')">
           <input
             v-model="csvTable"
             type="text"
@@ -454,17 +451,15 @@ const opStatus = (op: { status: string; error?: string | null }) =>
             :disabled="csvBusy"
             :aria-invalid="!csvTableValid"
           />
-        </label>
-        <label>
-          {{ t('d1Transfer.nullHandling') }}
+        </UiField>
+        <UiField :label="t('d1Transfer.nullHandling')">
           <select v-model="csvNullMode" :disabled="csvBusy">
             <option value="none">{{ t('d1Transfer.nullNone') }}</option>
             <option value="empty">{{ t('d1Transfer.nullEmpty') }}</option>
             <option value="marker">{{ t('d1Transfer.nullMarkerOption') }}</option>
           </select>
-        </label>
-        <label v-if="csvNullMode === 'marker'">
-          {{ t('d1Transfer.nullMarker') }}
+        </UiField>
+        <UiField v-if="csvNullMode === 'marker'" :label="t('d1Transfer.nullMarker')">
           <input
             v-model="csvNullMarker"
             type="text"
@@ -473,22 +468,24 @@ const opStatus = (op: { status: string; error?: string | null }) =>
             :disabled="csvBusy"
             :aria-invalid="!csvMarkerValid"
           />
-        </label>
+        </UiField>
       </div>
       <p v-if="csvNullMode !== 'none'" class="hint">
         {{ t('d1Transfer.nullHint') }}
       </p>
       <div v-if="csvFile" class="row">
-        <label class="grow">
-          <I18nText keypath="d1Transfer.csvConfirm" :params="{ size: formatBytes(csvFile.size) }"
-            ><template #name
-              ><strong>{{ props.db.name }}</strong></template
-            ><template #table
-              ><strong>{{ csvTable || '…' }}</strong></template
-            ></I18nText
+        <UiField class="grow">
+          <template #label
+            ><I18nText keypath="d1Transfer.csvConfirm" :params="{ size: formatBytes(csvFile.size) }"
+              ><template #name
+                ><strong>{{ props.db.name }}</strong></template
+              ><template #table
+                ><strong>{{ csvTable || '…' }}</strong></template
+              ></I18nText
+            ></template
           >
           <input v-model="csvConfirm" type="text" :disabled="csvBusy" />
-        </label>
+        </UiField>
         <button
           class="btn btn-s danger"
           :disabled="!csvReady"
@@ -541,14 +538,18 @@ const opStatus = (op: { status: string; error?: string | null }) =>
         />
       </div>
       <div v-if="importFile" class="row">
-        <label class="grow">
-          <I18nText keypath="d1Transfer.sqlConfirm" :params="{ size: formatBytes(importFile.size) }"
-            ><template #name
-              ><strong>{{ props.db.name }}</strong></template
-            ></I18nText
+        <UiField class="grow">
+          <template #label
+            ><I18nText
+              keypath="d1Transfer.sqlConfirm"
+              :params="{ size: formatBytes(importFile.size) }"
+              ><template #name
+                ><strong>{{ props.db.name }}</strong></template
+              ></I18nText
+            ></template
           >
           <input v-model="importConfirm" type="text" :disabled="importBusy" />
-        </label>
+        </UiField>
         <button class="btn btn-s danger" :disabled="!importReady" @click="runImport">
           {{
             importPending
@@ -599,12 +600,6 @@ const opStatus = (op: { status: string; error?: string | null }) =>
 .grow {
   flex: 1;
   min-width: 16rem;
-}
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  font-size: 0.85rem;
 }
 .error {
   color: var(--err);

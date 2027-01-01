@@ -336,14 +336,14 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
               t('common.cancel')
             }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.continueToGitHub') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -402,14 +402,14 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
               t('common.cancel')
             }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.connectAndVerify') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -435,14 +435,14 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
           <span v-if="formError" role="alert" class="ui-form-error">
             {{ formError }}
           </span>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
               t('common.cancel')
             }}</UiButton>
             <UiButton variant="primary" type="submit" :disabled="action.pending.value">
               {{ t('githubApp.verifyAndReplace') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
     </Teleport>

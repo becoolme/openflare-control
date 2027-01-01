@@ -637,18 +637,17 @@ onMounted(() => {
 
 <template><div class="wrap pg-workers" style="display: flex; flex-direction: column; gap: 20px">
 
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('workers.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workers.subtitle') }}</p>
-      </div>
-      <div style="display: flex; gap: 8px">
+    <UiPageHeader
+      :eyebrow="t('nav.group.compute')"
+      :title="t('workers.title')"
+      :subtitle="t('workers.subtitle')"
+    >
+      <template #actions>
         <UiButton variant="secondary" :disabled="pending" @click="refreshWorkersPage"><UiIcon name="redo" :size="13" />{{ t('common.refresh') }}</UiButton>
         <UiButton v-if="noTeams" variant="primary" data-test="create-first-team" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
         <UiButton v-else variant="primary" :disabled="!activeTeam" :title="!activeTeam ? t('workers.teamRequired') : undefined" @click="openCreate()"><UiIcon name="plus" />{{ t('workers.create') }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }} · {{ activeTeam ? activeTeamName : t('common.noTeam') }}</UiMetricFoot></UiMetricCard>
@@ -728,7 +727,7 @@ onMounted(() => {
     </section>
 
     <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">{{ t('workers.templateTitle') }}</span><span class="muted" style="font-size: 12.5px">{{ t('workers.templateSubtitle') }}</span></div>
+      <UiCardHeader :title="t('workers.templateTitle')" :hint="t('workers.templateSubtitle')" />
       <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
         <button
           v-for="t in templates"
@@ -804,10 +803,10 @@ onMounted(() => {
             <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeamName, cell: activeCell }) }}</p>
             <p v-if="activeCellDraining" style="color: var(--warn); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <UiErrorInline v-if="createError && !createServerNameError" :error="createError" />
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreateDialog">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || !activeTeam || (createTemplate === 'git' && !gitSource)">{{ createTemplate === 'git' ? t('workers.createAndQueue') : action.pending.value ? t('workers.deploying') : t('workers.createAndDeploy') }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
     </UiDialog>
 
@@ -838,10 +837,10 @@ onMounted(() => {
           />
         </UiField>
         <p v-if="createTeamError" role="alert" class="err">{{ createTeamError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" :disabled="teamAction.pending.value" @click="closeCreateTeamDialog">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="teamAction.pending.value">{{ teamAction.pending.value ? t('workers.creatingTeam') : t('workers.createTeam') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 

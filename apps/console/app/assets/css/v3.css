@@ -477,6 +477,17 @@
   font-weight: 500;
   min-width: 0;
 }
+.ch-hd {
+  min-width: 0;
+}
+.ch-hint {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.ch-hd .ch-hint {
+  margin-left: 6px;
+}
 .ch-h .v {
   min-width: 0;
   overflow-wrap: anywhere;

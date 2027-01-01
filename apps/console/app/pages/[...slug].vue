@@ -16,6 +16,7 @@ const requested = computed(() => {
 
 <template>
   <section class="card" style="max-width: 560px; margin: 48px auto; padding: 24px">
+    <!-- ux-lint-ignore: hand-built-layout title of the not-found card, not a page header -->
     <h1 style="margin: 0 0 8px; font-size: 22px">{{ t('notFound.title') }}</h1>
     <p class="muted" style="margin: 0 0 16px; font-size: 13.5px">
       <I18nText v-if="requested" keypath="notFound.bodyPath">

@@ -770,6 +770,7 @@ watch(
   <div class="wrap pg-queue" style="display: flex; flex-direction: column; gap: 18px">
     <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">{{ t('common.retry') }}</UiButton> <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('queueDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="queueDetail.notFoundBody">
@@ -781,28 +782,22 @@ watch(
       >
     </div>
     <template v-else-if="queue">
-      <div class="q-head">
-        <div style="min-width: 0">
-          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-            ><ResourceBindingChip kind="q" />{{ t('queueDetail.eyebrow') }}</div
-          >
-          <h1
-            style="
-              margin: 0;
-              font-size: 26px;
-              font-weight: 600;
-              letter-spacing: -0.03em;
-              font-family: 'Geist Mono', monospace;
-              overflow-wrap: anywhere;
-            "
-            >{{ queue.name }}</h1
-          >
-          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; overflow-wrap: anywhere"
+      <UiPageHeader>
+        <template #eyebrow
+          ><span style="display: flex; gap: 8px; align-items: center"
+            ><ResourceBindingChip kind="q" />{{ t('queueDetail.eyebrow') }}</span
+          ></template
+        >
+        <template #title
+          ><span style="font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ queue.name }}</span></template
+        >
+        <template #subtitle
+          ><span style="overflow-wrap: anywhere"
             ><span class="mono">{{ queue.queue_id }}</span> · {{ t('queueDetail.team') }}
-            <span class="mono" style="color: var(--t2)">{{ queue.team_id }}</span></p
-          >
-        </div>
-        <div class="q-acts">
+            <span class="mono" style="color: var(--t2)">{{ queue.team_id }}</span></span
+          ></template
+        >
+        <template #actions>
           <UiButton variant="secondary" :disabled="refreshing" @click="refresh"
             ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
@@ -810,8 +805,8 @@ watch(
           <UiButton variant="danger" @click="openDelete"
             ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
-        </div>
-      </div>
+        </template>
+      </UiPageHeader>
 
       <div class="q-metrics">
         <UiMetricCard :label="t('queueDetail.metric.backlog')"
@@ -882,7 +877,7 @@ watch(
       />
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('queueDetail.settings') }}</span></div>
+        <UiCardHeader :title="t('queueDetail.settings')" />
         <form class="q-row" style="font-size: 13px" @submit.prevent="saveDelay">
           <span class="muted">{{ t('queueDetail.deliveryDelay') }}</span>
           <template v-if="editing">
@@ -975,7 +970,7 @@ watch(
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('queueDetail.producersConsumers') }}</span></div>
+        <UiCardHeader :title="t('queueDetail.producersConsumers')" />
         <div class="q-cols">
           <div>
             <h3 class="q-h3"
@@ -1051,12 +1046,11 @@ watch(
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h" style="display: flex; align-items: center; gap: 10px"
-          ><span class="t">{{ t('queueDetail.pull.title') }}</span
-          ><UiBadge :tone="queue.http_pull ? 'ok' : 'neu'">{{
+        <UiCardHeader :title="t('queueDetail.pull.title')" style="gap: 10px">
+          <UiBadge :tone="queue.http_pull ? 'ok' : 'neu'">{{
             queue.http_pull ? t('queueDetail.pull.enabled') : t('queueDetail.pull.disabledState')
-          }}</UiBadge></div
-        >
+          }}</UiBadge>
+        </UiCardHeader>
         <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px">
           <I18nText keypath="queueDetail.pull.blocked">
             <template #consumers>
@@ -1320,7 +1314,7 @@ watch(
                 <input v-model.number="sendDelay" type="number" min="0" max="86400" step="1" />
               </UiField>
             </div>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" @click="showSend = false">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 type="submit"
@@ -1328,7 +1322,7 @@ watch(
                 :disabled="action.pending.value || !canSend || !!sendUnknownOpId"
                 >{{ action.pending.value ? t('queueDetail.send.publishing') : t('queueDetail.send.publish') }}</UiButton
               >
-            </div>
+            </UiDialogActions>
           </form>
         </UiDialog>
         <ConfirmDeleteDialog
@@ -1352,18 +1346,6 @@ watch(
 </template>
 
 <style scoped>
-.q-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px 16px;
-}
-.q-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .q-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

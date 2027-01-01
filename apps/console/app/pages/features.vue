@@ -443,12 +443,8 @@ const impactCountEntries = computed(() => {
 
 <template>
   <div class="wrap features-page">
-    <div class="pg-head">
-      <div>
-        <h1 class="features-title">{{ t('featuresSettings.title') }}</h1>
-        <p class="features-sub">{{ t('featuresSettings.subtitle') }}</p>
-      </div>
-      <div v-if="canManage">
+    <UiPageHeader :title="t('featuresSettings.title')" :subtitle="t('featuresSettings.subtitle')">
+      <template v-if="canManage" #actions>
         <UiButton
           variant="secondary"
           data-test="refresh-features"
@@ -457,8 +453,8 @@ const impactCountEntries = computed(() => {
           @click="loadFeatures"
           >{{ t('common.refresh') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <UiSkeleton v-if="pageLoading" :lines="7" />
 
@@ -622,7 +618,7 @@ const impactCountEntries = computed(() => {
             t('common.retry')
           }}</UiButton>
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="writeAction.pending.value"
@@ -639,7 +635,7 @@ const impactCountEntries = computed(() => {
           >
             {{ t('featuresSettings.confirmDisable') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>
@@ -650,19 +646,6 @@ const impactCountEntries = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.features-title {
-  margin: 0;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-}
-
-.features-sub {
-  margin: 6px 0 0;
-  color: var(--t3);
-  font-size: 13.5px;
 }
 
 .features-denied {

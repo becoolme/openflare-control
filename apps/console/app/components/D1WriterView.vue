@@ -46,17 +46,12 @@ const fmt = (v: string | null) => (v ? formatDate(v) : '—')
 
 <template>
   <div class="wrap pg-d1" style="display: flex; flex-direction: column; gap: 18px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('d1Writer.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          {{ t('d1Writer.title') }}
-        </h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('d1Writer.subtitle') }}
-        </p>
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center">
+    <UiPageHeader
+      :eyebrow="t('d1Writer.eyebrow')"
+      :title="t('d1Writer.title')"
+      :subtitle="t('d1Writer.subtitle')"
+    >
+      <template #actions>
         <UiSelect v-model="selected" :aria-label="t('d1Writer.databaseAria')" class="mono">
           <option v-for="db in props.databases ?? []" :key="db.database_id" :value="db.database_id">
             {{ db.name || db.database_id }}
@@ -65,8 +60,8 @@ const fmt = (v: string | null) => (v ? formatDate(v) : '—')
         <UiButton variant="secondary" :disabled="props.pending" @click="emit('refresh')">{{
           t('d1Writer.refresh')
         }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <div v-if="props.databasesError" class="card" style="padding: 14px 18px">
       <UiErrorState
@@ -112,12 +107,10 @@ const fmt = (v: string | null) => (v ? formatDate(v) : '—')
       </div>
 
       <section class="card" style="padding: 16px 18px">
-        <div class="ch-h">
-          <span class="t">{{ t('d1Writer.promotions') }}</span>
-          <span class="v">{{
-            t('d1Writer.recentCount', { count: props.detail.promotions.length })
-          }}</span>
-        </div>
+        <UiCardHeader
+          :title="t('d1Writer.promotions')"
+          :value="t('d1Writer.recentCount', { count: props.detail.promotions.length })"
+        />
         <table class="tbl rg">
           <thead>
             <tr>

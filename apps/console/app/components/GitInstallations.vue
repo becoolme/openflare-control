@@ -369,14 +369,14 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               {{ formErrorCode }}
             </span>
           </div>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" type="button" :disabled="pending" @click="emit('cancel')">
               {{ t('common.cancel') }}
             </UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending">
               {{ editing ? t('runtimeSettings.save') : t('gitInstallations.register') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
     </Teleport>

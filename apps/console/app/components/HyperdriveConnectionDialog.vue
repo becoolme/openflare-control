@@ -312,7 +312,7 @@ async function submit() {
             >{{ t('hyperdrive.connection.keepEditing') }}</UiButton
           >
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -323,7 +323,7 @@ async function submit() {
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
             t('hyperdrive.connection.save')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </Teleport>

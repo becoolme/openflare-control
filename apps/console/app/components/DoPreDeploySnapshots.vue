@@ -563,7 +563,7 @@ const displayVersion = (value: string) => value || '—'
             <div>{{ restoreError }}</div>
           </UiBanner>
         </template>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             v-if="uncertainConfirm"
             variant="secondary"
@@ -594,7 +594,7 @@ const displayVersion = (value: string) => value || '—'
               confirmLoading ? t('doPreDeploy.restoring') : t('doPreDeploy.confirmRestore')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </section>

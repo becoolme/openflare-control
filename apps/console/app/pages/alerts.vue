@@ -481,24 +481,20 @@ const matchText = (rule: AlertRule) =>
 
 <template>
   <div class="wrap pg-alerts" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('alerts.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('alerts.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          <I18nText keypath="alerts.subtitle">
-            <template #event><span class="mono">alert.firing</span></template>
-            <template #channels><NuxtLink to="/notifications" class="csf-link">{{ t('alerts.notificationChannels') }}</NuxtLink></template>
-          </I18nText>
-        </p>
-      </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+    <UiPageHeader :eyebrow="t('alerts.eyebrow')" :title="t('alerts.title')">
+      <template #subtitle>
+        <I18nText keypath="alerts.subtitle">
+          <template #event><span class="mono">alert.firing</span></template>
+          <template #channels><NuxtLink to="/notifications" class="csf-link">{{ t('alerts.notificationChannels') }}</NuxtLink></template>
+        </I18nText>
+      </template>
+      <template #actions>
         <UiButton :loading="refreshing" @click="refresh"><UiIcon name="redo" />{{ t('common.refresh') }}</UiButton>
         <UiButton v-if="!showForm" variant="primary" @click="openForm">
           <UiIcon name="plus" />{{ t('alerts.newRule') }}
         </UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <div v-if="teamsError" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px">
       <UiErrorState :error="teamsError" :retry="refreshTeams" :title="t('alerts.teamScopesFailed')" />
@@ -542,7 +538,7 @@ const matchText = (rule: AlertRule) =>
     </section>
 
     <section v-if="showForm" ref="alertForm" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? t('alerts.editTitle') : t('alerts.newTitle') }}</h2></header>
+      <UiPanelHeader :title="editingRule ? t('alerts.editTitle') : t('alerts.newTitle')" />
       <form ref="ruleForm" class="pnl-form rule-form" novalidate @submit.prevent="submit">
         <p v-if="editingRule" class="csf-hint">
           {{ t('alerts.lockedHint') }}
@@ -716,7 +712,7 @@ const matchText = (rule: AlertRule) =>
       <div v-if="removingRule" class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('alerts.deleteBody') }}</p>
         <UiErrorInline v-if="action.error.value" :error="action.errorDetail?.value ?? action.error.value" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -729,7 +725,7 @@ const matchText = (rule: AlertRule) =>
             @click="confirmRemoveRule"
             >{{ action.pending.value ? t('common.deleting') : t('alerts.deleteAction') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

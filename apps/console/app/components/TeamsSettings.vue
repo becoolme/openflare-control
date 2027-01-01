@@ -161,12 +161,7 @@ async function submitDelete() {
 
 <template>
   <section class="card pnl" data-teams-settings>
-    <header class="pnl-h">
-      <div>
-        <h2 class="pnl-t">{{ t('teamsSettings.title') }}</h2>
-        <p class="pnl-sub">{{ t('teamsSettings.subtitle') }}</p>
-      </div>
-    </header>
+    <UiPanelHeader :title="t('teamsSettings.title')" :subtitle="t('teamsSettings.subtitle')" />
     <div class="table-scroll">
       <table class="tbl">
         <thead>
@@ -251,7 +246,7 @@ async function submitDelete() {
           v-if="renameAction.error.value"
           :error="renameAction.errorDetail.value ?? renameAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -262,7 +257,7 @@ async function submitDelete() {
           <UiButton variant="primary" type="submit" :loading="renameAction.pending.value">{{
             t('common.save')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 

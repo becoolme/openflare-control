@@ -241,10 +241,7 @@ const teamText = (key: MemberApiKey) =>
 
 <template>
   <section class="card pnl" data-test="security-api-keys">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('apiKeys.title') }}</h3
-      ><span class="pnl-sub">{{ t('apiKeys.subtitle') }}</span></header
-    >
+    <UiPanelHeader level="h3" :title="t('apiKeys.title')" :subtitle="t('apiKeys.subtitle')" />
     <p v-if="error" ref="feedbackEl" tabindex="-1" class="pnl-note err" role="alert"
       >{{ error }}
       <UiButton v-if="initialLoadFailed" size="sm" :disabled="busy" @click="loadAll">{{

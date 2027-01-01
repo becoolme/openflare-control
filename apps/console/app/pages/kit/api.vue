@@ -148,15 +148,11 @@ onMounted(run)
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 20px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">{{ t('kitApi.eyebrow') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-        {{ t('kitApi.title') }}
-      </h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-        {{ t('kitApi.subtitle') }}
-      </p>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('kitApi.eyebrow')"
+      :title="t('kitApi.title')"
+      :subtitle="t('kitApi.subtitle')"
+    />
 
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
       <UiButton variant="secondary" size="sm" :disabled="pending" @click="run()">

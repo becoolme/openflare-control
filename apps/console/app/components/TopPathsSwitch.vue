@@ -117,14 +117,14 @@ async function save(enabled: boolean) {
           inline
           :error="action.errorDetail.value ?? action.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="cancel">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="danger" :loading="action.pending.value" @click="save(false)">{{
             t('topPaths.offAction')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </span>

@@ -126,19 +126,16 @@ onMounted(() => load())
 
 <template>
   <div class="wrap pg-audit" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('audit.access') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('audit.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          {{ t('audit.subtitle') }}
-        </p>
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center">
+    <UiPageHeader
+      :eyebrow="t('audit.access')"
+      :title="t('audit.title')"
+      :subtitle="t('audit.subtitle')"
+    >
+      <template #actions>
         <UiButton size="sm" data-export="csv" :disabled="exportPending" @click="exportAudit('csv')">{{ t('audit.exportCsv') }}</UiButton>
         <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
     <UiErrorInline
       v-if="exportError"
       :error="exportError"
@@ -147,10 +144,10 @@ onMounted(() => load())
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="apply">
-        <label class="control-field">{{ t('ops.since') }}<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
-        <label class="control-field">{{ t('ops.until') }}<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
-        <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" list="audit-teams" :placeholder="t('audit.teamIdPlaceholder')"></label>
-        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" list="audit-actions" :placeholder="t('audit.actionPlaceholder')"></label>
+        <UiField :label="t('ops.since')"><input v-model="filters.since" type="datetime-local" class="inp" name="since"></UiField>
+        <UiField :label="t('ops.until')"><input v-model="filters.until" type="datetime-local" class="inp" name="until"></UiField>
+        <UiField :label="t('audit.team')"><input v-model="filters.team" class="inp" name="team" list="audit-teams" :placeholder="t('audit.teamIdPlaceholder')"></UiField>
+        <UiField :label="t('audit.action')"><input v-model="filters.action" class="inp" name="action" list="audit-actions" :placeholder="t('audit.actionPlaceholder')"></UiField>
         <datalist id="audit-teams" data-test="audit-suggest-team">
           <option v-for="value in suggestions.team" :key="value" :value="value" />
         </datalist>
@@ -163,14 +160,14 @@ onMounted(() => load())
         <datalist id="audit-resources" data-test="audit-suggest-resource">
           <option v-for="value in suggestions.resource" :key="value" :value="value" />
         </datalist>
-        <label class="control-field">{{ t('audit.actor') }}<input v-model="filters.actor" class="inp" name="actor" list="audit-actors" placeholder="member:alice, api_key, admin"></label>
-        <label class="control-field">{{ t('audit.resource') }}<input v-model="filters.resource" class="inp" name="resource" list="audit-resources" placeholder="mcp_access_request:…, worker:team:name"></label>
-        <label class="control-field">{{ t('audit.outcome') }}
+        <UiField :label="t('audit.actor')"><input v-model="filters.actor" class="inp" name="actor" list="audit-actors" placeholder="member:alice, api_key, admin"></UiField>
+        <UiField :label="t('audit.resource')"><input v-model="filters.resource" class="inp" name="resource" list="audit-resources" placeholder="mcp_access_request:…, worker:team:name"></UiField>
+        <UiField :label="t('audit.outcome')">
           <UiSelect v-model="filters.outcome" :aria-label="t('audit.outcome')">
             <option value="">{{ t('audit.anyOutcome') }}</option>
             <option v-for="o in AUDIT_OUTCOMES" :key="o" :value="o">{{ o }}</option>
           </UiSelect>
-        </label>
+        </UiField>
         <div class="pnl-form-acts span-all">
           <UiButton type="button" @click="reset">{{ t('common.clear') }}</UiButton>
           <UiButton variant="primary" type="submit" :loading="pending">{{ t('common.apply') }}</UiButton>

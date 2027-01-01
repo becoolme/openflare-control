@@ -1355,12 +1355,14 @@ const publicObjectLinks = computed(() => {
 
 <template>
   <div class="wrap pg-r2objects" style="display: flex; flex-direction: column; gap: 18px">
-    <div class="r2o-head">
-      <div style="min-width: 0">
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-          ><ResourceBindingChip kind="r2" />{{ t('r2Objects.eyebrow') }}</div
-        >
-        <h1 class="r2o-title"
+    <UiPageHeader>
+      <template #eyebrow
+        ><span style="display: flex; gap: 8px; align-items: center"
+          ><ResourceBindingChip kind="r2" />{{ t('r2Objects.eyebrow') }}</span
+        ></template
+      >
+      <template #title
+        ><span class="r2o-title"
           >{{ bucket
           }}<UiBadge
             v-if="backendBadge"
@@ -1368,16 +1370,18 @@ const publicObjectLinks = computed(() => {
             dot
             :title="bucketInfo?.last_probe ?? undefined"
             >{{ backendBadge.label }}</UiBadge
-          ></h1
-        >
-        <p class="muted r2o-crumbs">
+          ></span
+        ></template
+      >
+      <template #subtitle>
+        <span class="r2o-crumbs">
           <NuxtLink class="lnk" :to="folderTo('')">{{ t('r2Objects.root') }}</NuxtLink>
           <template v-for="c in crumbsPath" :key="c.to"
             >/ <NuxtLink class="lnk" :to="c.to">{{ c.label }}</NuxtLink></template
           >
-        </p>
-      </div>
-      <div class="r2o-acts">
+        </span>
+      </template>
+      <template #actions>
         <UiButton
           v-if="features.on('r2PublicAccess')"
           variant="secondary"
@@ -1396,8 +1400,8 @@ const publicObjectLinks = computed(() => {
         <UiButton variant="primary" @click="openUpload"
           ><UiIcon name="upload" />{{ t('r2Objects.uploadObject') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <p v-if="bucketInfoError" role="alert" style="color: var(--err); font-size: 13px; margin: 0"
       >{{ t('r2Objects.bucketInfoLoadFailed', { error: bucketInfoError })
@@ -1416,7 +1420,7 @@ const publicObjectLinks = computed(() => {
         {{ t('r2Objects.deleteRecovery.summaryLine', { summary: deleteRecovery.summary }) }}</p
       >
       <p class="muted del-recovery-text">{{ t('r2Objects.deleteRecovery.body') }}</p>
-      <div class="dlg-acts del-recovery-acts">
+      <UiDialogActions class="del-recovery-acts">
         <UiButton
           v-if="deleteRecovery.pendingOpId || deleteRecovery.unknownOpId"
           variant="secondary"
@@ -1436,7 +1440,7 @@ const publicObjectLinks = computed(() => {
               : t('r2Objects.deleteRecovery.refreshListing')
           }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </section>
 
     <R2BucketStats
@@ -1703,7 +1707,7 @@ const publicObjectLinks = computed(() => {
         <p v-if="!activeCell" class="dlg-hint">{{
           t('r2Objects.upload.selectCell')
         }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="uploadOpen = false">{{
             t('common.cancel')
           }}</UiButton>
@@ -1716,7 +1720,7 @@ const publicObjectLinks = computed(() => {
               uploading ? t('r2Objects.upload.uploading') : t('r2Objects.upload.submit')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -1803,7 +1807,7 @@ const publicObjectLinks = computed(() => {
             ><dd class="mono">{{ v }}</dd></template
           >
         </dl>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="closeViewer">{{ t('common.close') }}</UiButton>
           <UiButton
             variant="primary"
@@ -1816,7 +1820,7 @@ const publicObjectLinks = computed(() => {
             @click="downloadViewing"
             ><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1935,7 +1939,7 @@ const publicObjectLinks = computed(() => {
             confirmDelete.keys.length
           )
         }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton
             variant="danger"
@@ -1949,7 +1953,7 @@ const publicObjectLinks = computed(() => {
             @click="submitDelete"
             >{{ deleteButtonLabel }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1979,22 +1983,11 @@ const publicObjectLinks = computed(() => {
 </template>
 
 <style scoped>
-.r2o-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-}
 .r2o-title {
-  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
   font-family: 'Geist Mono', monospace;
   overflow-wrap: anywhere;
 }
@@ -2003,19 +1996,12 @@ const publicObjectLinks = computed(() => {
   letter-spacing: 0;
 }
 .r2o-crumbs {
-  margin: 6px 0 0;
   font-size: 13px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   overflow-wrap: anywhere;
-}
-.r2o-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
 }
 .r2o-bar {
   display: flex;

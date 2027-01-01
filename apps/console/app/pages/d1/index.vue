@@ -278,20 +278,18 @@ async function submitDelete() {
 
 <template>
   <div class="wrap pg-d1-list" style="display: flex; flex-direction: column; gap: 20px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-          ><ResourceBindingChip kind="d1" />{{ t('nav.group.storage') }}</div
+    <UiPageHeader :title="t('d1.title')" :subtitle="t('d1.subtitle')">
+      <template #eyebrow>
+        <span style="display: flex; gap: 8px; align-items: center"
+          ><ResourceBindingChip kind="d1" />{{ t('nav.group.storage') }}</span
         >
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-          t('d1.title')
-        }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('d1.subtitle') }}</p>
-      </div>
-      <UiButton variant="primary" @click="createOpen = true"
-        ><UiIcon name="plus" />{{ t('d1.create') }}</UiButton
-      >
-    </div>
+      </template>
+      <template #actions>
+        <UiButton variant="primary" @click="createOpen = true"
+          ><UiIcon name="plus" />{{ t('d1.create') }}</UiButton
+        >
+      </template>
+    </UiPageHeader>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('d1.metric.databases')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ databases.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
@@ -394,14 +392,14 @@ async function submitDelete() {
           <input v-model="createName" placeholder="my-database" autofocus />
         </UiField>
         <UiErrorInline v-if="createError" :error="createError" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
             action.pending.value ? t('common.creating') : t('d1.createButton')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -412,10 +410,10 @@ async function submitDelete() {
           <input v-model="renameName" placeholder="my-database" autofocus />
         </UiField>
         <UiErrorInline v-if="renameError" :error="renameError" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="renameOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? t('common.saving') : t('d1.renameButton') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
