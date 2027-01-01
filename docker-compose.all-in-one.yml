@@ -836,6 +836,11 @@ services:
           pids: ${OPENFLARE_OF_HOST_PIDS_LIMIT:-1024}
     <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.22.0}
+    # Matches terminationGracePeriodSeconds in deploy/k8s/base/of-host.yaml.
+    # The runtime budget is drainTimeoutMs (30 s) + waitUntilGraceMs (30 s)
+    # + killGraceMs (5 s), plus child-exit and controller-release margin;
+    # Docker's 10 s default SIGKILLs tenant workerd children mid-drain.
+    stop_grace_period: 80s
     # The provider opens this store on a read-only mount as soon as the first
     # snapshot arrives, even if that deployment has no static assets.
     entrypoint:
@@ -1031,6 +1036,9 @@ services:
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
     # separate compose netns loopback that tenant egress can never reach.
     network_mode: 'service:of-host'
+    # of-provider.toml drainTimeoutMs is 30 s; leave listener-teardown and
+    # process-exit margin instead of SIGKILLing in-flight binding backends.
+    stop_grace_period: 45s
     environment:
       OF_KVROCKS_URL: ${OF_KVROCKS_URL:-redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379}
       OF_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${OF_CELL_ID:-local}/of/r2-mounts
@@ -1070,6 +1078,9 @@ services:
     <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.22.0}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
+    # Matches terminationGracePeriodSeconds in deploy/k8s/base/of-sql.yaml:
+    # drainTimeoutMs (30 s) + bounded lease release (5 s) + exit margin.
+    stop_grace_period: 50s
     volumes:
       - cell-run:/run/of:ro
       - cell-config:/etc/of:ro
