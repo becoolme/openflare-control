@@ -188,8 +188,8 @@ importers:
         specifier: ^5.0.6
         version: 5.0.6
       nodemailer:
-        specifier: ^10.6.10
-        version: 10.6.10
+        specifier: ^11.4.1
+        version: 11.4.1
       openflare-advisory-feed:
         specifier: workspace:*
         version: link:../../packages/advisory-feed
@@ -2996,8 +2996,8 @@ packages:
     resolution: {integrity: sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.10:
-    resolution: {integrity: sha512-/KBL4vgOhNpd+PHMs/OgZlRE/wcuMi1yQGqL4vewNNqmDxmnHF4QIx7fTdNEOsTpF/HWQPFVvuekno2YQNfA2Q==}
+  nodemailer@11.4.1:
+    resolution: {integrity: sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg==}
     engines: {node: '>=20.0.0'}
 
   nopt@10.0.1:
@@ -7262,7 +7262,7 @@ snapshots:
 
   node-releases@2.0.69: {}
 
-  nodemailer@10.6.10: {}
+  nodemailer@11.4.1: {}
 
   nopt@10.0.1:
     dependencies:
