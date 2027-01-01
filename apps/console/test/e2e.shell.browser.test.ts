@@ -21,6 +21,10 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
   const suffix = Math.random().toString(16).slice(2, 8)
   const cellA = `sha-${suffix}`
   const cellB = `shb-${suffix}`
+  // cellMonth holds only the month-start batches: they land inside the 24h
+  // window on the first day of a UTC month, so they must never share a cell
+  // with a test that expects that cell's recent traffic to be empty
+  const cellMonth = `shc-${suffix}`
   // team = the team whose monthly usage card is exercised; meterTeam owns
   // the worker metered on the cell Usage page (kept separate so the cell
   // batches never leak into the monthly per-worker table).
@@ -68,6 +72,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     browser = await chromium.launch()
     await ok('POST', '/api/v1/cells', { cellId: cellA })
     await ok('POST', '/api/v1/cells', { cellId: cellB })
+    await ok('POST', '/api/v1/cells', { cellId: cellMonth })
     await ok('POST', '/api/v1/teams', { teamId: team, name: team })
     await ok('POST', '/api/v1/teams', { teamId: meterTeam, name: meterTeam })
     for (const [t, name] of [
@@ -95,7 +100,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       `update plane_teams set created_at = date_trunc('month', now() at time zone 'UTC') at time zone 'UTC' where team_id=$1`,
       [team]
     )
-    await meter(cellB, MONTH_START, [
+    await meter(cellMonth, MONTH_START, [
       { workerId: `${team}:month-a`, requests: 500, errors: 5 },
       { workerId: `${team}:month-b`, requests: 70 },
     ])
@@ -911,7 +916,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await rowA.waitFor()
       expect(await rowA.getByRole('cell').allTextContents()).toEqual([
         `${team}:month-a`,
-        cellB,
+        cellMonth,
         '500',
         '5',
         '0 B',
