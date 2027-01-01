@@ -110,8 +110,8 @@ importers:
         specifier: 6.0.1
         version: 6.0.1
       '@fontsource/geist-mono':
-        specifier: 5.3.1
-        version: 5.3.1
+        specifier: 6.0.1
+        version: 6.0.1
       '@simplewebauthn/browser':
         specifier: 14.2.0
         version: 14.2.0
@@ -723,8 +723,8 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@fontsource/geist-mono@5.3.1':
-    resolution: {integrity: sha512-Zln23k+Zpo++dJfjTYZ0rJ9fBmWoNBP2b2F60kkeViwTzx1J0EmpEvSMpP4IBrpxJvNTnp3AVCCjgZA4hffS5g==}
+  '@fontsource/geist-mono@6.0.1':
+    resolution: {integrity: sha512-WUNAb8cVE25AV5xVRjdBUjre57rjDun0PlblCTf/3b6AuTUuOJmouJVKVmMy6Rk7eedYPpVwW0onJ6PZ1PVvuQ==}
 
   '@fontsource/geist@6.0.1':
     resolution: {integrity: sha512-h6hGmfEm5lMd8PFJ6+Bc3iR1AydF/LdbhGahs5M9of9eFB/czNxns++zCk+foBsAdkOWTo5+vambtulS179vSg==}
@@ -4661,7 +4661,7 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@fontsource/geist-mono@5.3.1': {}
+  '@fontsource/geist-mono@6.0.1': {}
 
   '@fontsource/geist@6.0.1': {}
 
