@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 1,
+  "id": "binding-examples",
+  "version": 1,
+  "owner": "bindings",
+  "domains": {
+    "vectorize.dimensions": {
+      "id": "vectorize.dimensions",
+      "type": "integer",
+      "min": 1,
+      "max": 1536,
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    "vectorize.metric": {
+      "id": "vectorize.metric",
+      "type": "enum",
+      "values": ["cosine", "euclidean", "dot-product"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    "service.entrypoint": {
+      "id": "service.entrypoint",
+      "type": "service-entrypoint",
+      "nullable": true,
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    "team.identifier": {
+      "id": "team.identifier",
+      "type": "lower-dns62",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams"
+    },
+    "service.props": {
+      "id": "service.props",
+      "type": "optional-text",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    "binding.name": {
+      "id": "binding.name",
+      "type": "binding-name",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "binding.permissionFlag": {
+      "id": "binding.permissionFlag",
+      "type": "boolean",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "mtlsCertificate.certificateId": {
+      "id": "mtlsCertificate.certificateId",
+      "type": "resource-id26",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "mtlsCertificate.type": {
+      "id": "mtlsCertificate.type",
+      "type": "enum",
+      "values": ["MTLS_CERTIFICATE"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    }
+  },
+  "entries": [
+    {
+      "id": "binding.vectorize.dimensions",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "vectorize.dimensions",
+      "path": "dimensions",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    {
+      "id": "binding.vectorize.metric",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "vectorize.metric",
+      "path": "metric",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    {
+      "id": "binding.service.entrypoint",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "service.entrypoint",
+      "path": "entrypoint",
+      "onOmit": "absent",
+      "onNull": "keep-null",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    {
+      "id": "binding.service.props",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "service.props",
+      "path": "props",
+      "onOmit": "absent",
+      "onNull": "keep-null",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    {
+      "id": "team.create.teamId",
+      "adapter": "teamCreateInput",
+      "layer": "structure",
+      "domain": "team.identifier",
+      "path": "teamId",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams",
+      "operation": "team.create"
+    },
+    {
+      "id": "binding.mtlsCertificate.name",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.name",
+      "path": "name",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.type",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "mtlsCertificate.type",
+      "path": "type",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "mtlsCertificate.certificateId",
+      "path": "resourceId",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.permissionFlag",
+      "path": "permissionRead",
+      "onOmit": "default",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "defaultValue": true
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.permissionFlag",
+      "path": "permissionWrite",
+      "onOmit": "default",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "defaultValue": true
+    }
+  ],
+  "operations": [
+    {
+      "id": "team.create",
+      "method": "POST",
+      "path": "/api/v1/teams",
+      "source": "admin/teams.ts#createTeamInput",
+      "input": ["team.create.teamId"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams"
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-pg",
+  "version": 1,
+  "owner": "pg",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/pg",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/pg",
+      "fields": [
+        "pgTenants[].cluster_id",
+        "pgTenants[].created_at",
+        "pgTenants[].credentialConfigured",
+        "pgTenants[].endpoint",
+        "pgTenants[].name",
+        "pgTenants[].pg_id",
+        "pgTenants[].read_only",
+        "pgTenants[].team_id",
+        "pgTenants[].tenant_slug"
+      ],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/pg.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/pg/{pgId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/pg/{pgId}",
+      "fields": [
+        "pgTenant.cluster_id",
+        "pgTenant.created_at",
+        "pgTenant.credentialConfigured",
+        "pgTenant.endpoint",
+        "pgTenant.name",
+        "pgTenant.pg_id",
+        "pgTenant.read_only",
+        "pgTenant.team_id",
+        "pgTenant.tenant_slug"
+      ],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/pg.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/pg/{pgId}/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/pg/{pgId}/binding",
+      "fields": ["binding.resourceId", "binding.type", "credentialConfigured", "credentialNote"],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/pg.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/pg",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/pg",
+      "io": "query",
+      "fields": ["teamId"],
+      "owner": "pg",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/services/pg.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

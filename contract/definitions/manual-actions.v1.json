@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "id": "manual-actions",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+      "io": "body",
+      "fields": ["expiresAt", "expression", "scheduleId"],
+      "owner": "cron",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cronRunInput in apps/plane/src/admin/cronRun.ts; the handler enforces exactly one of scheduleId/expression and validates the expression. apps/plane/src/cronRun.e2e.test.ts runs scheduled and ad-hoc triggers and rejects missing selectors, unknown schedules and undeployed Workers."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "io": "body",
+      "fields": ["all", "pathPrefix", "tags[]", "workerName"],
+      "owner": "cache",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cachePurgeInput in apps/plane/src/admin/services/cache.ts; the handler enforces exactly one purge mode. apps/plane/src/cachePurge.e2e.test.ts purges by worker, tags, path prefix and all, and rejects mixed or empty modes and unknown teams."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+      "io": "body",
+      "fields": [
+        "expiresAt",
+        "input.html",
+        "input.pdfOptions.*",
+        "input.screenshotOptions.*",
+        "input.timeout",
+        "input.url",
+        "input.viewport.*",
+        "input.waitForTimeout"
+      ],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema browserRunQuickActionInput in apps/plane/src/admin/browserRun.ts (exactly one of input.url/input.html, http/https only); the handler additionally bounds expiresAt to 300 seconds ahead. apps/plane/src/browserRun.e2e.test.ts runs content, screenshot and pdf quick actions and rejects unsupported actions and far-future expiries."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+      "fields": ["channel", "opId", "statusUrl"],
+      "owner": "cron",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/cronRun.ts returns {opId, channel: 'cell', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cronRun.e2e.test.ts asserts the op response and the executed run."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "fields": ["channel", "opId", "seq", "status", "statusUrl"],
+      "owner": "cache",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/cache.ts returns {opId, seq, channel: 'cell', status: 'PURGE_PENDING', statusUrl} with 202; apps/plane/src/admin/opStatusUrl.test.ts asserts statusUrl is the unified ops URL for the returned opId. apps/plane/src/cachePurge.e2e.test.ts asserts the pending purge response and its history entry."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
+      "fields": ["actions[]", "host", "name", "revision", "versionId", "workerId"],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/browserRun.ts returns the runner worker id, name, host, version id, revision and quick-action list. apps/plane/src/browserRun.e2e.test.ts provisions the runner and asserts the returned identity and host."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+      "fields": ["action", "channel", "opId", "runner", "statusUrl"],
+      "owner": "browser",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/browserRun.ts returns {opId, channel: 'cell', action, runner, statusUrl} with 202. apps/plane/src/browserRun.e2e.test.ts asserts the op response (including statusUrl, which it polls for the captured result) and the captured result."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+      "fields": [
+        "job.actorLogin",
+        "job.artifactDigest",
+        "job.attemptCount",
+        "job.beforeCommitSha",
+        "job.bindingId",
+        "job.branch",
+        "job.buildArgs.*",
+        "job.buildCommand",
+        "job.buildTarget",
+        "job.cancelRequestedAt",
+        "job.cellId",
+        "job.claimedAt",
+        "job.commitAuthorLogin",
+        "job.commitMessage",
+        "job.commitSha",
+        "job.connectionId",
+        "job.containerDeploymentId",
+        "job.containerId",
+        "job.containerName",
+        "job.createdAt",
+        "job.deliveryId",
+        "job.deploymentId",
+        "job.dockerfilePath",
+        "job.errorCode",
+        "job.errorMessage",
+        "job.finishedAt",
+        "job.heartbeatAt",
+        "job.imageBuildId",
+        "job.installationId",
+        "job.installCommand",
+        "job.leaseExpiresAt",
+        "job.logRef",
+        "job.planeRevision",
+        "job.provider",
+        "job.ref",
+        "job.repository",
+        "job.repositoryName",
+        "job.repositoryOwner",
+        "job.rootDirectory",
+        "job.runnerId",
+        "job.status",
+        "job.strategy",
+        "job.supersededByDeploymentId",
+        "job.supersedeRequestedAt",
+        "job.target.id",
+        "job.target.name",
+        "job.target.type",
+        "job.targetType",
+        "job.teamId",
+        "job.updatedAt",
+        "job.versionId",
+        "job.workerId",
+        "job.workerName",
+        "supersededDeploymentIds[]"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/gitDeployments.ts returns the redeployGitDeployment result {job, supersededDeploymentIds} with 201, where job is mapGitDeployment output. apps/plane/src/gitDeployRunner.e2e.test.ts redeploys a Worker and asserts the queued job and superseded ids."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
+      "fields": [
+        "job.actorLogin",
+        "job.artifactDigest",
+        "job.attemptCount",
+        "job.beforeCommitSha",
+        "job.bindingId",
+        "job.branch",
+        "job.buildArgs.*",
+        "job.buildCommand",
+        "job.buildTarget",
+        "job.cancelRequestedAt",
+        "job.cellId",
+        "job.claimedAt",
+        "job.commitAuthorLogin",
+        "job.commitMessage",
+        "job.commitSha",
+        "job.connectionId",
+        "job.containerDeploymentId",
+        "job.containerId",
+        "job.containerName",
+        "job.createdAt",
+        "job.deliveryId",
+        "job.deploymentId",
+        "job.dockerfilePath",
+        "job.errorCode",
+        "job.errorMessage",
+        "job.finishedAt",
+        "job.heartbeatAt",
+        "job.imageBuildId",
+        "job.installationId",
+        "job.installCommand",
+        "job.leaseExpiresAt",
+        "job.logRef",
+        "job.planeRevision",
+        "job.provider",
+        "job.ref",
+        "job.repository",
+        "job.repositoryName",
+        "job.repositoryOwner",
+        "job.rootDirectory",
+        "job.runnerId",
+        "job.status",
+        "job.strategy",
+        "job.supersededByDeploymentId",
+        "job.supersedeRequestedAt",
+        "job.target.id",
+        "job.target.name",
+        "job.target.type",
+        "job.targetType",
+        "job.teamId",
+        "job.updatedAt",
+        "job.versionId",
+        "job.workerId",
+        "job.workerName",
+        "outcome"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/gitDeployments.ts returns {outcome, job} with 200 for CANCELED and 202 for CANCEL_REQUESTED, where job is mapGitDeployment output. apps/plane/src/gitDeployRunner.e2e.test.ts cancels queued and running jobs and asserts both outcomes."
+    }
+  ]
+}

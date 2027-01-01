@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "watch-events",
+  "version": 1,
+  "owner": "events",
+  "operations": [
+    {
+      "id": "events.watch",
+      "method": "GET",
+      "path": "/api/v1/watch",
+      "source": "admin/watch.ts#registerWatch",
+      "input": [],
+      "owner": "events",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/watch.e2e.test.ts"],
+      "description": "Cursor-based long-poll watch over the append-only plane event log. Returns events after `since` readable by the principal plus the next cursor, and 410 OF_WATCH_CURSOR_EXPIRED with the current head cursor when the cursor predates retention. Team-scoped principals read only their own team's events."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "events.watch",
+      "method": "GET",
+      "path": "/api/v1/watch",
+      "io": "query",
+      "fields": ["kinds", "since", "wait"],
+      "owner": "events",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query validation in apps/plane/src/admin/watch.ts; apps/plane/src/planeEvents.test.ts covers kinds/wait parsing and the OpenAPI query schema, and apps/plane/src/watch.e2e.test.ts exercises since/wait/kinds against Postgres."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "events.watch",
+      "method": "GET",
+      "path": "/api/v1/watch",
+      "fields": [
+        "cursor",
+        "events[].createdAt",
+        "events[].kind",
+        "events[].payload",
+        "events[].resourceId",
+        "events[].resourceKind",
+        "events[].seq",
+        "events[].teamId"
+      ],
+      "owner": "events",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/planeEvents.ts; apps/plane/src/watch.e2e.test.ts asserts the real wire shape through the management API."
+    }
+  ]
+}

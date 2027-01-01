@@ -1,0 +1,109 @@
+# Test-only stack for the extension lifecycle e2e: real plane, console and
+# updater images built from source, a local Distribution registry, and the
+# internal extensions network installed extensions join. Not used by installs.
+name: openflare-extensions-e2e
+
+services:
+  postgres:
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: of
+      POSTGRES_PASSWORD: ext-e2e-postgres-password
+      POSTGRES_DB: of_plane
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U of -d of_plane']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  plane:
+    build: { context: ., dockerfile: apps/plane/Dockerfile }
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://of:ext-e2e-postgres-password@postgres:5432/of_plane
+      PLANE_ADMIN_TOKEN: ext-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: ext-e2e-signing-secret-0123456789
+      PLANE_SECRETS_KEY: ext-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: ext-e2e-console-password
+      PORT: '8787'
+    ports: ['127.0.0.1:18787:8787']
+    volumes:
+      - ${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}/plane_admin_token:/run/secrets/plane_admin_token:ro
+    networks: ['default', 'extensions']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  console:
+    build: { context: ., dockerfile: apps/console/Dockerfile }
+    depends_on:
+      plane:
+        condition: service_healthy
+    environment:
+      PLANE_URL: http://plane:8787
+      PLANE_ADMIN_TOKEN: ext-e2e-admin-token-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: ext-e2e-console-password
+      OPENFLARE_UPDATER_URL: http://updater:8790
+      OPENFLARE_UPDATER_TOKEN: ext-e2e-updater-token-0123456789abcdef
+      OPENFLARE_ENABLE_UPDATER: '1'
+      COMPOSE_PROFILES: update
+      PORT: '8788'
+    ports: ['127.0.0.1:18788:8788']
+    networks: ['default', 'backend', 'updatectl', 'extensions']
+
+  updater:
+    build: { context: ., dockerfile: apps/updater/Dockerfile }
+    depends_on:
+      plane:
+        condition: service_healthy
+    user: '0:0'
+    environment:
+      UPDATER_PORT: '8790'
+      OPENFLARE_UPDATER_TOKEN: ext-e2e-updater-token-0123456789abcdef
+      OPENFLARE_REPO_DIR: ${OPENFLARE_REPO_DIR:?set OPENFLARE_REPO_DIR}
+      OPENFLARE_STATE_DIR: /state
+      OPENFLARE_ENV_FILE: ${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}/.env
+      OPENFLARE_CONFIG_ROOT: ${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}
+      OPENFLARE_COMPOSE_FILE: .github/docker-compose.extensions.yml
+      OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS: '1'
+      COMPOSE_PROJECT_NAME: openflare-extensions-e2e
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:${OPENFLARE_REPO_DIR:?set OPENFLARE_REPO_DIR}:rw
+      - ${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}:${OPENFLARE_CONFIG_ROOT:?set OPENFLARE_CONFIG_ROOT}:rw
+      - updater-state:/state
+    ports: ['127.0.0.1:18790:8790']
+    networks: ['updatectl']
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  registry:
+    image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+    ports: ['127.0.0.1:5055:5000']
+    networks: ['default']
+
+volumes:
+  updater-state:
+
+networks:
+  backend:
+  updatectl:
+  extensions:
+    internal: true

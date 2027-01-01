@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "id": "resource-rename",
+  "version": 1,
+  "owner": "d1",
+  "operations": [
+    {
+      "id": "d1.database.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "source": "admin/services/d1.ts#registerD1Service",
+      "input": [],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/services.e2e.test.ts"],
+      "description": "Catalog-only rename sharing the create name validator (updateD1DatabaseInput, also imported by the OpenAPI registry). The database_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+    },
+    {
+      "id": "k2.stream.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "source": "admin/services/k2.ts#registerK2Service",
+      "input": [],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/k2Streams.e2e.test.ts"],
+      "description": "Catalog-only rename sharing the create name validator (updateK2StreamInput, also imported by the OpenAPI registry). The stream_id, bound Workers and stored data are unchanged; a name already used in the same team on the same cell is a 409, and a rename while a DROP purge is pending is a 409."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "d1.database.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "io": "body",
+      "fields": ["name"],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production updateD1DatabaseInput imported by the OpenAPI registry; derived parser replay plus src/services.e2e.test.ts rename requests."
+    },
+    {
+      "operation": "k2.stream.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "io": "body",
+      "fields": ["name"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production updateK2StreamInput imported by the OpenAPI registry; derived parser replay plus src/k2Streams.e2e.test.ts rename requests."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "d1.database.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}",
+      "fields": [
+        "database.cluster_id",
+        "database.created_at",
+        "database.database_id",
+        "database.name",
+        "database.team_id"
+      ],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "src/services.e2e.test.ts asserts the renamed row round-trips through GET with the same database_id."
+    },
+    {
+      "operation": "k2.stream.rename",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "fields": [
+        "stream.cluster_id",
+        "stream.created_at",
+        "stream.name",
+        "stream.stream_id",
+        "stream.team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "src/k2Streams.e2e.test.ts asserts the renamed row round-trips through GET with the same stream_id."
+    }
+  ]
+}

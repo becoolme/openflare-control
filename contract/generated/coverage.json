@@ -1,0 +1,14 @@
+[
+  {
+    "modelId": "queue.message.content-encoding",
+    "adapter": "queueMessageInput",
+    "verification": {
+      "ok": true,
+      "requiredPairs": 40,
+      "coveredPairs": 40,
+      "missingPairs": [],
+      "triplesMissing": [],
+      "caseCount": 18
+    }
+  }
+]

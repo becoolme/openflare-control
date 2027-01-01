@@ -1,0 +1,137 @@
+# cell-controller — desired pull/ack, envelope+assignment delivery,
+# render-inputs materialization, cron leadership (all-in-one docker).
+cell_id = "__CELL_ID__"
+# All-in-one: the plane-loopback socat sidecar shares of-host's netns,
+# so 127.0.0.1:8787 reaches the plane — render_inputs.rs fail-closed on
+# non-loopback http. Remote nodes render the plane's https URL here
+# instead (in-cluster http is neither loopback nor TLS).
+control_plane_url = "__CONTROL_PLANE_URL__"
+# True only for the in-cluster loopback forwarder; remote nodes speak
+# TLS to the plane and must render false.
+allow_insecure_http = __ALLOW_INSECURE_HTTP__
+render_inputs_dir = "/run/of/render-inputs"
+token_file = "/run/of/secrets/cell-token"
+health_listen = "127.0.0.1:9090"
+metrics_listen = "127.0.0.1:9495"
+poll_interval_secs = 10
+cron_holder = "of-cell-controller"
+fence_file = "/data/fence.json"
+cron_state_dir = "/data"
+replicas = 1
+egress_required = false
+trusted_keys = [
+  { keyId = "__KEY_ID__", publicKey = "__PUBKEY__" },
+]
+
+# The d1sql endpoint validator accepts only loopback or
+# `<svc>.<ns>.svc[.cluster.local]` — the compose alias on the of-sql
+# service gives it exactly that shape.
+[d1sql]
+endpoint = "http://of-sql.openflare.svc:8082"
+auth_secret_file = "/run/of/secrets/of-sql-auth-secret"
+timeout_secs = 5
+# Opt-in follower promote listener used by PROMOTE ops / auto-failover.
+promote_endpoint = "http://of-sql-follower.openflare.svc:8092"
+
+# Same RESP store as the provider's [kvrocks] (KV purge + data cell-ops).
+[storage_purge.kvrocks]
+urlEnv = "OF_KVROCKS_URL"
+timeoutMs = 5000
+connectTimeoutMs = 5000
+
+# R2 purge ops + capability — MUST mirror of-provider.toml [s3]
+# (endpoint/bucket/env names in lockstep or purge and data diverge).
+[storage_purge.s3]
+endpoint = "http://silo.openflare.svc:9000"
+region = "us-east-1"
+bucket = "__R2_BUCKET__"
+accessKeyEnv = "OF_R2_BINDING_ACCESS_KEY"
+secretKeyEnv = "OF_R2_BINDING_SECRET_KEY"
+multipartTtlMs = 604800000
+conditionalWrites = true
+
+# Vectorize index purge — MUST mirror of-provider.toml [vectorize].dir.
+# The control plane refuses index deletion unless the cell reports both
+# storagePurge and vectorizePurge; this section is what makes those bits
+# honest. Purge derives tenant/index paths from signed op identity only.
+[storage_purge.vectorize]
+dir = "/vectorize-data/store"
+
+
+# Workers Cache invalidation — the CACHE_PURGE fan-out executor. The
+# token is the SAME secret of-host reads (OF_CACHE_PURGE_TOKEN env in
+# BOTH containers of this pod): the host mounts POST
+# /internal/cache/purge on its loopback control listener only when it
+# is set, and the controller reports cachePurge=true only when it can
+# sign with the same value — one of-secrets key (cache-purge-token)
+# serves both sides, never a half-wired purge path. Absent key => the
+# host mounts no route and the controller wires no executor, so the
+# capability simply stays off. Requires a cell image carrying
+# openflare#170: ProdConfig is deny_unknown_fields, an older binary
+# refuses this section at load (config and image advance together).
+[cache_purge]
+tokenEnv = "OF_CACHE_PURGE_TOKEN"
+timeoutMs = 5000
+
+# Per-hostname traffic analytics collector. Drains of-host's loopback
+# POST /internal/traffic/collect (mounted only when
+# OF_TRAFFIC_ANALYTICS_TOKEN is set) and pushes merged host-minute
+# snapshots to the plane's /api/internal/clusters/<cell>/of/traffic.
+# Same token in BOTH containers of this pod — one of-secrets key
+# (traffic-analytics-token). Absent key => the host mounts no route and
+# the collector stays off. Run exactly one collector per cell.
+# Requires a cell image carrying openflare#384: ProdConfig is
+# deny_unknown_fields, an older binary refuses this section at load
+# (config and image advance together).
+[traffic_analytics]
+tokenEnv = "OF_TRAFFIC_ANALYTICS_TOKEN"
+intervalSecs = 30
+timeoutMs = 10000
+
+# Analytics Engine query store (AE_QUERY ops). MUST be the same store as
+# of-host [placement]: the fs root below is of-host's /data/objstore,
+# seen through the read-only /host-data mount of the same volume. With
+# an s3 [placement], use the same endpoint/region/bucket/prefix:
+#   [objstore]
+#   backend = "s3"
+#   [objstore.s3]
+#   endpoint = "<same as placement>"
+#   region = "<same as placement>"
+#   bucket = "<same as placement>"
+#   prefix = "<same as placement>"
+#   access_key_file = "/run/of/secrets/s3-access-key"
+#   secret_key_file = "/run/of/secrets/s3-secret-key"
+#   conditional_writes = true
+[objstore]
+backend = "fs"
+
+[objstore.fs]
+root = "/host-data/objstore"
+
+
+# Browser Run control-plane execution bridge. The runner worker stays
+# inside the target tenant; this executor only posts the validated op to
+# the same-pod tenant ingress with a strict Host header. Requires a cell
+# image carrying the BROWSER_RUN executor (older binaries refuse this
+# section because ProdConfig is deny_unknown_fields).
+[browser_run]
+ingressBase = "http://127.0.0.1:8080"
+timeoutMs = 30000
+maxResultBytes = 1048576
+
+[[pods]]
+id = "pod-0"
+dir = "/run/of/pod-delivery"
+readyz = "http://127.0.0.1:9091"
+
+# Provider binding-subrequest counters (of_worker_subrequests_total) are
+# exposed only on of-provider's own loopback metrics listener, never on the
+# of-host pod exposition. The meter shipper scrapes this extra source with
+# the same delta/commit-on-push discipline as pod counters and attributes
+# every series by its worker_id label; the control plane merges both batch
+# streams into one per-worker usage ledger. of-provider shares this netns
+# (network_mode service:of-host here, same pod in k8s), so the loopback
+# origin below is the only scrape target needed.
+[[meter_sources]]
+id = "provider-0"
+base = "http://127.0.0.1:9493"

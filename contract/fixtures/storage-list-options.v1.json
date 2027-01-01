@@ -1,0 +1,644 @@
+{
+  "schemaVersion": 1,
+  "id": "storage-list-options-v1",
+  "description": "Shared KV_LIST / R2_LIST management request examples. The production plane validator and the pinned Cell executors must both agree on every case: accepted requests return 202 and a DONE cell ack; rejected requests return 400 synchronously without enqueueing and a FAILED cell ack with the listed error.",
+  "scopes": {
+    "kv": {
+      "tenantId": "team_abc123",
+      "namespaceId": "ofkv_testns123"
+    },
+    "r2": {
+      "tenantId": "team_abc123",
+      "bucketId": "of-0123456789abcdef"
+    }
+  },
+  "kv": [
+    {
+      "id": "kv-no-options",
+      "payload": {},
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-prefix-empty",
+      "payload": {
+        "prefix": ""
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-prefix-512-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-prefix-513-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "kv-prefix-512-multibyte",
+      "payload": {
+        "prefix": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-prefix-513-multibyte",
+      "payload": {
+        "prefix": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "kv-prefix-514-multibyte",
+      "payload": {
+        "prefix": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "kv-cursor-empty",
+      "payload": {
+        "cursor": ""
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-cursor-512-ascii",
+      "payload": {
+        "cursor": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-cursor-513-ascii",
+      "payload": {
+        "cursor": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "kv-cursor-512-multibyte",
+      "payload": {
+        "cursor": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-cursor-513-multibyte",
+      "payload": {
+        "cursor": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "kv-cursor-514-multibyte",
+      "payload": {
+        "cursor": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "kv-limit-0",
+      "payload": {
+        "limit": 0
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "kv-limit-1",
+      "payload": {
+        "limit": 1
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-limit-1000",
+      "payload": {
+        "limit": 1000
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "kv-limit-1001",
+      "payload": {
+        "limit": 1001
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "KV_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "kv-limit-fraction",
+      "payload": {
+        "limit": 1.5
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "kv-limit-string",
+      "payload": {
+        "limit": "100"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "kv-limit-negative",
+      "payload": {
+        "limit": -1
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "kv-limit-u16-overflow",
+      "payload": {
+        "limit": 70000
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "kv-combined-maximum",
+      "payload": {
+        "prefix": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "cursor": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "limit": 1000
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    }
+  ],
+  "r2": [
+    {
+      "id": "r2-no-options",
+      "payload": {},
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-empty",
+      "payload": {
+        "prefix": ""
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-512-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-513-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-1024-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-1025-ascii",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "r2-prefix-1024-multibyte",
+      "payload": {
+        "prefix": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-prefix-1025-multibyte",
+      "payload": {
+        "prefix": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "r2-prefix-1026-multibyte",
+      "payload": {
+        "prefix": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "r2-prefix-nul",
+      "payload": {
+        "prefix": "a\u0000b"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "r2-prefix-nul-at-1024-bytes",
+      "payload": {
+        "prefix": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u0000"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_KEY_TOO_LARGE"
+      }
+    },
+    {
+      "id": "r2-cursor-empty",
+      "payload": {
+        "cursor": ""
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-cursor-1024-ascii",
+      "payload": {
+        "cursor": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-cursor-1025-ascii",
+      "payload": {
+        "cursor": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "r2-cursor-1024-multibyte",
+      "payload": {
+        "cursor": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-cursor-1025-multibyte",
+      "payload": {
+        "cursor": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "r2-cursor-1026-multibyte",
+      "payload": {
+        "cursor": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "r2-cursor-nul",
+      "payload": {
+        "cursor": "a\u0000b"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "r2-cursor-nul-at-1024-bytes",
+      "payload": {
+        "cursor": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u0000"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_CURSOR_INVALID"
+      }
+    },
+    {
+      "id": "r2-delimiter-slash",
+      "payload": {
+        "delimiter": "/"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-delimiter-empty",
+      "payload": {
+        "delimiter": ""
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-delimiter-16-ascii",
+      "payload": {
+        "delimiter": "aaaaaaaaaaaaaaaa"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-delimiter-17-ascii",
+      "payload": {
+        "delimiter": "aaaaaaaaaaaaaaaaa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-delimiter-16-multibyte",
+      "payload": {
+        "delimiter": "éééééééé"
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-delimiter-17-multibyte",
+      "payload": {
+        "delimiter": "ééééééééa"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-delimiter-18-multibyte",
+      "payload": {
+        "delimiter": "ééééééééé"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-delimiter-nul",
+      "payload": {
+        "delimiter": "a\u0000b"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-delimiter-nul-at-16-bytes",
+      "payload": {
+        "delimiter": "aaaaaaaaaaaaaaa\u0000"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-limit-0",
+      "payload": {
+        "limit": 0
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-limit-1",
+      "payload": {
+        "limit": 1
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-limit-1000",
+      "payload": {
+        "limit": 1000
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    },
+    {
+      "id": "r2-limit-1001",
+      "payload": {
+        "limit": 1001
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "R2_INVALID_OPTIONS"
+      }
+    },
+    {
+      "id": "r2-limit-fraction",
+      "payload": {
+        "limit": 1.5
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "r2-limit-string",
+      "payload": {
+        "limit": "100"
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "r2-limit-negative",
+      "payload": {
+        "limit": -1
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "r2-limit-u16-overflow",
+      "payload": {
+        "limit": 70000
+      },
+      "management": "reject",
+      "cell": {
+        "status": "FAILED",
+        "error": "malformed payload"
+      }
+    },
+    {
+      "id": "r2-combined-maximum",
+      "payload": {
+        "prefix": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "cursor": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "delimiter": "éééééééé",
+        "limit": 1000
+      },
+      "management": "accept",
+      "cell": {
+        "status": "DONE"
+      }
+    }
+  ]
+}

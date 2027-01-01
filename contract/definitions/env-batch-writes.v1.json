@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "env-batch-writes",
+  "version": 1,
+  "owner": "vars",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "io": "body",
+      "fields": ["entries[].key", "entries[].value"],
+      "owner": "vars",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema workerEnvBatchInput in apps/plane/src/admin/config.ts (shared key/value rules and duplicate rejection over the shared workerEnvValue) is used by the handler in the same file and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/api.e2e.test.ts writes a three-entry var batch through the real HTTP route, proves the publication count advances by exactly one and that a conflicting entry rejects the whole batch (409, nothing stored); apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate, empty, oversized and NUL rejection."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "io": "body",
+      "fields": ["entries[].key", "entries[].value"],
+      "owner": "secrets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema workerEnvBatchInput in apps/plane/src/admin/config.ts is used by the secret batch handler in the same file (values encrypted with the plane secrets cipher, never returned) and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/api.e2e.test.ts writes a two-entry secret batch through the real HTTP route and proves the publication count advances by exactly one; apps/plane/src/typedOperationSchemas.unit.test.ts pins the shared batch validation."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "io": "body",
+      "fields": ["entries[].key", "entries[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema containerEnvBatchInput in apps/plane/src/admin/standaloneContainers.ts (built on the shared envName/envValue schemas from apps/plane/src/containerSpec.ts) is used by the handler in the same file and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/standaloneContainers.e2e.test.ts writes a two-entry var batch through the real HTTP route and proves exactly one new deployment is created; apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate rejection."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "io": "body",
+      "fields": ["entries[].asFile", "entries[].key", "entries[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema containerSecretBatchInput in apps/plane/src/admin/standaloneContainers.ts is used by the handler in the same file (per-entry platform-managed rejection and file-mount flag, values encrypted and never returned) and imported by the OpenAPI registry in apps/plane/src/openapi/registry.ts. apps/plane/src/standaloneContainers.e2e.test.ts writes a two-entry secret batch including an asFile entry through the real HTTP route and proves exactly one new deployment is created; apps/plane/src/typedOperationSchemas.unit.test.ts pins duplicate rejection and the optional file-mount field."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "fields": ["keys[]", "revision"],
+      "owner": "vars",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/api.e2e.test.ts reads back the written keys and values through GET .../vars and checks the returned keys plus the single publication revision advance."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "fields": ["keys[]", "revision"],
+      "owner": "secrets",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/api.e2e.test.ts checks the returned keys carry no values and the publication count advances by exactly one for the batch."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "fields": ["keys[]", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts reads the batch-written vars back through GET .../vars and checks the returned keys and the single new deployment."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "fields": ["keys[]", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts reads the secret names back through GET .../secrets (values never returned) and checks the returned keys and the single new deployment."
+    }
+  ]
+}

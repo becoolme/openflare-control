@@ -1,0 +1,321 @@
+<script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
+import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useResourceListFilter } from '~/composables/useResourceListFilter'
+interface HyperdriveRow {
+  hyperdrive_id: string
+  team_id: string
+  cluster_id: string
+  name: string
+  origin: string
+  caching: boolean
+  credentialConfigured?: boolean
+}
+
+definePageMeta({
+  nav: 'Hyperdrive',
+  crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'hyperdrive' }],
+})
+const { t } = useI18n()
+const { activeCell, resolving: cellResolving } = useCellSelection()
+const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const action = useAction()
+onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
+
+const { data, pending, error, refresh } = useLazyAsyncData(
+  () => `hyperdrive:${activeCell.value}`,
+  () =>
+    activeCell.value
+      ? consoleApi<{ hyperdrives: HyperdriveRow[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive`)
+      : Promise.resolve(null),
+  { watch: [activeCell] }
+)
+const items = computed(() => data.value?.hyperdrives ?? [])
+
+const hyperdrivePath = (h: HyperdriveRow) => `/hyperdrive/${encodeURIComponent(h.name)}?id=${encodeURIComponent(h.hyperdrive_id)}`
+
+const query = useResourceListFilter('hyperdrive', activeCell)
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return items.value
+  return items.value.filter((it) => String(it.name).toLowerCase().includes(q) || String(it.hyperdrive_id).toLowerCase().includes(q))
+})
+
+const createOpen = ref(false)
+const createName = ref('')
+const createOrigin = ref('')
+const createUser = ref('')
+const createPassword = ref('')
+const createError = ref<unknown>(null)
+const createDirty = computed(
+  () =>
+    createOpen.value &&
+    (createName.value !== '' ||
+      createOrigin.value !== '' ||
+      createUser.value !== '' ||
+      createPassword.value !== '')
+)
+useDirtyGuard(createDirty)
+// Live feedback while typing: connection parameters the runtime applies
+// (?sslmode=…) stay on the origin, but ones it does not understand are a
+// certain plane rejection — surface that before the round trip.
+const paramIssues = computed(() => {
+  const raw = createOrigin.value.trim()
+  const encoding = userinfoEncodingProblem(raw, t)
+  if (encoding) return [encoding]
+  return (parseHyperdriveOrigin(raw)?.paramIssueDetails ?? []).map((issue) =>
+    hyperdriveParamIssueText(issue, t)
+  )
+})
+const showCreatePassword = ref(false)
+/** Move credentials embedded in the connection string into the separate
+ *  (masked) fields as soon as a URL is pasted or the field is left, so the
+ *  password does not sit in a plain-text input. */
+function splitOriginCredentials() {
+  const raw = createOrigin.value.trim()
+  if (!raw || userinfoEncodingProblem(raw)) return
+  const parsed = parseHyperdriveOrigin(raw)
+  if (!parsed || (!parsed.user && !parsed.password)) return
+  createOrigin.value = parsed.origin
+  if (!createUser.value.trim() && parsed.user) createUser.value = parsed.user
+  if (!createPassword.value && parsed.password) createPassword.value = parsed.password
+}
+/** Take the pasted text straight from the clipboard event so credentials
+ *  are split out before the URL ever renders in the plain-text input. */
+function onOriginPaste(e: ClipboardEvent) {
+  const text = e.clipboardData?.getData('text')?.trim()
+  if (!text || !/^postgres(ql)?:\/\//i.test(text)) return
+  e.preventDefault()
+  createOrigin.value = text
+  splitOriginCredentials()
+}
+async function submitCreate() {
+  createError.value = null
+  const name = createName.value.trim()
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
+    createError.value = t('hyperdrive.error.nameInvalid')
+    return
+  }
+  // A connection URI may embed credentials (postgres://user:pass@host/db) —
+  // they are split out here because the plane stores them write-only and never
+  // in the origin. Fields already filled win over the URI.
+  const encoding = userinfoEncodingProblem(createOrigin.value.trim(), t)
+  if (encoding) {
+    createError.value = encoding
+    return
+  }
+  const parsed = parseHyperdriveOrigin(createOrigin.value.trim())
+  if (!parsed) {
+    createError.value = t('hyperdrive.error.originInvalid')
+    return
+  }
+  if (parsed.paramIssues.length > 0) {
+    createError.value = t('hyperdrive.error.connectionParameters', {
+      issues: parsed.paramIssueDetails.map((issue) => hyperdriveParamIssueText(issue, t)).join('; '),
+    })
+    return
+  }
+  if (parsed.user || parsed.password) {
+    createOrigin.value = parsed.origin
+    if (!createUser.value.trim() && parsed.user) createUser.value = parsed.user
+    if (!createPassword.value && parsed.password) createPassword.value = parsed.password
+  }
+  const user = createUser.value.trim()
+  const password = createPassword.value
+  if (!user || !password) {
+    createError.value = t('hyperdrive.error.credentialsRequired')
+    return
+  }
+  let created = false
+  await action.run(async () => {
+    await apiCreateHyperdrive(activeCell.value, activeTeam.value, name, parsed.origin, { user, password })
+    created = true
+  }, { success: t('hyperdrive.created') })
+  if (created) {
+    createOpen.value = false
+    createName.value = ''
+    createOrigin.value = ''
+    createUser.value = ''
+    createPassword.value = ''
+    await refresh()
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('hyperdrive.error.createFailed')
+}
+
+const rowMenu = reactive<{ open: boolean; x: number; y: number; item: HyperdriveRow | null }>({ open: false, x: 0, y: 0, item: null })
+function openRowMenu(event: MouseEvent, it: HyperdriveRow) {
+  event.preventDefault()
+  event.stopPropagation()
+  rowMenu.x = Math.min(event.clientX, window.innerWidth - 200)
+  rowMenu.y = Math.min(event.clientY, window.innerHeight - 150)
+  rowMenu.item = it
+  rowMenu.open = true
+}
+const connectionOpen = ref(false)
+watch(activeCell, () => { connectionOpen.value = false; confirmDelete.value = false; rowMenu.open = false })
+async function onConnectionSaved() {
+  connectionOpen.value = false
+  await refresh()
+}
+const rowActions = computed(() => [{ key: 'open', label: t('hyperdrive.open'), icon: 'chev' }, { key: 'connection', label: t('hyperdrive.editConnection'), icon: 'key' }, { key: 'delete', label: t('common.delete'), icon: 'trash', danger: true }])
+const router = useRouter()
+const confirmDelete = ref(false)
+/** Workers whose versions bind the config being deleted — the plane refuses
+ *  the delete (409) while any exist, so the dialog lists them instead. */
+interface HyperdriveDeleteWorker {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames?: string[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
+async function loadDeleteBound(it: HyperdriveRow) {
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
+  try {
+    const data = await consoleApi<{ workers: HyperdriveDeleteWorker[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/workers`
+    )
+    if (rowMenu.item !== it || cell !== activeCell.value) return
+    deleteReferences.value = data.workers.map((worker) => ({
+      key: worker.workerId,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: [
+        worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+        ...(worker.bindingNames ?? []).map((name) => `env.${name}`),
+      ].join(' · '),
+    }))
+  } catch (e) {
+    if (rowMenu.item === it && cell === activeCell.value)
+      deleteReferencesError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+function pickRowAction(key: string) {
+  const it = rowMenu.item
+  rowMenu.open = false
+  if (!it) return
+  if (key === 'open') void router.push(hyperdrivePath(it))
+  if (key === 'connection') connectionOpen.value = true
+  if (key === 'delete') {
+    confirmDelete.value = true
+    void loadDeleteBound(it)
+  }
+}
+async function submitDelete() {
+  const it = rowMenu.item
+  if (!it) return
+  let deleted = false
+  await action.run(async () => {
+    await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
+    deleted = true
+  }, { success: t('hyperdrive.deleted') })
+  if (deleted) {
+    confirmDelete.value = false
+    await refresh()
+  }
+}
+</script>
+
+<template><div class="wrap pg-hyperdrive-list" style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('hyperdrive.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('hyperdrive.subtitle') }}</p>
+      </div>
+      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('hyperdrive.createConfig') }}</UiButton>
+    </div>
+
+    <section class="card" style="padding: 0">
+      <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
+        <div class="inp" style="width: 280px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+          <UiIcon name="search" />
+          <input v-model="query" type="search" :placeholder="t('hyperdrive.filterPlaceholder')" :aria-label="t('common.filter')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+        </div>
+        <div style="flex: 1"></div>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('hyperdrive.ofCount', { from: filtered.length, total: items.length }) }}</span>
+      </div>
+      <table class="tbl">
+        <thead><tr><th>{{ t('hyperdrive.table.config') }}</th><th>{{ t('hyperdrive.table.origin') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.table.credentials') }}</th><th>{{ t('hyperdrive.table.cache') }}</th><th></th></tr></thead>
+        <tbody>
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="6" />
+          <UiListState v-else-if="error" state="error" :colspan="6" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="6" :message="t('hyperdrive.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="6" @clear="query = ''" />
+          <UiLinkRow v-for="h in (error ? [] : filtered)" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
+            <td><div class="nm"><NuxtLink :to="hyperdrivePath(h)">{{ h.name }}</NuxtLink></div><div class="sm">{{ h.hyperdrive_id }}</div></td>
+            <td class="mono sm" :title="elideSslRootCert(h.origin)" style="overflow-wrap: anywhere; max-width: 360px">{{ elideSslRootCert(h.origin) }}</td>
+            <td><span class="wk">{{ h.team_id }}</span></td>
+            <td><UiBadge :tone="h.credentialConfigured ? 'ok' : 'warn'">{{ h.credentialConfigured ? t('hyperdrive.credential.configured') : t('hyperdrive.credential.missing') }}</UiBadge></td>
+            <td><UiBadge tone="neu" :title="t('hyperdrive.cacheTitle')">{{ h.caching ? t('hyperdrive.cacheOn') : t('hyperdrive.cacheOff') }}</UiBadge></td>
+            <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: h.name })" @click.stop="openRowMenu($event, h)" /></td>
+          </UiLinkRow>
+        </tbody>
+      </table>
+    </section>
+
+    <UiDialog :open="createOpen" width="420px" @close="createOpen = false">
+      <template #title>{{ t('hyperdrive.createConfig') }}</template>
+      <form class="dlg-body" @submit.prevent="submitCreate">
+            <UiField :label="t('common.name')"><input v-model="createName" class="inp" :placeholder="t('hyperdrive.namePlaceholder')" autofocus /></UiField>
+            <UiField :label="t('hyperdrive.connectionString')">
+              <input v-model="createOrigin" class="inp mono" placeholder="postgres://user:pass@host:5432/dbname?sslmode=require" autocomplete="off" spellcheck="false" @paste="onOriginPaste" @blur="splitOriginCredentials" />
+              <template #hint>
+                <span class="hd-hint-line">{{ t('hyperdrive.credentialsHint') }}</span>
+                <span v-for="issue in paramIssues" :key="issue" class="hd-hint-line warn">{{ t('hyperdrive.paramProblem', { issue }) }}</span>
+              </template>
+            </UiField>
+            <div class="dlg-row">
+              <UiField :label="t('hyperdrive.username')"><input v-model="createUser" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" autocomplete="off" maxlength="128" /></UiField>
+              <UiField :label="t('hyperdrive.password')">
+                <div class="hd-secret">
+                  <input v-model="createPassword" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" :type="showCreatePassword ? 'text' : 'password'" maxlength="1024" autocomplete="new-password" />
+                  <UiButton variant="secondary" type="button" :aria-label="showCreatePassword ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="showCreatePassword = !showCreatePassword">{{ showCreatePassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
+                </div>
+              </UiField>
+            </div>
+            <UiErrorInline v-if="createError" :error="createError" />
+            <div class="dlg-acts">
+              <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
+            </div>
+          </form>
+    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.name ?? ''"
+      :title="t('hyperdrive.deleteTitle', { name: rowMenu.item?.name ?? '' })"
+      :body="t('hyperdrive.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-title="t('confirmDelete.workerReferences')"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
+    <HyperdriveConnectionDialog v-if="connectionOpen && rowMenu.item" :cell="activeCell" :hyperdrive="rowMenu.item" @close="connectionOpen = false" @saved="onConnectionSaved" />
+    <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
+  </div></template>
+
+<style scoped>
+.hd-hint-line {
+  display: block;
+}
+.hd-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hd-secret > .inp {
+  flex: 1;
+  min-width: 0;
+}
+</style>

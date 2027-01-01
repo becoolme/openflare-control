@@ -1,0 +1,30 @@
+name: Release openflare-control
+
+# Manual, main-only release publication dispatcher. The publish logic
+# lives in the reusable workflow referenced by full commit SHA below, so
+# a later default-branch change cannot silently alter the publisher
+# executed by future dispatches. Move that pin only in a deliberate,
+# reviewed update. The publish workflow keeps its own main/ref/actor
+# guards as defense in depth. See
+# .github/workflows/release-publish-npm.yml and
+# docs/security/release-authorization.md. Tag pushes do not publish to
+# npm.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    uses: becoolme/openflare-control/.github/workflows/release-publish-npm.yml@710374e23e714f173685ea7e30764c1f8ccb0178
+    permissions:
+      contents: read
+      id-token: write
+    # Pass only NPM_TOKEN, by name: the publish job in the reusable
+    # workflow receives the `release-publish` environment secret of that
+    # name. Never `secrets: inherit`, which would hand every repository
+    # secret to the called workflow.
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

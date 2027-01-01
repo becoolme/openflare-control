@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "r2-public-domains",
+  "version": 1,
+  "owner": "r2",
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+      "fields": [
+        "hostname",
+        "status",
+        "kind",
+        "verification.name",
+        "verification.value",
+        "verification.expiresAt"
+      ],
+      "owner": "r2",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "evidence": "apps/plane/src/r2PublicDomains.e2e.test.ts drives the authenticated route against Postgres: a reserved platform label is refused before any domain row or claim exists, an operator-supplied name is attached PENDING/CUSTOM with the `_openflare.<host>` TXT challenge, and the automatic bucket hostname stays VERIFIED/MANAGED without a challenge"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
+      "fields": ["hostname", "status", "revision"],
+      "owner": "r2",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "evidence": "apps/plane/src/r2PublicDomains.e2e.test.ts rejects a missing or wrong TXT record with 409 while the claim stays PENDING and out of the signed snapshot, then promotes the claim to VERIFIED with the matching record and publishes the route; a hostname owned by another tenant is refused with OF_HOSTNAME_TAKEN and leaves no domain row behind"
+    }
+  ]
+}

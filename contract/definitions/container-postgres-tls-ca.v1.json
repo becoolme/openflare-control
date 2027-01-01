@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "container-postgres-tls-ca",
+  "version": 1,
+  "owner": "containers",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/postgres-tls-ca",
+      "fields": ["fileName", "pem"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerPostgresTlsCa response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts downloads the platform CA for a PostgreSQL template container, matches it against the stored plane_postgres_tls_ca row and the issued server chain, and asserts a 404 for a non-PostgreSQL template container."
+    }
+  ]
+}

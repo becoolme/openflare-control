@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-hyperdrive",
+  "version": 1,
+  "owner": "hyperdrive",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding",
+      "fields": ["binding.resourceId", "binding.type", "credentialConfigured", "credentialNote"],
+      "owner": "hyperdrive",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/hyperdrive.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers",
+      "fields": [
+        "workers[].active",
+        "workers[].bindingNames[]",
+        "workers[].name",
+        "workers[].teamId",
+        "workers[].workerId"
+      ],
+      "owner": "hyperdrive",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/hyperdrive.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ]
+}

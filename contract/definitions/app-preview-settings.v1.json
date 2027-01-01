@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "id": "app-preview-settings",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "io": "body",
+      "fields": [
+        "accessMode",
+        "approvalLabel",
+        "enabled",
+        "environment[].name",
+        "environment[].secret",
+        "environment[].value",
+        "ephemeralVolumeSizeGb",
+        "idleStopAfterSeconds",
+        "instancePreset",
+        "portName",
+        "ttlSeconds",
+        "volumeMode"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema appPreviewSettingsInput in apps/plane/src/admin/gitPreviews.ts, imported by both the handler and the OpenAPI registry; apps/plane/src/appPreviews.e2e.test.ts exercises the round-trip, explicit bounds, unknown-key rejection and secret write-only behavior through the real HTTP route."
+    },
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "io": "body",
+      "fields": ["quotas.appPreviewsMax"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts; apps/plane/src/appPreviews.e2e.test.ts creates a team, reads the default app preview quota, patches it and verifies the mapped value."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "fields": [
+        "settings.accessMode",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.environment[].secret",
+        "settings.environment[].value",
+        "settings.ephemeralVolumeSizeGb",
+        "settings.idleStopAfterSeconds",
+        "settings.instancePreset",
+        "settings.portName",
+        "settings.previewDomain",
+        "settings.ttlSeconds",
+        "settings.volumeMode"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema AppPreviewSettings in apps/plane/src/openapi/registry.ts; apps/plane/src/appPreviews.e2e.test.ts reads defaults and saved values through the route and proves sealed variables are never returned."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "fields": [
+        "settings.accessMode",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.environment[].secret",
+        "settings.environment[].value",
+        "settings.ephemeralVolumeSizeGb",
+        "settings.idleStopAfterSeconds",
+        "settings.instancePreset",
+        "settings.portName",
+        "settings.previewDomain",
+        "settings.ttlSeconds",
+        "settings.volumeMode",
+        "tornDown"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema AppPreviewSettings in apps/plane/src/openapi/registry.ts; apps/plane/src/appPreviews.e2e.test.ts updates every field, proves secret values stay write-only and checks the torn-down count."
+    },
+    {
+      "operation": "GET /api/v1/teams",
+      "method": "GET",
+      "path": "/api/v1/teams",
+      "fields": ["teams[].quotas.appPreviewsMax"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": ["team.quotas.appPreviewsMax"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+    },
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": ["team.quotas.appPreviewsMax"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+    },
+    {
+      "operation": "POST /api/v1/teams",
+      "method": "POST",
+      "path": "/api/v1/teams",
+      "fields": ["team.quotas.appPreviewsMax"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+    }
+  ]
+}

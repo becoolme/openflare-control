@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-k2",
+  "version": 1,
+  "owner": "k2",
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+      "fields": ["deleted"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams",
+      "fields": [
+        "streams[].cluster_id",
+        "streams[].created_at",
+        "streams[].name",
+        "streams[].stream_id",
+        "streams[].team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}",
+      "fields": [
+        "stream.cluster_id",
+        "stream.created_at",
+        "stream.name",
+        "stream.stream_id",
+        "stream.team_id"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+      "fields": [
+        "binding.permissionRead",
+        "binding.permissionWrite",
+        "binding.resourceId",
+        "binding.type"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "fields": ["config.name", "config.retentionSeconds"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "fields": [
+        "subscriptions[].createdMs",
+        "subscriptions[].id",
+        "subscriptions[].name",
+        "subscriptions[].startAt"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}",
+      "fields": [
+        "subscription.createdMs",
+        "subscription.id",
+        "subscription.name",
+        "subscription.startAt"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "fields": [
+        "subscription.createdMs",
+        "subscription.id",
+        "subscription.name",
+        "subscription.startAt"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "fields": ["acked", "batchId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "fields": ["leasedUntilMs"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "fields": ["batchId", "released"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "fields": [
+        "batchId",
+        "leasedUntilMs",
+        "records[].content",
+        "records[].headers.*",
+        "records[].seq",
+        "records[].timestampMs"
+      ],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "fields": ["config.name", "config.retentionSeconds"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/k2/streams",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/k2/streams",
+      "io": "query",
+      "fields": ["teamId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query handling in apps/plane/src/admin/services/k2.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly these query parameters. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions",
+      "io": "body",
+      "fields": ["name", "startAt"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/ack",
+      "io": "body",
+      "fields": ["workerId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/extend",
+      "io": "body",
+      "fields": ["workerId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/batches/{batchId}/nack",
+      "io": "body",
+      "fields": ["workerId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/subscriptions/{subscriptionId}/consume",
+      "io": "body",
+      "fields": ["maxRecords", "workerId"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/k2/streams/{streamId}/config",
+      "io": "body",
+      "fields": ["retentionSeconds"],
+      "owner": "k2",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/services/k2.ts registers subscription and consume routes that enqueue K2_OP cell ops (payload {op,args}) and translate cell results (hex record content to base64 on consume); the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/admin/services/k2.test.ts pins the translation and error-status mapping; apps/plane/src/k2Streams.e2e.test.ts drives subscribe/consume/extend over HTTP with simulated cell completions and asserts payloads, translation, typed-error mapping, and the k2:read scope boundary."
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "providerId": "openflare.dev",
+  "providerName": "OpenFlare",
+  "serviceId": "custom-domain",
+  "serviceName": "Custom domain",
+  "version": 1,
+  "description": "Point a custom hostname at an OpenFlare Worker: prove domain ownership with a TXT record and route traffic with a CNAME.",
+  "variableDescription": "verificationToken is the ownership-proof value shown by the application. cnameTarget is the managed Worker hostname that terminates TLS.",
+  "syncPubKeyDomain": "domainconnect.openflare.dev",
+  "syncBlock": false,
+  "hostRequired": true,
+  "warnPhishing": true,
+  "records": [
+    {
+      "type": "TXT",
+      "groupId": "verification",
+      "host": "_openflare",
+      "data": "%verificationToken%",
+      "ttl": 600
+    },
+    {
+      "type": "CNAME",
+      "groupId": "routing",
+      "host": "@",
+      "pointsTo": "%cnameTarget%",
+      "ttl": 600
+    }
+  ]
+}

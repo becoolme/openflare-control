@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-labels",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/workers/{workerId}/labels",
+      "method": "PATCH",
+      "path": "/api/v1/workers/{workerId}/labels",
+      "io": "body",
+      "fields": ["remove[]", "set.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema workerLabelsPatchInput in apps/plane/src/admin/workerLifecycleRoutes.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLabels.test.ts pins key/value validation and apps/plane/src/workerLabels.e2e.test.ts exercises set/remove idempotency, invalid keys and values, the 32-label limit, the reserved openflare.app/ prefix and scope enforcement through the real HTTP route."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "io": "query",
+      "fields": ["label[]"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "workerListQuery in apps/plane/src/admin/workerLifecycleRoutes.ts extends the repeatable label filter schema from apps/plane/src/workerLabels.ts; apps/plane/src/workerLabels.e2e.test.ts filters the list by one and two labels and rejects an invalid filter key."
+    },
+    {
+      "operation": "GET /api/v1/identity/workers",
+      "method": "GET",
+      "path": "/api/v1/identity/workers",
+      "io": "query",
+      "fields": ["label[]"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "workerLabelFilterQuery in apps/plane/src/workerLabels.ts is shared by the identity/workers handler in apps/plane/src/admin/members.ts and the OpenAPI contract; apps/plane/src/workerLabels.e2e.test.ts reads the member identity list filtered by label and asserts the labels map on the returned Worker."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "PATCH /api/v1/workers/{workerId}/labels",
+      "method": "PATCH",
+      "path": "/api/v1/workers/{workerId}/labels",
+      "fields": [
+        "labels.*",
+        "worker.activeVersionId",
+        "worker.clusterId",
+        "worker.compatibilityDate",
+        "worker.deployedAt",
+        "worker.entrypoint",
+        "worker.environmentName",
+        "worker.labels.*",
+        "worker.name",
+        "worker.pendingTemplate.attemptId",
+        "worker.pendingTemplate.deploy.body.attemptId",
+        "worker.pendingTemplate.deploy.method",
+        "worker.pendingTemplate.deploy.path",
+        "worker.pendingTemplate.name",
+        "worker.projectName",
+        "worker.runtime",
+        "worker.status",
+        "worker.statusReason",
+        "worker.teamId",
+        "worker.trafficSplit[].percentage",
+        "worker.trafficSplit[].versionId",
+        "worker.workerId"
+      ],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The label route in apps/plane/src/admin/workerLifecycleRoutes.ts returns the updated Worker through the shared mapWorker projection plus the flat labels map; apps/plane/src/workerLabels.e2e.test.ts asserts both response shapes, before/after audit details and the 400 messages."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": ["worker.labels.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts maps the stored labels object; apps/plane/src/workerLabels.e2e.test.ts reads labels back from the Worker detail before and after a cell move."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": ["workers[].labels.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The Worker list in apps/plane/src/admin/workerLifecycleRoutes.ts maps every row through mapWorker; apps/plane/src/workerLabels.e2e.test.ts asserts labels on filtered list rows and after a cell move."
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": ["worker.labels.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The settings patch response projects the mutated row through mapWorker in apps/plane/src/admin/context.ts; labels stay untouched by settings patches."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/workers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": ["worker.labels.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The create response projects the new row through mapWorker in apps/plane/src/admin/context.ts; the database default supplies an empty labels object, asserted by apps/plane/src/workerLabels.e2e.test.ts."
+    },
+    {
+      "operation": "GET /api/v1/identity/workers",
+      "method": "GET",
+      "path": "/api/v1/identity/workers",
+      "fields": ["workers[].labels.*"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The identity/workers query in apps/plane/src/admin/members.ts returns each Worker's stored labels through parseWorkerLabels; apps/plane/src/workerLabels.e2e.test.ts asserts the labels map in the member identity response."
+    }
+  ]
+}

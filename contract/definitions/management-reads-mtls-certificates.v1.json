@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "management-reads-mtls-certificates",
+  "version": 1,
+  "owner": "mtls-certificates",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/teams/{teamId}/mtls-certificates",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates",
+      "fields": [
+        "certificates[].certificateId",
+        "certificates[].chainCertificates",
+        "certificates[].createdAt",
+        "certificates[].fingerprint",
+        "certificates[].issuer",
+        "certificates[].name",
+        "certificates[].notAfter",
+        "certificates[].notBefore",
+        "certificates[].revision",
+        "certificates[].serialNumber",
+        "certificates[].status",
+        "certificates[].subject",
+        "certificates[].updatedAt"
+      ],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/mtlsCertificates.ts; the contract schema in apps/plane/src/openapi/contracts/platform.ts models exactly this wire shape. apps/plane/src/mtlsCertificates.e2e.test.ts exercises the list against real PostgreSQL and asserts that neither certificate PEM nor private-key material appears in API output."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+      "fields": [
+        "certificateId",
+        "chainCertificates",
+        "createdAt",
+        "fingerprint",
+        "issuer",
+        "name",
+        "notAfter",
+        "notBefore",
+        "revision",
+        "serialNumber",
+        "status",
+        "subject",
+        "updatedAt"
+      ],
+      "owner": "mtls-certificates",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production response mapping in apps/plane/src/admin/mtlsCertificates.ts; the contract schema in apps/plane/src/openapi/contracts/platform.ts models exactly this wire shape. apps/plane/src/mtlsCertificates.e2e.test.ts exercises the detail read against real PostgreSQL and asserts that neither certificate PEM nor private-key material appears in API output."
+    }
+  ]
+}

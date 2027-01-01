@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "container-move",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+      "fields": ["environment", "project"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema moveContainerInput in apps/plane/src/admin/containerMove.ts validates project and environment with the projectName/environmentName rules. apps/plane/src/containerMove.e2e.test.ts covers the move round-trip across projects and environments, the missing-environment 404, the name-collision 409, the service-binding and multi-service-stack refusals, the audit detail and the desired-state network identity switch.",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+      "fields": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].showUnverifiedConnection",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.rollbackRetention",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major",
+        "container.template.unverifiedConnectionPort",
+        "container.template.passwordEnv",
+        "container.updatedAt",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered Container response schema in apps/plane/src/openapi/registry.ts, returned with the mutation revision like the other container mutations. apps/plane/src/containerMove.e2e.test.ts asserts the moved container projectName, environmentName and environmentId plus the revision in the move response, and reads the placement back through the source and target environment graphs."
+    }
+  ]
+}

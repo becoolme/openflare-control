@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "container-build-environment",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "io": "body",
+      "fields": ["variables[].name", "variables[].secret", "variables[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema containerBuildEnvironmentInput in apps/plane/src/admin/containerBuildEnvironment.ts wraps the shared buildEnvironmentDraft from apps/plane/src/gitBuildEnvironment.ts and is imported by both the handler and the OpenAPI registry. apps/plane/src/containerBuildEnvironment.e2e.test.ts exercises the round-trip, secret value preservation when omitted, revision checks and deletion through the real HTTP route."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "io": "body",
+      "fields": ["source.buildArgs.*"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema containerUploadBuildSourceInput in apps/plane/src/admin/standaloneContainers.ts; enqueueContainerBuild rejects a build argument whose name collides with a sealed build-secret name with 400 OF_BUILD_ARG_SECRET_COLLISION before superseding or inserting any build, pinned by apps/plane/src/containerBuildEnvironment.e2e.test.ts."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "fields": ["revision", "variables[].name", "variables[].secret", "variables[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema ContainerBuildEnvironment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerBuildEnvironment.e2e.test.ts reads the environment back and proves secret values never appear while names and non-secret values do. Runner claim decryption and log/jobs/audit redaction are pinned by the same file against apps/plane/src/imageBuilds.e2e.test.ts."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "fields": ["revision", "variables[].name", "variables[].secret", "variables[].value"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema ContainerBuildEnvironment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerBuildEnvironment.e2e.test.ts sets variables through the real route, verifies the sealed column decrypts to the submitted set, and checks the ETag revision rotation."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
+      "fields": [
+        "deleted",
+        "name",
+        "revision",
+        "variables[].name",
+        "variables[].secret",
+        "variables[].value"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerBuildEnvironment.e2e.test.ts deletes one variable through the real route, proves the remaining secret is preserved without leaking its value, and checks the missing-variable 404."
+    }
+  ]
+}

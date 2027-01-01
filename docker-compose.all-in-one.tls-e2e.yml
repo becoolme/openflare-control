@@ -1,0 +1,211 @@
+# Hermetic TLS-edge CI override. Layer after docker-compose.all-in-one.dev.yml:
+#
+#   docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:docker-compose.all-in-one.tls-e2e.yml
+#
+# This file is intentionally test-only. It replaces neither the installer nor
+# production Cloudflare DNS-01 configuration; it wires Traefik's lego exec
+# provider to pebble-challtestsrv so CI can prove real ACME issuance without
+# public DNS or a public IP. The fixed high addresses default inside the compose
+# file's already-pinned test subnet (172.31.42.0/24); the OF_*_IP overrides move
+# together with OF_NET_SUBNET only for parallel local harness validation.
+
+services:
+  plane:
+    environment:
+      # CI proves the plane-side TLS verification lifecycle end to end. The
+      # probe resolves customer hosts through the lane's CoreDNS fixture (not
+      # Docker's embedded resolver, which knows nothing about them) and trusts the
+      # ephemeral Pebble issuance root the driver exports and restarts the
+      # plane for. The fast interval keeps the lane quick; production keeps
+      # the conservative defaults.
+      PLANE_TLS_PROBE_INTERVAL_MS: '5000'
+      PLANE_TLS_PROBE_TIMEOUT_MS: '5000'
+      # Customer-domain resolution is part of the verification chain under
+      # test, so both ownership TXT lookups (the container resolver below)
+      # and the active TLS probe use the lane's authoritative CoreDNS fixture
+      # rather than Docker's embedded resolver or the ACME challenge server.
+      PLANE_TLS_PROBE_DNS_SERVERS: '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
+      # Hermetic lane only: customer hosts resolve to the edge on this
+      # compose network's private subnet, which the probe's default
+      # globally-routable guard would refuse. The opt-out widens it to
+      # private-network addresses; loopback, link-local and metadata
+      # addresses stay blocked, and production never sets this.
+      PLANE_TLS_PROBE_ALLOW_PRIVATE_ADDRESSES: '1'
+      PLANE_TLS_PROBE_CA_FILE: /plane-tls-ca/ca.pem
+    # Docker's embedded resolver still terminates compose service names and
+    # uses this fixture as upstream for customer zones. The fixture forwards
+    # other non-authoritative names to its own container's embedded resolver,
+    # so even direct fixture clients keep compose service discovery.
+    dns:
+      - '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
+    volumes:
+      # Not read-only: the e2e driver installs the ephemeral Pebble issuance
+      # root here through `compose exec` after Pebble boots (the root does not
+      # exist earlier), then restarts the plane to pick it up. Test-only.
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/plane-tls-ca
+        target: /plane-tls-ca
+        bind:
+          create_host_path: true
+    depends_on:
+      pebble-challtestsrv:
+        condition: service_started
+      custom-domain-dns:
+        condition: service_started
+
+  tls-materializer:
+    environment:
+      # CI convergence must observe route creation/removal promptly; production
+      # keeps the deliberately conservative default poll interval.
+      POLL_INTERVAL_MS: '1000'
+
+  # Raw forwarding-header oracle for the DNS-only trust regression. It must
+  # sit directly behind Traefik: the production tenant path intentionally
+  # strips and rewrites x-forwarded-* in of-host, so a worker echo cannot
+  # distinguish edge behavior from runtime normalization. The plane image is
+  # reused only as an already-built node runtime; no production service or
+  # credential is attached to this fixture.
+  forwarded-header-echo:
+    profiles: ['tls']
+    image: openflare-plane:local
+    pull_policy: never
+    restart: unless-stopped
+    entrypoint: ['node', '/fixtures/forwarded-header-echo.mjs']
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/forwarded-header-echo.mjs
+        target: /fixtures/forwarded-header-echo.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+    # The plane image's own HEALTHCHECK probes :8787/healthz, which this
+    # fixture never serves; override it so readiness reflects the echo port.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8799/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    networks: ['default']
+
+  traefik:
+    environment:
+      # The static fixture renders dnsChallenge.provider=exec for this lane.
+      # lego invokes the mounted helper as:
+      #   helper present|cleanup <challenge-fqdn> <txt-value>
+      EXEC_PATH: /acme-dns/pebble-challtestsrv-dns-helper.sh
+      EXEC_POLLING_INTERVAL: '1'
+      EXEC_PROPAGATION_TIMEOUT: '10'
+      EXEC_SEQUENCE_INTERVAL: '1'
+      CHALLTESTSRV_API: http://pebble-challtestsrv:8055
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/pebble-challtestsrv-dns-helper.sh
+        target: /acme-dns/pebble-challtestsrv-dns-helper.sh
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      forwarded-header-echo:
+        condition: service_healthy
+      pebble:
+        condition: service_started
+      pebble-challtestsrv:
+        condition: service_started
+
+  # Authoritative DNS fixture for customer zones in the custom-domain proof.
+  # Unlike pebble-challtestsrv — whose wildcard default exists only so Pebble's
+  # HTTP-01 validator can reach the edge — this server answers the exact TXT
+  # and CNAME records the verifier writes. It also terminates the worker-base
+  # CNAME chain at the edge address and forwards non-authoritative names to
+  # the embedded Docker resolver visible inside its own container, letting the
+  # plane use it as the real customer-zone resolver rather than an
+  # application-test shortcut.
+  custom-domain-dns:
+    profiles: ['tls']
+    image: ${COREDNS_IMAGE:-coredns/coredns:1.12.2@sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d}
+    restart: unless-stopped
+    # No healthcheck, deliberately: same distroless-image constraint as the
+    # base worker-dns service. A wedged fixture surfaces honestly as failed
+    # DNS verification/probe assertions rather than as a false healthy signal.
+    command: ['-conf', '/Corefile']
+    volumes:
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/custom-domain-dns/Corefile
+        target: /Corefile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/custom-domain-dns
+        target: /zones
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      # Loopback-only diagnostic/client endpoint used by the verifier to prove
+      # the same DNS chain the plane observes inside the compose network.
+      - '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/udp'
+      - '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/tcp'
+    networks:
+      default:
+        ipv4_address: ${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}
+
+  pebble:
+    profiles: ['tls']
+    image: ${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef}
+    restart: unless-stopped
+    command:
+      - '-config'
+      - '/test/pebble-config.json'
+      - '-strict'
+      - '-dnsserver'
+      - '${OF_CHALLTESTSRV_IP:-172.31.42.251}:8053'
+    environment:
+      # CI needs deterministic speed, not Pebble's randomized anti-client
+      # behaviors. Validation itself remains enabled and real.
+      PEBBLE_VA_NOSLEEP: '1'
+      PEBBLE_WFE_NONCEREJECT: '0'
+      PEBBLE_AUTHZREUSE: '0'
+    volumes:
+      - type: bind
+        source: ./scripts/test/tls-edge/pebble-config.json
+        target: /test/pebble-config.json
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      # Loopback-only test management endpoint. The driver downloads the
+      # ephemeral issuance root from /roots/0 to verify edge certificates.
+      - '127.0.0.1:15000:15000'
+    networks:
+      default:
+        ipv4_address: ${OF_PEBBLE_IP:-172.31.42.252}
+
+  pebble-challtestsrv:
+    profiles: ['tls']
+    image: ${PEBBLE_CHALLTESTSRV_IMAGE:-ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c}
+    restart: unless-stopped
+    command:
+      - '-defaultIPv6'
+      - ''
+      # HTTP-01 validation resolves customer hosts to the edge container.
+      # DNS-01 needs no A record, but this default also keeps any incidental
+      # validation lookup inside the hermetic network.
+      - '-defaultIPv4'
+      - '${OF_TRAEFIK_IP:-172.31.42.250}'
+      # Pebble's VA queries :8053; the plane's TLS probe resolver (like every
+      # stub resolver) is fixed to :53. Bind both inside the container —
+      # test-only, harmless, and confined to the hermetic network.
+      - '-dnsserver'
+      - ':8053,:53'
+    ports:
+      # Loopback-only management API, useful for diagnostics and history.
+      - '127.0.0.1:8055:8055'
+    networks:
+      default:
+        ipv4_address: ${OF_CHALLTESTSRV_IP:-172.31.42.251}

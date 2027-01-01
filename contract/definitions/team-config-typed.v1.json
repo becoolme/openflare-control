@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "id": "team-config-typed",
+  "version": 1,
+  "owner": "teams",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "io": "body",
+      "fields": ["hostname", "portName"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema domainEntry in apps/plane/src/containerSpec.ts is shared by the handler and OpenAPI registry; apps/plane/src/standaloneContainers.e2e.test.ts exercises attachment, TXT verification, preemption, rate limits and removal of container custom domains."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "io": "body",
+      "fields": ["config"],
+      "owner": "flagship",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putFlagshipAppInput in apps/plane/src/admin/flagship.ts is shared by the handler and OpenAPI registry; apps/plane/src/flagship.e2e.test.ts and apps/plane/src/services.e2e.test.ts exercise storing, validating and deleting flagship application configuration."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "io": "body",
+      "fields": ["value"],
+      "owner": "secrets-store",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putSecretsStoreSecretInput in apps/plane/src/admin/secretsStore.ts is shared by the handler and OpenAPI registry; apps/plane/src/services.e2e.test.ts stores, binds, propagates and deletes secrets-store values without exposing plaintext."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+      "fields": ["deleted", "revision"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema domainEntry in apps/plane/src/containerSpec.ts is shared by the handler and OpenAPI registry; apps/plane/src/standaloneContainers.e2e.test.ts exercises attachment, TXT verification, preemption, rate limits and removal of container custom domains."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "fields": ["deleted"],
+      "owner": "flagship",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putFlagshipAppInput in apps/plane/src/admin/flagship.ts is shared by the handler and OpenAPI registry; apps/plane/src/flagship.e2e.test.ts and apps/plane/src/services.e2e.test.ts exercise storing, validating and deleting flagship application configuration."
+    },
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "fields": ["deleted"],
+      "owner": "secrets-store",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putSecretsStoreSecretInput in apps/plane/src/admin/secretsStore.ts is shared by the handler and OpenAPI registry; apps/plane/src/services.e2e.test.ts stores, binds, propagates and deletes secrets-store values without exposing plaintext."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "fields": [
+        "hostname",
+        "portName",
+        "preemption",
+        "revision",
+        "status",
+        "verification.expiresAt",
+        "verification.name",
+        "verification.value"
+      ],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema domainEntry in apps/plane/src/containerSpec.ts is shared by the handler and OpenAPI registry; apps/plane/src/standaloneContainers.e2e.test.ts exercises attachment, TXT verification, preemption, rate limits and removal of container custom domains."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+      "fields": ["hostname", "revision", "status"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema domainEntry in apps/plane/src/containerSpec.ts is shared by the handler and OpenAPI registry; apps/plane/src/standaloneContainers.e2e.test.ts exercises attachment, TXT verification, preemption, rate limits and removal of container custom domains."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+      "fields": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].certExpiresAt",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].preemption",
+        "container.hostnames[].status",
+        "container.hostnames[].tlsActionRequired",
+        "container.hostnames[].tlsCheckedAt",
+        "container.hostnames[].tlsError",
+        "container.hostnames[].tlsErrorKind",
+        "container.hostnames[].tlsNextRetryAt",
+        "container.hostnames[].tlsStale",
+        "container.hostnames[].tlsStatus",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].showUnverifiedConnection",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.rollbackRetention",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major",
+        "container.template.passwordEnv",
+        "container.template.unverifiedConnectionPort",
+        "container.updatedAt",
+        "deployment.active",
+        "deployment.buildId",
+        "deployment.cause",
+        "deployment.createdAt",
+        "deployment.createdBy",
+        "deployment.deploymentId",
+        "deployment.envKeys[]",
+        "deployment.error.code",
+        "deployment.error.message",
+        "deployment.freezeState",
+        "deployment.imageDigest",
+        "deployment.preDeployBackups[].backupId",
+        "deployment.preDeployBackups[].bytes",
+        "deployment.preDeployBackups[].sha256",
+        "deployment.preDeployBackups[].status",
+        "deployment.preDeployBackups[].volumeId",
+        "deployment.source",
+        "deployment.sourceCommit",
+        "deployment.sourceRef",
+        "deployment.status",
+        "deployment.tlsAudit.checkedAt",
+        "deployment.tlsAudit.error",
+        "deployment.tlsAudit.hostnames[].actionRequired",
+        "deployment.tlsAudit.hostnames[].certExpiresAt",
+        "deployment.tlsAudit.hostnames[].error",
+        "deployment.tlsAudit.hostnames[].errorKind",
+        "deployment.tlsAudit.hostnames[].hostname",
+        "deployment.tlsAudit.hostnames[].status",
+        "deployment.tlsAudit.status",
+        "deployment.tlsAudit.version",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/admin/standaloneContainers.ts re-reads the container and maps the restart deployment after the mutation; apps/plane/src/standaloneContainers.e2e.test.ts restarts containers and asserts the replacement deployment and authorization behavior."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "fields": ["appId"],
+      "owner": "flagship",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putFlagshipAppInput in apps/plane/src/admin/flagship.ts is shared by the handler and OpenAPI registry; apps/plane/src/flagship.e2e.test.ts and apps/plane/src/services.e2e.test.ts exercise storing, validating and deleting flagship application configuration."
+    },
+    {
+      "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "fields": ["etag", "secretName", "storeId"],
+      "owner": "secrets-store",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema putSecretsStoreSecretInput in apps/plane/src/admin/secretsStore.ts is shared by the handler and OpenAPI registry; apps/plane/src/services.e2e.test.ts stores, binds, propagates and deletes secrets-store values without exposing plaintext."
+    }
+  ]
+}

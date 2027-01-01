@@ -1,0 +1,1 @@
+<main>ok sveltekit</main>
