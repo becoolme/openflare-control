@@ -207,12 +207,7 @@ async function save() {
 
 <template>
   <section v-if="admin" class="card pnl runtime-settings" data-runtime-settings>
-    <header class="pnl-h">
-      <div class="pnl-hd">
-        <h2 class="pnl-t">{{ t('runtimeSettings.title') }}</h2>
-        <p class="pnl-sub">{{ t('runtimeSettings.subtitle') }}</p>
-      </div>
-    </header>
+    <UiPanelHeader :title="t('runtimeSettings.title')" :subtitle="t('runtimeSettings.subtitle')" />
     <UiTabList
       v-if="groups.length"
       :model-value="active"

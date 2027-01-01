@@ -16,14 +16,14 @@ const { t } = useI18n()
   >
     <div class="dlg-body">
       <p class="muted" style="font-size: 13px; margin: 0">{{ t('dirtyGuard.discardChanges') }}</p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" @click="answerDirtyDiscard(false)">{{
           t('common.cancel')
         }}</UiButton>
         <UiButton variant="danger" @click="answerDirtyDiscard(true)">{{
           t('common.discard')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

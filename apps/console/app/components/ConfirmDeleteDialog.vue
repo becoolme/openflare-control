@@ -172,14 +172,14 @@ function submit() {
         />
       </UiField>
       <p v-if="error && errorCurrent" class="confirm-delete-error" role="alert">{{ error }}</p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" type="button" :disabled="pending" @click="close">{{
           t('common.cancel')
         }}</UiButton>
         <UiButton variant="danger" type="submit" :disabled="!canConfirm" :loading="pending">{{
           buttonLabel
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </form>
   </UiDialog>
 </template>

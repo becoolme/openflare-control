@@ -172,17 +172,13 @@ watch(
 
 <template>
   <section class="card pnl r2-tokens" data-r2-tokens>
-    <header class="pnl-h">
-      <div>
-        <h2 class="pnl-t">{{ t('r2.tokens.title') }}</h2>
-        <p class="pnl-sub">{{ t('r2.tokens.subtitle', { team }) }}</p>
-      </div>
-      <div class="pnl-acts">
+    <UiPanelHeader :title="t('r2.tokens.title')" :subtitle="t('r2.tokens.subtitle', { team })">
+      <template #actions>
         <UiButton size="sm" :disabled="!team || !!issued" data-token-create @click="openCreate">
           <UiIcon name="plus" />{{ t('r2.tokens.create') }}
         </UiButton>
-      </div>
-    </header>
+      </template>
+    </UiPanelHeader>
     <OneTimeSecret
       v-if="issued"
       :title="t('r2.tokens.copyNow')"
@@ -313,7 +309,7 @@ watch(
           />
         </UiField>
         <UiErrorInline v-if="formError" :error="formError" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -324,7 +320,7 @@ watch(
           <UiButton variant="primary" type="submit" :loading="createAction.pending.value">{{
             t('r2.tokens.create')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -345,7 +341,7 @@ watch(
           v-if="revokeAction.error.value"
           :error="revokeAction.errorDetail.value ?? revokeAction.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="revokeAction.pending.value"
@@ -359,7 +355,7 @@ watch(
             @click="revoke"
             >{{ t('apiKeys.revoke') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>

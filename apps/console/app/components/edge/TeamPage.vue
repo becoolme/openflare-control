@@ -13,12 +13,7 @@ onMounted(() => {
 </script>
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 20px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.security') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-        {{ title }}
-      </h1>
-    </div>
+    <UiPageHeader :eyebrow="t('nav.group.security')" :title="title" />
     <EdgeSecurity v-if="activeTeam" :key="activeTeam" :team="activeTeam" :section="section" />
     <UiSkeletonPage v-else-if="resolving" :tiles="0" :cards="2" />
     <template v-else-if="error">

@@ -261,20 +261,18 @@ async function submitDelete() {
 
 <template><div class="wrap pg-workflows-list" style="display: flex; flex-direction: column; gap: 20px">
 
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Workflows') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          <I18nText keypath="workflows.subtitle">
-            <template #manifest
-              ><span class="mono" style="color: var(--t2)">[[workflows]]</span></template
-            >
-          </I18nText>
-        </p>
-      </div>
-      <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />{{ t('workflows.create') }}</UiButton>
-    </div>
+    <UiPageHeader :eyebrow="t('nav.group.compute')" :title="t('nav.Workflows')">
+      <template #subtitle>
+        <I18nText keypath="workflows.subtitle">
+          <template #manifest
+            ><span class="mono" style="color: var(--t2)">[[workflows]]</span></template
+          >
+        </I18nText>
+      </template>
+      <template #actions>
+        <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />{{ t('workflows.create') }}</UiButton>
+      </template>
+    </UiPageHeader>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('nav.Workflows')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ workflows.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>

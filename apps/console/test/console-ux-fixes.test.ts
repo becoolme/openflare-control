@@ -63,6 +63,7 @@ const read = {
   doClassPage: src('app/pages/durable-objects/[class].vue'),
   doCss: src('app/assets/css/pages/durable-objects.css'),
   cronPage: src('app/pages/workers/[name]/cron.vue'),
+  formControlsCss: src('app/assets/css/form-controls.css'),
 }
 
 async function setDetailsOpen(wrapper: ReturnType<typeof mount>, open: boolean) {
@@ -126,11 +127,13 @@ describe('responsive layouts stack on narrow viewports', () => {
     )
     expect(read.r2ObjectsPage).toContain('class="r2o-scroll"')
     expect(read.r2ObjectsPage).toMatch(/\.r2o-scroll \{\s*overflow-x: auto;/)
-    expect(read.r2ObjectsPage).toMatch(/\.r2o-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    // Page header actions live in UiPageHeader, whose .pg-head-acts wraps.
+    expect(read.formControlsCss).toMatch(/\.pg-head-acts \{[^}]*flex-wrap: wrap;/)
+    expect(read.r2ObjectsPage).toContain('<template #actions>')
     expect(read.queueDetailPage).toMatch(
       /\.q-metrics \{\s*display: grid;\s*grid-template-columns: repeat\(auto-fit, minmax\(160px, 1fr\)\);/
     )
-    expect(read.queueDetailPage).toMatch(/\.q-acts \{\s*display: flex;\s*flex-wrap: wrap;/)
+    expect(read.queueDetailPage).toContain('<template #actions>')
     expect(read.tailPage).toContain('flex-wrap:wrap')
     expect(read.tailPage).toContain('max-height:680px;overflow:auto')
   })

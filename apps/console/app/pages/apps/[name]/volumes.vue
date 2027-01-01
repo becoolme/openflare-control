@@ -424,12 +424,12 @@ async function submitRestoreElsewhere() {
           />
         </UiField>
         <p v-if="restoreError" role="alert" style="margin: 0; color: var(--err); font-size: 12.5px">{{ restoreError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRestoreElsewhere">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="danger" type="submit" data-restore-submit :disabled="!canSubmitRestore || action.pending.value" :loading="action.pending.value">
             {{ action.pending.value ? t('appVolumes.lostRestore.starting') : t('appVolumes.lostRestore.submit') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </section>

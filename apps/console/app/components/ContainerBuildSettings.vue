@@ -229,14 +229,14 @@ function edited() {
     >
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('buildEnv.reloadDiscard') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="pending" @click="confirmReloadOpen = false">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" :disabled="pending" @click="confirmReload">{{
             t('runtimeSettings.reload')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>

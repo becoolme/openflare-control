@@ -708,6 +708,7 @@ watch(activeCell, () => {
 
 <template><div class="wrap pg-d1">
     <div v-if="loadError" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout error-state title, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.loadFailedTitle') }}</h1>
       <div style="margin: 0 0 12px">
         <UiErrorState :error="loadError" :retry="resolveDb" />
@@ -715,6 +716,7 @@ watch(activeCell, () => {
       <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px; margin-left: 10px">{{ t('d1db.backToD1') }}</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout error-state title, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="d1db.notFoundBody">
@@ -724,15 +726,19 @@ watch(activeCell, () => {
       <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">{{ t('d1db.backToD1') }}</NuxtLink>
     </div>
     <template v-else>
-    <div>
-      <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />{{ t('d1db.eyebrow') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ dbName }}</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
-        <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ db?.database_id }}</span>
-        <UiIconButton icon="copy" :label="t('d1db.copyId')" @click="copyId" />
-        <span v-if="db">{{ t('d1db.team') }} <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
-      </p>
-    </div>
+    <UiPageHeader>
+      <template #eyebrow>
+        <span style="display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="d1" />{{ t('d1db.eyebrow') }}</span>
+      </template>
+      <template #title><span class="mono">{{ dbName }}</span></template>
+      <template #subtitle>
+        <span style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+          <span class="mono" style="min-width: 0; overflow-wrap: anywhere">{{ db?.database_id }}</span>
+          <UiIconButton icon="copy" :label="t('d1db.copyId')" @click="copyId" />
+          <span v-if="db">{{ t('d1db.team') }} <span class="mono" style="color: var(--t2)">{{ db.team_id }}</span></span>
+        </span>
+      </template>
+    </UiPageHeader>
 
     <UiTabs><UiTab v-for="t in TABS" :key="t.key" :to="tabTo(t.key)" :active="tab === t.key" :aria-current="tab === t.key ? 'page' : undefined">{{ t.label }}</UiTab></UiTabs>
 
@@ -819,7 +825,7 @@ watch(activeCell, () => {
     <!-- ============ tables ============ -->
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
-        <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">{{ t('d1db.tab.tables') }}</span><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></div>
+        <UiCardHeader :title="t('d1db.tab.tables')" style="margin-bottom: 8px"><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></UiCardHeader>
         <UiErrorInline v-if="schemaError" :error="schemaError" :retry="loadSchema" :title="t('d1db.schemaLoadFailed')" />
         <UiSkeleton v-else-if="!tablesLoaded && tables.length === 0" :lines="4" :label="t('d1db.loadingSchema')" />
         <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ t('d1db.noUserTables') }}</div>
@@ -996,7 +1002,7 @@ watch(activeCell, () => {
             </UiButton>
           </div>
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="running || destructiveBookmarkBusy" @click="closeDestructiveConfirm">{{
             t('common.cancel')
           }}</UiButton>
@@ -1007,7 +1013,7 @@ watch(activeCell, () => {
             @click="confirmDestructiveRun"
             >{{ running ? t('d1db.running') : t('d1db.destructive.confirm') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1019,9 +1025,9 @@ watch(activeCell, () => {
       </div>
       <div class="dlg-body">
         <pre class="dlg-pre mono" style="max-height: 56vh">{{ viewerText }}</pre>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="viewerOpen = false">{{ t('common.close') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1048,10 +1054,10 @@ watch(activeCell, () => {
         </div>
         <pre v-if="createSql" class="dlg-pre mono" style="color: var(--t2)">{{ createSql }}</pre>
         <UiErrorInline v-if="createError" :error="createError" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="creating" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="!createSql || creating || !!createPending" @click="submitCreate">{{ t('d1db.createTable') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
     </template>

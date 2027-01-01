@@ -304,7 +304,7 @@ const gitInlineError = computed(
     <GitBuildSettings @saved="git.refresh" v-if="worker && activeCell && git.binding.value" :key="'build:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :expand="route.hash === '#git-build'" />
     <GitPreviews v-if="worker && activeCell && git.binding.value" :key="'previews:' + activeCell + worker.workerId" :cell="activeCell" :team="worker.teamId" :worker="worker.name" />
     <section v-if="detail?.activeCompatibility" class="card pnl" :aria-label="t('workerSettings.compatibility')">
-      <div class="pnl-h"><h2 class="pnl-t">{{ t('workerSettings.compatibility') }}</h2></div>
+      <UiPanelHeader tag="div" :title="t('workerSettings.compatibility')" />
       <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
         <div class="kv-line"><span class="muted">{{ t('overview.compatibilityDate') }}</span><span class="mono">{{ detail.activeCompatibility.date }}</span></div>
         <div class="kv-line"><span class="muted">{{ t('workerSettings.flags') }}</span><span class="mono">{{ detail.activeCompatibility.flags.join(', ') || t('workerSettings.none') }}</span></div>

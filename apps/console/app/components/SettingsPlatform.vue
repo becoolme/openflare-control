@@ -629,13 +629,7 @@ onBeforeUnmount(() => {
     </UiBanner>
 
     <section class="card pu" data-platform-update>
-      <div class="ch-h">
-        <div style="min-width: 0">
-          <span class="t">{{ t('settings.platformUpdate') }}</span>
-          <span class="muted" style="font-size: 12.5px">{{
-            t('settings.platformUpdateHint')
-          }}</span>
-        </div>
+      <UiCardHeader :title="t('settings.platformUpdate')" :hint="t('settings.platformUpdateHint')">
         <UiButton
           variant="secondary"
           size="sm"
@@ -647,7 +641,7 @@ onBeforeUnmount(() => {
             checking ? t('common.checking') : t('settings.checkUpdates')
           }}
         </UiButton>
-      </div>
+      </UiCardHeader>
 
       <!-- One state at a time: what is happening now, and the one action it needs. -->
       <UiSkeleton v-if="statusLoading" :lines="3" />
@@ -890,10 +884,7 @@ onBeforeUnmount(() => {
     <InstallationAbout />
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
-      <div class="ch-h">
-        <span class="t">{{ t('settings.edgeProxy') }}</span>
-        <span class="muted" style="font-size: 12.5px">{{ t('settings.edgeProxyHint') }}</span>
-      </div>
+      <UiCardHeader :title="t('settings.edgeProxy')" :hint="t('settings.edgeProxyHint')" />
 
       <UiSkeleton v-if="statusLoading" :lines="3" />
       <div
@@ -984,10 +975,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
-      <div class="ch-h">
-        <span class="t">{{ t('settings.scaleToZero') }}</span>
-        <span class="muted" style="font-size: 12.5px">{{ t('settings.scaleToZeroHint') }}</span>
-      </div>
+      <UiCardHeader :title="t('settings.scaleToZero')" :hint="t('settings.scaleToZeroHint')" />
 
       <UiSkeleton v-if="statusLoading" :lines="3" />
       <div
@@ -1160,7 +1148,7 @@ onBeforeUnmount(() => {
             <input v-model="confirmText" :placeholder="latestVersion ?? ''" autofocus />
           </UiField>
           <p v-if="upgradeError" role="alert" class="settings-switch-error">{{ upgradeError }}</p>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton
               variant="secondary"
               type="button"
@@ -1175,7 +1163,7 @@ onBeforeUnmount(() => {
             >
               {{ starting ? t('settings.starting') : t('settings.startUpgrade') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -1218,7 +1206,7 @@ onBeforeUnmount(() => {
           <p v-if="channelSwitchError" role="alert" class="settings-switch-error">{{
             channelSwitchError
           }}</p>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton
               variant="secondary"
               type="button"
@@ -1233,7 +1221,7 @@ onBeforeUnmount(() => {
             >
               {{ channelSwitching ? t('settings.switching') : t('settings.switchChannel') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -1286,7 +1274,7 @@ onBeforeUnmount(() => {
           <p v-if="scaleSwitchError" role="alert" class="settings-switch-error">{{
             scaleSwitchError
           }}</p>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton
               variant="secondary"
               type="button"
@@ -1307,7 +1295,7 @@ onBeforeUnmount(() => {
                     : t('settings.disableScaleToZero')
               }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -1369,7 +1357,7 @@ onBeforeUnmount(() => {
           <p v-if="edgeSwitchError" role="alert" class="settings-switch-error">{{
             edgeSwitchError
           }}</p>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton
               variant="secondary"
               type="button"
@@ -1384,7 +1372,7 @@ onBeforeUnmount(() => {
             >
               {{ edgeSwitching ? t('settings.starting') : t('settings.switchEdgeMode') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
     </Teleport>

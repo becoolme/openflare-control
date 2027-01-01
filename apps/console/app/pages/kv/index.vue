@@ -90,14 +90,15 @@ async function submitDelete() {
 </script>
 
 <template><div class="wrap pg-kv-list" style="display: flex; flex-direction: column; gap: 20px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('kv.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('kv.subtitle') }}</p>
-      </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('kv.create') }}</UiButton>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('nav.group.storage')"
+      :title="t('kv.title')"
+      :subtitle="t('kv.subtitle')"
+    >
+      <template #actions>
+        <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('kv.create') }}</UiButton>
+      </template>
+    </UiPageHeader>
 
     <section class="card" style="padding: 0">
       <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1)">
@@ -129,10 +130,10 @@ async function submitDelete() {
       <form class="dlg-body" @submit.prevent="submitCreate">
             <UiField :label="t('kv.titleLabel')"><input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></UiField>
             <UiErrorInline v-if="createError" :error="createError" />
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
     </UiDialog>
     <ConfirmDeleteDialog

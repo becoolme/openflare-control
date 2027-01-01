@@ -69,20 +69,21 @@ function errorRate(w: UsageWorker): string {
 
 <template><div class="wrap pg-usage" style="display: flex; flex-direction: column; gap: 20px">
 
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
-      <div style="min-width: 280px; flex: 1">
-        <div class="gl" style="margin-bottom: 6px">{{ t('usagePage.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('usagePage.title') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('usagePage.cell', { cell: activeCell }) }}</p>
+    <UiPageHeader
+      :eyebrow="t('usagePage.eyebrow')"
+      :title="t('usagePage.title')"
+      :subtitle="t('usagePage.cell', { cell: activeCell })"
+    >
+      <template #below>
         <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">{{ t('usagePage.description') }}</p>
-      </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
+      </template>
+      <template #actions>
         <UiSegmented :aria-label="t('usagePage.period')">
           <UiSegment v-for="w in windows" :key="w.ms" :pressed="windowMs === w.ms" @click="windowMs = w.ms">{{ w.label }}</UiSegment>
         </UiSegmented>
         <UiButton variant="secondary" size="sm" @click="refresh()">{{ t('common.refresh') }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
       <UiMetricCard :label="t('usagePage.requests')"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>

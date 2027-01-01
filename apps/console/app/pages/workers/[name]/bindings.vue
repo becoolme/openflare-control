@@ -161,11 +161,8 @@ const permissions = (b: BindingInfo) =>
   <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
-      <div class="ch-h bindings-head">
-        <div class="bindings-title">
-          <span class="t">{{ t('worker.tab.bindings') }}</span>
-          <span v-if="bindingVersion" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.onShownVersion', { count: bindings.length }) }}</span>
-        </div>
+      <UiCardHeader class="bindings-head" :title="t('worker.tab.bindings')">
+        <template v-if="bindingVersion" #hint>{{ t('worker.bindings.onShownVersion', { count: bindings.length }) }}</template>
         <div class="bindings-actions">
           <WorkerVersionContext
             :version-id="bindingVersion?.versionId ?? null"
@@ -175,7 +172,7 @@ const permissions = (b: BindingInfo) =>
           />
           <UiButton variant="secondary" size="sm" :to="editBindingsTo">{{ t('worker.bindings.edit') }}</UiButton>
         </div>
-      </div>
+      </UiCardHeader>
       <div v-if="lookupsFailed && bindings.length" role="alert" style="color: var(--err); font-size: 12.5px; margin-bottom: 8px">{{ t('worker.bindings.lookupsFailed') }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryLookups">{{ t('common.retry') }}</UiButton></div>
       <div v-if="bindings.length === 0" class="muted bindings-empty">
         <span>{{ bindingVersion ? t('worker.bindings.empty') : t('worker.bindings.emptyNoVersion') }}</span>
@@ -211,16 +208,12 @@ const permissions = (b: BindingInfo) =>
 .bindings-head {
   flex-wrap: wrap;
 }
-.bindings-title,
 .bindings-actions,
 .bindings-empty {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-}
-.bindings-title {
-  min-width: 0;
 }
 .bindings-actions {
   justify-content: flex-end;

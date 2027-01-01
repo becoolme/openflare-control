@@ -1119,7 +1119,8 @@ describe('standalone container settings', () => {
     await flushPromises()
 
     expect(image.attributes('aria-invalid')).toBe('true')
-    const errorId = image.attributes('aria-describedby')
+    // UiField lists the error first, then the hint.
+    const errorId = image.attributes('aria-describedby')?.split(' ')[0]
     expect(errorId).toBeTruthy()
     expect(w.find(`[id="${errorId}"]`).text()).toContain('Image is required')
     expect(focused[0]).toBe(image.element)

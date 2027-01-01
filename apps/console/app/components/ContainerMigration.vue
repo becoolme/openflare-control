@@ -1050,7 +1050,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
           style="color: var(--err); font-size: 12.5px; margin: 0"
           >{{ rollbackError }}</p
         >
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -1070,7 +1070,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
                 : t('containerMigration.rollback.submit')
             }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -1136,7 +1136,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
           style="color: var(--err); font-size: 12.5px; margin: 0"
           >{{ cutoverError }}</p
         >
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -1157,7 +1157,7 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
                 : t('containerMigration.confirmCutover')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </div>

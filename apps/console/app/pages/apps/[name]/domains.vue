@@ -354,7 +354,7 @@ async function remove() {
       <template #title>{{ t('appDomains.removeTitle', { hostname: removing ?? '' }) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('appDomains.removeBody') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRemove">{{
             t('common.cancel')
           }}</UiButton>
@@ -364,7 +364,7 @@ async function remove() {
             @click="remove"
             >{{ t('worker.hostnames.remove') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

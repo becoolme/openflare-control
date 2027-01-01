@@ -114,10 +114,7 @@ async function save(activate: boolean) {
 </script>
 <template>
   <section class="card pnl" :aria-label="t('workerJson.title')">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('workerJson.title') }}</h3
-      ><span class="pnl-sub">{{ t('workerJson.subtitle') }}</span></header
-    >
+    <UiPanelHeader level="h3" :title="t('workerJson.title')" :subtitle="t('workerJson.subtitle')" />
     <template v-if="version">
       <JsonVariableEditor
         :key="resetCount"
@@ -169,14 +166,14 @@ async function save(activate: boolean) {
         <p class="muted" style="font-size: 13px; margin: 0">{{
           t('workerJson.confirmReloadDiscard')
         }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="busy" @click="confirmReloadOpen = false">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="primary" :disabled="busy" @click="confirmReload">{{
             t('workerJson.reload')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>

@@ -346,14 +346,14 @@ const fmtTime = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
           />
         </UiField>
         <UiErrorInline v-if="promoteError" :error="promoteError" />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote">{{
             t('d1Settings.cancel')
           }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="promoting">{{
             promoting ? t('d1Settings.promoting') : t('d1Settings.promote')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 

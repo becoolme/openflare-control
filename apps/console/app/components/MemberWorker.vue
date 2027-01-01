@@ -169,21 +169,18 @@ async function deploy() {
 </script>
 <template>
   <section class="card pnl" :aria-label="t('memberWorker.activityAria')">
-    <div class="pnl-h">
-      <div class="pnl-hd">
-        <h2 class="pnl-t">{{ t('memberWorker.recentActivity') }}</h2>
-        <p v-if="data" class="pnl-sub"
-          ><UiNum :value="data.metrics.requests" /> {{ t('memberWorker.requests') }} ·
-          <UiNum :value="data.metrics.errors" /> {{ t('memberWorker.errors') }} ·
-          {{ t('memberWorker.lastMinutes', { minutes: data.metrics.windowMs / 60000 }) }}</p
-        >
-      </div>
-      <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="pending" @click="refresh()"
-          ><UiIcon name="redo" :size="12" /> {{ t('memberWorker.refreshActivity') }}</UiButton
-        ></div
+    <UiPanelHeader tag="div" :title="t('memberWorker.recentActivity')">
+      <template v-if="data" #subtitle
+        ><UiNum :value="data.metrics.requests" /> {{ t('memberWorker.requests') }} ·
+        <UiNum :value="data.metrics.errors" /> {{ t('memberWorker.errors') }} ·
+        {{ t('memberWorker.lastMinutes', { minutes: data.metrics.windowMs / 60000 }) }}</template
       >
-    </div>
+      <template #actions>
+        <UiButton size="sm" :disabled="pending" @click="refresh()"
+          ><UiIcon name="redo" :size="12" /> {{ t('memberWorker.refreshActivity') }}</UiButton
+        >
+      </template>
+    </UiPanelHeader>
     <UiBanner v-if="error" tone="err" icon="warn" role="alert">
       <span>{{ t('memberWorker.activityLoadFailed') }} </span>
       <details>
@@ -214,14 +211,13 @@ async function deploy() {
     class="card pnl"
     :aria-label="t('memberWorker.sourceAria')"
   >
-    <div class="pnl-h">
-      <h2 class="pnl-t">{{ t('memberWorker.source') }}</h2>
-      <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy || uploading" @click="openOrReload($event)">{{
+    <UiPanelHeader tag="div" :title="t('memberWorker.source')">
+      <template #actions>
+        <UiButton size="sm" :disabled="busy || uploading" @click="openOrReload($event)">{{
           modules.length ? t('memberWorker.reloadSource') : t('memberWorker.openEditor')
-        }}</UiButton></div
-      >
-    </div>
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <div
       v-if="confirmReload"
       class="pnl-note"

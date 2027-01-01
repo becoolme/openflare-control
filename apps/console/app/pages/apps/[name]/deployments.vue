@@ -343,10 +343,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section v-if="activeCell && teamId && (canWrite || memberRolePending || memberRoleError)" class="card csf-sec" data-upload-deploy>
-    <div class="ch-h">
-      <span class="t">{{ t('appDeployments.uploadTitle') }}</span>
+    <UiCardHeader :title="t('appDeployments.uploadTitle')">
       <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>{{ buildsEnabled ? t('appDeployments.available') : t('appDeployments.disabled') }}</UiBadge>
-    </div>
+    </UiCardHeader>
     <p v-if="memberRoleError" role="alert" class="csf-hint" data-member-role-error style="color: var(--err)">
       {{ t('appDeployments.memberRoleError', { error: memberRoleError }) }}
       <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">{{ t('common.retry') }}</UiButton>
@@ -480,7 +479,7 @@ onBeforeUnmount(() => {
         </dl>
         <p class="muted" style="font-size: 12px; margin: 0">{{ t('appDeployments.keysHint') }}</p>
       </template>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton
           v-if="rollbackPlanError"
           variant="secondary"
@@ -490,7 +489,7 @@ onBeforeUnmount(() => {
         >
         <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? t('appDeployments.rollingBack') : t('appDeployments.rollBack') }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

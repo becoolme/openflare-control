@@ -92,13 +92,11 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
   <details class="card gde" @toggle="toggle"
     ><summary>{{ t('gitDeployments.buildEvents') }}</summary>
     <div class="gde-body">
-      <div class="pnl-h"
-        ><div class="pnl-acts"
-          ><UiButton size="sm" :loading="busy" @click="load"
-            ><UiIcon name="redo" :size="12" />{{ t('gitDeployments.refreshEvents') }}</UiButton
-          ></div
-        ></div
-      >
+      <div class="pnl-acts gde-acts">
+        <UiButton size="sm" :loading="busy" @click="load"
+          ><UiIcon name="redo" :size="12" />{{ t('gitDeployments.refreshEvents') }}</UiButton
+        >
+      </div>
       <p v-if="error" role="alert">{{ error }}</p>
       <UiSkeleton
         v-else-if="busy && !events.length"
@@ -169,6 +167,9 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.gde-acts {
+  justify-content: flex-end;
 }
 .gde-list {
   display: flex;

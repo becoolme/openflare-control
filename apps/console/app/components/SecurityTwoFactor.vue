@@ -328,19 +328,17 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
 
 <template>
   <section v-if="!legacyBasicAuth" id="security" class="card pnl" data-test="security-two-factor">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('twoFactor.title') }}</h3
-      ><span class="pnl-sub">{{ t('twoFactor.subtitle') }}</span
-      ><div v-if="status && anyFactor && !busyForm" class="pnl-acts"
-        ><UiButton
+    <UiPanelHeader level="h3" :title="t('twoFactor.title')" :subtitle="t('twoFactor.subtitle')">
+      <template v-if="status && anyFactor && !busyForm" #actions>
+        <UiButton
           size="sm"
           data-test="mfa-regenerate"
           :disabled="busy"
           @click="openGated({ kind: 'regenerate' })"
           >{{ t('twoFactor.regenerate') }}</UiButton
-        ></div
-      ></header
-    >
+        >
+      </template>
+    </UiPanelHeader>
     <UiBanner
       v-if="enrollmentRequired && status && !anyFactor"
       tone="warn"

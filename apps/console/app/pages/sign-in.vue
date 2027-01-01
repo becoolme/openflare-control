@@ -422,6 +422,7 @@ async function signOutAndReset(): Promise<boolean> {
       </div>
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('signIn.console') }}</div>
+        <!-- ux-lint-ignore: hand-built-layout sign-in card title, not a console page header -->
         <h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">{{
           step === 'second' ? t('signIn.twoFactor') : t('signIn.title')
         }}</h1>

@@ -108,33 +108,20 @@ const splitImage = splitContainerImage
 
 <template>
   <div class="wrap pg-apps-list" style="display: flex; flex-direction: column; gap: 20px">
-    <div
-      style="
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
-      "
+    <UiPageHeader
+      :eyebrow="t('apps.compute')"
+      :title="t('apps.title')"
+      :subtitle="t('apps.subtitle')"
     >
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('apps.compute') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-          t('apps.title')
-        }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('apps.subtitle') }}
-        </p>
-      </div>
-      <div v-if="available" style="display: flex; gap: 8px">
+      <template v-if="available" #actions>
         <UiButton variant="secondary" :to="REGISTRY_CREDENTIALS_PAGE"
           ><UiIcon name="lock" />{{ t('apps.registryCredentials') }}</UiButton
         >
         <UiButton variant="primary" :to="NEW_APP_PAGE"
           ><UiIcon name="plus" />{{ t('apps.newApp') }}</UiButton
         >
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <section
       v-if="!available && !loading"

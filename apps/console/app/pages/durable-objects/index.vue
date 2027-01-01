@@ -118,19 +118,17 @@ const workerLink = (id: string) => {
 <template>
   <div class="wrap pg-do-list">
     <div class="pg-durable-objects do-page">
-      <div class="do-head">
-        <div>
-          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"
-            ><ResourceBindingChip kind="do" />{{ t('doList.eyebrow') }}</div
+      <UiPageHeader
+        class="do-head"
+        :title="t('doList.title')"
+        :subtitle="t('doList.subtitle')"
+      >
+        <template #eyebrow>
+          <span style="display: flex; gap: 8px; align-items: center"
+            ><ResourceBindingChip kind="do" />{{ t('doList.eyebrow') }}</span
           >
-          <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em"
-            >{{ t('doList.title') }}</h1
-          >
-          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"
-            >{{ t('doList.subtitle') }}</p
-          >
-        </div>
-        <div class="do-acts">
+        </template>
+        <template #actions>
           <UiButton variant="secondary" :disabled="pending || statsLoading" @click="refreshAll()"
             >{{ t('common.refresh') }}</UiButton
           >
@@ -138,8 +136,8 @@ const workerLink = (id: string) => {
           <UiButton to="/workers" variant="primary"
             ><UiIcon name="plus" />{{ t('doList.deployViaWorker') }}</UiButton
           >
-        </div>
-      </div>
+        </template>
+      </UiPageHeader>
 
       <div class="do-metrics">
         <UiMetricCard :label="t('doList.classes')"

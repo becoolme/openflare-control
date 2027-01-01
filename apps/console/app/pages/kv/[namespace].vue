@@ -812,29 +812,30 @@ watch(
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="nsState === 'notfound'" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('kvDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('kvDetail.notFoundBody', { name: nsId }) }}</p>
       <NuxtLink class="lnk" to="/kv" style="font-size: 13.5px">{{ t('kvDetail.back') }}</NuxtLink>
     </div>
     <template v-else>
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
-      <div style="min-width: 0">
-        <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="kv" />{{ t('kvDetail.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ ns?.title ?? nsId }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+    <UiPageHeader>
+      <template #eyebrow><span style="display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="kv" />{{ t('kvDetail.eyebrow') }}</span></template>
+      <template #title><span style="font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ ns?.title ?? nsId }}</span></template>
+      <template #subtitle>
+        <span style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
           <span class="mono">{{ nsId }}</span>
           <UiIconButton icon="copy" :label="t('kvDetail.copyId')" @click="copyId" />
           <span v-if="ns">{{ t('kvDetail.team') }} <span class="mono" style="color: var(--t2)">{{ ns.teamId }}</span></span>
           <span v-if="createdAt">{{ t('kvDetail.created', { at: createdAt }) }}</span>
-        </p>
-      </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        </span>
+      </template>
+      <template #actions>
         <UiButton variant="danger" :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('write')">{{ t('kvDetail.bulkWrite') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('delete')">{{ t('kvDetail.bulkDelete') }}</UiButton>
         <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />{{ t('kvDetail.addKey') }}</UiButton>
-      </div>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <p v-if="ns?.sharedStorage === false" role="status">{{ t('kvDetail.legacy') }}</p>
     <section class="card" style="padding: 0">
@@ -943,7 +944,7 @@ watch(
             <template v-if="viewing.hasMetadata"><dt>{{ t('kvDetail.viewer.metadata') }}</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
           </dl>
         </template>
-        <div class="dlg-acts" style="flex-wrap: wrap">
+        <UiDialogActions>
           <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">{{ t('common.retry') }}</UiButton>
           <template v-if="viewing.state === 'ready'">
             <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
@@ -954,7 +955,7 @@ watch(
             <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">{{ t('common.edit') }}</UiButton>
           </template>
           <UiButton variant="secondary" @click="closeViewer">{{ t('common.close') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -978,7 +979,7 @@ watch(
         >
           {{ plural('kvDetail.bulk.confirm', bulkDeleteCount) }}
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">{{ t('common.back') }}</UiButton>
             <UiButton type="submit" variant="danger" :disabled="bulkAction.pending.value || bulkReading">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
@@ -987,7 +988,7 @@ watch(
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">{{ t('common.cancel') }}</UiButton>
             <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value || bulkReading">{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</UiButton>
           </template>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -1007,10 +1008,10 @@ watch(
         <UiField :label="t('kvDetail.editor.expiresAt')" :hint="t('kvDetail.editor.expirationHint')"><input v-model="expiresAt" type="datetime-local" class="inp" @input="expiresAt && (ttl = '')"></UiField>
         <UiField :label="t('kvDetail.editor.metadataJson')"><textarea v-model="metadata" class="inp mono" rows="2" placeholder='{"owner": "team-a"}' /></UiField>
         <p v-if="editorError" class="hint err">{{ editorError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" :disabled="writeAction.pending.value" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="writeAction.pending.value">{{ t('kvDetail.editor.writeKey') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -1020,10 +1021,10 @@ watch(
       <div class="dlg-body">
         <p class="mono" style="font-size: 12.5px; margin: 0; word-break: break-all">{{ confirmKey }}</p>
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteKey.body') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="danger" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -1032,10 +1033,10 @@ watch(
       <template #title>{{ plural('kvDetail.deleteSelected.title', selected.length) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteSelected.body') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="danger" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 

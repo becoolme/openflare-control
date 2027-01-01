@@ -101,16 +101,13 @@ const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
 
 <template>
   <section class="card pnl" data-backup-scope>
-    <header class="pnl-h">
-      <div class="pnl-hd">
-        <h2 class="pnl-t">{{ t('backupSettings.scopeTitle') }}</h2>
-        <p class="pnl-sub">
-          <I18nText keypath="backupSettings.scopeSubtitle">
-            <template #restoreScript><span class="mono">scripts/restore.sh</span></template>
-          </I18nText>
-        </p>
-      </div>
-    </header>
+    <UiPanelHeader :title="t('backupSettings.scopeTitle')">
+      <template #subtitle>
+        <I18nText keypath="backupSettings.scopeSubtitle">
+          <template #restoreScript><span class="mono">scripts/restore.sh</span></template>
+        </I18nText>
+      </template>
+    </UiPanelHeader>
     <div class="scope">
       <div>
         <div class="scope-t" style="color: var(--ok)">{{ t('backupSettings.included') }}</div>
@@ -142,12 +139,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : 'â€
   </section>
 
   <section class="card pnl" data-backup-settings>
-    <header class="pnl-h">
-      <div class="pnl-hd">
-        <h2 class="pnl-t">{{ t('backupSettings.title') }}</h2>
-        <p class="pnl-sub">{{ t('backupSettings.subtitle') }}</p>
-      </div>
-    </header>
+    <UiPanelHeader :title="t('backupSettings.title')" :subtitle="t('backupSettings.subtitle')" />
     <UiSkeleton v-if="pending && !data" :lines="4" :label="t('backupSettings.loading')" />
     <p v-else-if="error" class="pnl-note err" role="alert">
       {{ t('backupSettings.loadFailed', { error: error.message }) }}

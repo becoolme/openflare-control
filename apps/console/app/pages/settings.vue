@@ -33,17 +33,11 @@ function tabTo(tab: SettingsTab) {
 
 <template>
   <div class="wrap pg-settings" style="display: flex; flex-direction: column; gap: 20px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('settings.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-          t('settings.title')
-        }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t(`settings.tabDescription.${activeTab}`) }}
-        </p>
-      </div>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('settings.eyebrow')"
+      :title="t('settings.title')"
+      :subtitle="t(`settings.tabDescription.${activeTab}`)"
+    />
 
     <UiTabs role="navigation" :aria-label="t('settings.tabsAria')">
       <UiTab

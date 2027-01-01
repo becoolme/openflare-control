@@ -257,14 +257,14 @@ function formatTimestamp(value: string | null | undefined): string {
               {{ formErrorCode }}
             </span>
           </div>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" type="button" :disabled="pending" @click="emit('cancel')">
               {{ t('common.cancel') }}
             </UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending">
               {{ editing ? t('common.save') : t('common.create') }}
             </UiButton>
-          </div>
+          </UiDialogActions>
         </form>
       </UiDialog>
 
@@ -299,11 +299,11 @@ function formatTimestamp(value: string | null | undefined): string {
             data-test="git-connection-webhook-secret"
             >{{ webhookSecret }}</code
           >
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="primary" type="button" @click="emit('dismissSecret')">{{
               t('gitConnections.savedIt')
             }}</UiButton>
-          </div>
+          </UiDialogActions>
         </div>
       </UiDialog>
     </Teleport>

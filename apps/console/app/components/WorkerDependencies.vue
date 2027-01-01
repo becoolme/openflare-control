@@ -38,15 +38,17 @@ function kindLabel(kind: Dependency['kind']) {
 </script>
 <template>
   <section class="card pnl" :aria-label="t('workerDependencies.aria')">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('workerDependencies.title') }}</h3
-      ><span class="pnl-sub">{{ t('workerDependencies.subtitle') }}</span>
-      <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
-          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
-        ></div
-      ></header
+    <UiPanelHeader
+      level="h3"
+      :title="t('workerDependencies.title')"
+      :subtitle="t('workerDependencies.subtitle')"
     >
+      <template #actions>
+        <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()"
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
+        >
+      </template>
+    </UiPanelHeader>
     <UiSkeleton
       v-if="!data && (status === 'pending' || status === 'idle')"
       :lines="3"

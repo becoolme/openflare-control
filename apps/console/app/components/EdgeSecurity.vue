@@ -75,6 +75,7 @@ const canCreate = computed(
           >{{ tr(key) }}</UiSegment
         >
       </UiSegmented>
+      <!-- ux-lint-ignore: hand-built-layout a toolbar with no title; UiPanelHeader always renders a heading -->
       <header v-if="!editing" class="pnl-h">
         <p class="pnl-sub about">{{ tr(section + 'About') }}</p>
         <div class="pnl-acts">

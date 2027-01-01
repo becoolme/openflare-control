@@ -927,12 +927,8 @@ async function focusFirstInvalid() {
     class="wrap pg-containers-new pg-apps-new"
     style="display: flex; flex-direction: column; gap: 18px; max-width: 880px"
   >
-    <div>
-      <div class="gl" style="margin-bottom: 6px">{{ tr('apps.title') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-        tr('apps.newApp')
-      }}</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+    <UiPageHeader :eyebrow="tr('apps.title')" :title="tr('apps.newApp')">
+      <template #subtitle>
         <template v-if="source === 'compose'"
           >{{ tr('appsNew.composeSubtitle') }}
           <NuxtLink :to="NEW_APP_PAGE" data-change-source>{{
@@ -952,8 +948,8 @@ async function focusFirstInvalid() {
           }}</NuxtLink></template
         >
         <template v-else>{{ tr('appsNew.chooseSourceSubtitle') }}</template>
-      </p>
-    </div>
+      </template>
+    </UiPageHeader>
 
     <UiBanner
       v-if="(!has('standaloneContainers') && !capsResolving) || unsupported"
@@ -969,10 +965,9 @@ async function focusFirstInvalid() {
     </UiBanner>
 
     <section v-if="uploadOpen" class="card csf-sec" data-upload-page>
-      <div class="ch-h">
-        <span class="t">{{ tr('appsNew.uploadTitle') }}</span>
+      <UiCardHeader :title="tr('appsNew.uploadTitle')">
         <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.buildsAvailable') }}</UiBadge>
-      </div>
+      </UiCardHeader>
       <p class="csf-hint" style="margin-top: 0">
         <I18nText keypath="appsNew.uploadBrowserPacks" :params="{ dockerignore: '.dockerignore' }">
           <template #dockerignore><span class="mono">.dockerignore</span></template>
@@ -1038,11 +1033,10 @@ async function focusFirstInvalid() {
     </section>
 
     <section v-else-if="source === 'github'" class="card csf-sec" data-github-page>
-      <div class="ch-h">
-        <span class="t">{{ tr('appsNew.source.github.title') }}</span>
+      <UiCardHeader :title="tr('appsNew.source.github.title')">
         <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.recommended') }}</UiBadge>
         <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.buildsAvailable') }}</UiBadge>
-      </div>
+      </UiCardHeader>
       <p v-if="scopeResolving" class="csf-hint" role="status">{{ tr('common.loading') }}</p>
       <UiBanner v-else-if="!activeCell || !team" tone="warn" icon="warn" role="status">
         {{ tr('appsNew.selectCellTeamImport') }}
@@ -1247,10 +1241,9 @@ async function focusFirstInvalid() {
     </section>
 
     <section v-else-if="created" class="card csf-sec" data-template-created>
-      <div class="ch-h"
-        ><span class="t">{{ tr('appsNew.createdHeading', { name: created.container.name }) }}</span
-        ><UiBadge tone="ok" dot>{{ tr('appsNew.deploying') }}</UiBadge></div
-      >
+      <UiCardHeader :title="tr('appsNew.createdHeading', { name: created.container.name })">
+        <UiBadge tone="ok" dot>{{ tr('appsNew.deploying') }}</UiBadge>
+      </UiCardHeader>
       <UiBanner v-if="created.generatedSecrets?.length" tone="warn" icon="lock" role="status">
         <I18nText
           keypath="appsNew.generatedSecretsOnce"
@@ -1262,9 +1255,7 @@ async function focusFirstInvalid() {
         </I18nText>
       </UiBanner>
       <div v-if="created.services?.length" data-created-apps>
-        <div class="ch-h"
-          ><span class="t">{{ tr('apps.catalog.stack.createdApps') }}</span></div
-        >
+        <UiCardHeader :title="tr('apps.catalog.stack.createdApps')" />
         <div class="nc-kv">
           <div v-for="svc in created.services" :key="svc.key" :data-created-app="svc.name">
             <span class="mono">{{ svc.name }}</span><span class="muted mono">{{ svc.key }}</span>
@@ -1368,9 +1359,7 @@ async function focusFirstInvalid() {
         height="32px"
       />
       <section class="card csf-sec">
-        <div class="ch-h"
-          ><span class="t">{{ tr('appsNew.basics') }}</span></div
-        >
+        <UiCardHeader :title="tr('appsNew.basics')" />
         <div class="csf-row csf-row-top">
           <UiField
             v-if="mode === 'custom'"
@@ -1480,12 +1469,7 @@ async function focusFirstInvalid() {
 
       <template v-if="mode === 'template'">
         <section class="card csf-sec">
-          <div class="ch-h"
-            ><span class="t">{{ tr('appsNew.template') }}</span
-            ><span class="muted" style="font-size: 12px">{{
-              tr('appsNew.templateTagline')
-            }}</span></div
-          >
+          <UiCardHeader :title="tr('appsNew.template')" :hint="tr('appsNew.templateTagline')" />
           <p v-if="templatesPending && !templateData" class="csf-hint">{{
             tr('appsNew.loadingTemplates')
           }}</p>
@@ -1537,11 +1521,7 @@ async function focusFirstInvalid() {
           }}</p>
         </section>
         <section v-if="selectedTemplate" class="card csf-sec">
-          <div class="ch-h"
-            ><span class="t">{{
-              tr('appsNew.templateSettings', { name: selectedTemplate.name })
-            }}</span></div
-          >
+          <UiCardHeader :title="tr('appsNew.templateSettings', { name: selectedTemplate.name })" />
           <div class="csf-row csf-row-top">
             <UiField
               :label="tr('common.name')"
@@ -1643,9 +1623,8 @@ async function focusFirstInvalid() {
 
       <template v-else-if="mode === 'catalog'">
         <section class="card csf-sec" data-app-catalog>
-          <div class="ch-h">
-            <span class="t">{{ tr('appsNew.modeCatalog') }}</span>
-            <span v-if="appCatalogData" class="muted" style="font-size: 12px">
+          <UiCardHeader :title="tr('appsNew.modeCatalog')">
+            <template v-if="appCatalogData" #hint>
               <I18nText
                 keypath="appsNew.catalogRevision"
                 :params="{
@@ -1660,11 +1639,10 @@ async function focusFirstInvalid() {
                   }}</span></template
                 >
               </I18nText>
-            </span>
-          </div>
+            </template>
+          </UiCardHeader>
           <div class="csf-row">
-            <label class="csf-f"
-              ><span class="csf-l">{{ tr('common.search') }}</span>
+            <UiField :label="tr('common.search')">
               <input
                 v-model="catalogQuery"
                 class="inp"
@@ -1672,9 +1650,8 @@ async function focusFirstInvalid() {
                 :aria-label="tr('appsNew.catalogSearchAria')"
                 spellcheck="false"
               />
-            </label>
-            <label class="csf-f" style="max-width: 220px"
-              ><span class="csf-l">{{ tr('common.status') }}</span>
+            </UiField>
+            <UiField style="max-width: 220px" :label="tr('common.status')">
               <UiSelect v-model="catalogStatus" :aria-label="tr('appsNew.catalogStatusFilterAria')">
                 <option value="all">{{ tr('appsNew.allTemplates') }}</option>
                 <option value="deployable">{{ tr('appsNew.status.deployable') }}</option>
@@ -1690,7 +1667,7 @@ async function focusFirstInvalid() {
                 }}</option>
                 <option value="invalid-upstream">{{ tr('appsNew.status.invalidUpstream') }}</option>
               </UiSelect>
-            </label>
+            </UiField>
           </div>
           <p v-if="appCatalogPending" class="csf-hint">{{ tr('appsNew.loadingCatalog') }}</p>
           <div
@@ -1778,12 +1755,11 @@ async function focusFirstInvalid() {
           class="card csf-sec"
           data-catalog-detail
         >
-          <div class="ch-h">
-            <span class="t">{{ selectedCatalogSummary.name }}</span>
+          <UiCardHeader :title="selectedCatalogSummary.name">
             <UiBadge :tone="catalogStatusMeta(selectedCatalogSummary).tone">{{
               catalogStatusMeta(selectedCatalogSummary).label
             }}</UiBadge>
-          </div>
+          </UiCardHeader>
           <p v-if="catalogDetailPending" class="csf-hint">{{
             tr('appsNew.loadingTemplateSettings')
           }}</p>
@@ -1833,9 +1809,7 @@ async function focusFirstInvalid() {
               class="csf-sub"
               data-catalog-ports
             >
-              <div class="ch-h"
-                ><span class="t">{{ tr('appsNew.ports') }}</span></div
-              >
+              <UiCardHeader :title="tr('appsNew.ports')" />
               <div class="nc-kv">
                 <div v-for="port in selectedCatalogTemplate.recipe.ports" :key="port.name">
                   <span class="mono">{{ port.name }}</span>
@@ -1930,9 +1904,7 @@ async function focusFirstInvalid() {
               </div>
 
               <section class="csf-sub" data-catalog-domains>
-                <div class="ch-h"
-                  ><span class="t">{{ tr('apps.domains') }}</span></div
-                >
+                <UiCardHeader :title="tr('apps.domains')" />
                 <template v-if="catalogHasDomains">
                   <UiSelect
                     v-model="ddraft.domainMode"
@@ -1998,8 +1970,7 @@ async function focusFirstInvalid() {
                 :style="group.key ? 'margin-top: 14px' : undefined"
               >
                 <template v-if="group.key">
-                  <div class="ch-h">
-                    <span class="t mono">{{ group.key }}</span>
+                  <UiCardHeader :title="group.key" mono>
                     <span style="display: flex; gap: 6px; align-items: center">
                       <UiBadge v-if="group.primary" tone="info">{{
                         tr('apps.catalog.stack.primary')
@@ -2008,7 +1979,7 @@ async function focusFirstInvalid() {
                         tr('apps.catalog.stack.dependsOn', { services: group.dependsOn.join(', ') })
                       }}</span>
                     </span>
-                  </div>
+                  </UiCardHeader>
                   <div class="nc-kv">
                     <div
                       ><span class="muted">{{ tr('apps.image') }}</span
@@ -2059,9 +2030,7 @@ async function focusFirstInvalid() {
                 </template>
 
                 <section v-if="group.recipe.volumes.length" class="csf-sub" data-catalog-volumes>
-                  <div class="ch-h"
-                    ><span class="t">{{ tr('appsNew.volumes') }}</span></div
-                  >
+                  <UiCardHeader :title="tr('appsNew.volumes')" />
                   <div
                     v-for="volume in group.recipe.volumes"
                     :key="volume.name"
@@ -2097,12 +2066,7 @@ async function focusFirstInvalid() {
                 </section>
 
                 <section class="csf-sub" data-catalog-settings>
-                  <div class="ch-h"
-                    ><span class="t">{{ tr('appsNew.settings') }}</span
-                    ><span class="muted" style="font-size: 12px">{{
-                      tr('appsNew.settingsBlankHint')
-                    }}</span></div
-                  >
+                  <UiCardHeader :title="tr('appsNew.settings')" :hint="tr('appsNew.settingsBlankHint')" />
                   <p v-if="!group.visibleSettings.length" class="csf-hint">{{
                     tr('appsNew.noEditableSettings')
                   }}</p>
@@ -2182,9 +2146,7 @@ async function focusFirstInvalid() {
         />
 
         <section class="card csf-sec">
-          <div class="ch-h"
-            ><span class="t">{{ tr('apps.domains') }}</span></div
-          >
+          <UiCardHeader :title="tr('apps.domains')" />
           <UiSelect v-model="draft.domainMode" :aria-label="tr('appsNew.domainModeAria')">
             <option value="auto">{{ tr('appsNew.automaticSubdomain') }}</option>
             <option value="custom">{{ tr('appsNew.customDomains') }}</option>
@@ -2257,9 +2219,7 @@ async function focusFirstInvalid() {
         </section>
 
         <section class="card csf-sec">
-          <div class="ch-h"
-            ><span class="t">{{ tr('appsNew.envTitle') }}</span></div
-          >
+          <UiCardHeader :title="tr('appsNew.envTitle')" />
           <p v-if="!draft.env.length" class="csf-hint">
             <I18nText keypath="appsNew.envEmpty" :params="{ path: '/run/secrets' }">
               <template #path><span class="mono">/run/secrets</span></template>
@@ -2323,12 +2283,7 @@ async function focusFirstInvalid() {
         </section>
 
         <section class="card csf-sec">
-          <div class="ch-h"
-            ><span class="t">{{ tr('appsNew.volumes') }}</span
-            ><span class="muted" style="font-size: 12px">{{
-              tr('appsNew.volumesRetainedHint')
-            }}</span></div
-          >
+          <UiCardHeader :title="tr('appsNew.volumes')" :hint="tr('appsNew.volumesRetainedHint')" />
           <div v-for="(v, i) in draft.volumes" :key="rowKey(v)" class="csf-row" data-volume-row>
             <UiField
               :label="tr('common.name')"
@@ -2429,7 +2384,7 @@ async function focusFirstInvalid() {
     >
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('apps.discardUploadBody') }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="answerDiscardUpload(false)">{{
             t('common.cancel')
           }}</UiButton>
@@ -2438,7 +2393,7 @@ async function focusFirstInvalid() {
             @click="answerDiscardUpload(true)"
             >{{ t('apps.discardUploadAction') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

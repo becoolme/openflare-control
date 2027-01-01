@@ -146,14 +146,15 @@ async function changePassword() {
 
 <template>
   <section v-if="available" class="card pnl" data-test="security-profile">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('securityProfile.title') }}</h3
-      ><span class="pnl-sub">{{
+    <UiPanelHeader
+      level="h3"
+      :title="t('securityProfile.title')"
+      :subtitle="
         profile
           ? t('securityProfile.signedInAs', { login: profile.login })
           : t('securityProfile.subtitle')
-      }}</span></header
-    >
+      "
+    />
     <UiErrorState v-if="loadError" inline :error="loadError" :retry="load" />
     <UiSkeleton v-else-if="!profile" :lines="3" />
     <template v-else>

@@ -184,8 +184,8 @@ summary::marker {
 /* ---------------------------------------------------------------- panels
    Shared layout for feature cards that are not ported v3 boards. Use:
      <section class="card pnl">
-       <header class="pnl-h"><h3 class="pnl-t">Title</h3><span class="pnl-sub">hint</span>
-         <div class="pnl-acts">…buttons…</div></header>
+       <UiPanelHeader title="Title" subtitle="hint">
+         <template #actions>…buttons…</template></UiPanelHeader>
        <form class="pnl-form control-row">…label.control-field…</form>
        <p class="pnl-note" role="status">…</p>
        <table class="tbl">…</table>
@@ -355,7 +355,23 @@ details.card.pnl[open] > summary {
 .pg-head-acts {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+}
+/* UiPageHeader parts. */
+.pg-eyebrow {
+  margin-bottom: 6px;
+}
+.pg-t {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.pg-sub {
+  margin: 6px 0 0;
+  max-width: 720px;
+  font-size: 13.5px;
 }
 /* Header strip of a zero-padding card (title, count, actions right). */
 .card-h {
@@ -1004,7 +1020,15 @@ details.fsec[open] > summary,
 .ui-field-error {
   color: var(--err);
 }
-.ui-field--stack > :is(input:not([type='checkbox']):not([type='radio']), select, textarea, .ui-select, .inp, .inp-grp) {
+.ui-field--stack
+  > :is(
+    input:not([type='checkbox']):not([type='radio']),
+    select,
+    textarea,
+    .ui-select,
+    .inp,
+    .inp-grp
+  ) {
   width: 100%;
 }
 /* Settings-list row: text on the left, a fixed-width control on the right. */
@@ -1035,7 +1059,16 @@ details.fsec[open] > summary,
   gap: 8px;
   min-width: 0;
 }
-.ui-field--row .ui-field-control > :is(input:not([type='checkbox']):not([type='radio']), select, textarea, .ui-select, .inp, .inp-grp) {
+.ui-field--row
+  .ui-field-control
+  > :is(
+    input:not([type='checkbox']):not([type='radio']),
+    select,
+    textarea,
+    .ui-select,
+    .inp,
+    .inp-grp
+  ) {
   width: 100%;
 }
 .ui-field--row .ui-field-control:has(> .ui-toggle:only-child) {

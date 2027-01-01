@@ -10,6 +10,10 @@ import UiFormGrid from '../app/components/ui/FormGrid.vue'
 import UiFormActions from '../app/components/ui/FormActions.vue'
 import UiTabList from '../app/components/ui/TabList.vue'
 import UiToggle from '../app/components/ui/Toggle.vue'
+import UiPageHeader from '../app/components/ui/PageHeader.vue'
+import UiPanelHeader from '../app/components/ui/PanelHeader.vue'
+import UiCardHeader from '../app/components/ui/CardHeader.vue'
+import UiDialogActions from '../app/components/ui/DialogActions.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -67,6 +71,10 @@ stubs.UiListState = UiListState
 stubs.UiField = UiField
 stubs.UiFormGrid = UiFormGrid
 stubs.UiFormActions = UiFormActions
+stubs.UiPageHeader = UiPageHeader
+stubs.UiPanelHeader = UiPanelHeader
+stubs.UiCardHeader = UiCardHeader
+stubs.UiDialogActions = UiDialogActions
 stubs.UiTabList = UiTabList
 stubs.UiToggle = UiToggle
 config.global.components = { ...config.global.components, ...stubs }

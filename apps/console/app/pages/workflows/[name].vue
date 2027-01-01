@@ -363,6 +363,7 @@ async function confirmTerminate() {
 
 <template><div class="wrap pg-workflow" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="workflowDetail.notFoundBody">
@@ -372,6 +373,7 @@ async function confirmTerminate() {
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <div v-else-if="loadError" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.loadFailed') }}</h1>
       <div style="margin: 0 0 12px">
         <UiErrorState :error="loadError" :retry="resolveWf" />
@@ -379,14 +381,13 @@ async function confirmTerminate() {
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <template v-else-if="wf">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">
-      <div style="min-width: 0; overflow-wrap: anywhere">
-        <div class="gl" style="margin-bottom: 6px">{{ t('workflowDetail.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ wf.name }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink> · {{ t('workflowDetail.admissionMode') }} <span class="mono" style="color: var(--t2)">{{ wf.admissionMode ?? 'reject' }}</span><template v-if="wf.queueDepthLimit != null"> · {{ t('workflowDetail.queueDepthLimit') }} <span class="mono" style="color: var(--t2)">{{ wf.queueDepthLimit }}</span></template></p>
-      </div>
-      <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('workflowDetail.newInstance') }}</UiButton>
-    </div>
+    <UiPageHeader :eyebrow="t('workflowDetail.eyebrow')">
+      <template #title><span style="font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ wf.name }}</span></template>
+      <template #subtitle><span style="overflow-wrap: anywhere">{{ t('workflowDetail.classWord') }} <span class="mono" style="color: var(--t2)">{{ wf.className }}</span> · {{ t('workflowDetail.workerWord') }} <NuxtLink v-if="workerRef" :to="workerPath(workerRef)" class="lnk mono">{{ workerRef?.name }}</NuxtLink> · {{ t('workflowDetail.admissionMode') }} <span class="mono" style="color: var(--t2)">{{ wf.admissionMode ?? 'reject' }}</span><template v-if="wf.queueDepthLimit != null"> · {{ t('workflowDetail.queueDepthLimit') }} <span class="mono" style="color: var(--t2)">{{ wf.queueDepthLimit }}</span></template></span></template>
+      <template #actions>
+        <UiButton variant="primary" @click="createOpen = true"><UiIcon name="plus" />{{ t('workflowDetail.newInstance') }}</UiButton>
+      </template>
+    </UiPageHeader>
 
     <ResourceMetricHistory v-if="wfBase" kind="workflow" :path="wfBase + '/stats'" />
     <section class="card" style="padding: 0">
@@ -453,10 +454,10 @@ async function confirmTerminate() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ instanceActionConfirmCopy?.body }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="action.pending.value" @click="instanceActionConfirm = null">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="confirmInstanceAction">{{ action.pending.value ? t('workflowDetail.working') : instanceActionConfirmCopy?.confirm }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -466,10 +467,10 @@ async function confirmTerminate() {
         <p class="muted" style="font-size: 13px; margin: 0">
           {{ t('workflowDetail.terminateBody') }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="terminateOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="danger" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
 
@@ -492,11 +493,11 @@ async function confirmTerminate() {
             </div>
             <p v-if="createSeparate && createOp" class="muted">{{ t('workflowDetail.separateStartNotice') }}</p>
             <UiErrorInline v-if="createOpError" :error="createOpError" />
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton v-if="createUnresolved && !createSeparate" variant="secondary" type="button" :disabled="action.pending.value" @click="startSeparateCreate">{{ t('workflowDetail.startSeparate') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ createSubmitLabel }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
     </UiDialog>
     </template>

@@ -662,7 +662,7 @@ onMounted(() => {
           }}
           {{ t('gitInstallations.suspendBody') }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="gitInstallationAction.pending.value"
@@ -680,7 +680,7 @@ onMounted(() => {
                 : t('gitInstallations.suspendConfirm')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

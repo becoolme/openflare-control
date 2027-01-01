@@ -225,14 +225,13 @@ const diff = computed(() => {
 </script>
 <template>
   <section class="card pnl environments" :class="{ 'env-wait': !data }">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('workerEnvironments.title') }}</h3
-      ><div class="pnl-acts"
-        ><UiButton size="sm" :disabled="editing || !data" @click="edit">{{
+    <UiPanelHeader level="h3" :title="t('workerEnvironments.title')">
+      <template #actions>
+        <UiButton size="sm" :disabled="editing || !data" @click="edit">{{
           data?.project ? t('jsonEditor.edit') : t('workerEnvironments.assign')
-        }}</UiButton></div
-      ></header
-    >
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiErrorInline
       v-else-if="projectsError"
@@ -342,7 +341,7 @@ const diff = computed(() => {
           v-if="action.error.value"
           :error="action.errorDetail?.value ?? action.error.value"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -352,7 +351,7 @@ const diff = computed(() => {
           <UiButton variant="primary" :disabled="action.pending.value" @click="submitSave(false)">{{
             action.pending.value ? t('common.saving') : t('workerEnvironments.createConfirm')
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
     <UiSkeleton v-if="pending && !data" :lines="3" :label="t('workerEnvironments.loading')" />

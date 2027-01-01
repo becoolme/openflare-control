@@ -763,7 +763,7 @@ async function submitRestore() {
           />
         </UiField>
         <p v-if="confirmError" class="hint err" role="alert">{{ confirmError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{
             t('d1TimeTravel.cancel')
           }}</UiButton>
@@ -776,7 +776,7 @@ async function submitRestore() {
               restoring ? t('d1TimeTravel.restoring') : t('d1TimeTravel.restoreDatabase')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </div>

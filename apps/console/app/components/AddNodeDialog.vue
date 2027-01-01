@@ -318,7 +318,7 @@ function requestClose() {
         :error="formError.error"
         :title="t(`addNode.failed.${formError.phase}`)"
       />
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" type="button" :disabled="submitting" @click="requestClose">{{
           t('common.cancel')
         }}</UiButton>
@@ -329,7 +329,7 @@ function requestClose() {
           data-test="add-node-submit"
           >{{ submitting ? t('addNode.working') : t('addNode.submit') }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </form>
 
     <div v-else class="dlg-body" data-test="add-node-install">
@@ -371,14 +371,14 @@ function requestClose() {
       >
         {{ t('addNode.confirmClose') }}
       </div>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton
           :variant="confirmClose ? 'danger' : 'primary'"
           data-test="add-node-done"
           @click="requestClose"
           >{{ confirmClose ? t('addNode.closeAnyway') : t('addNode.done') }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

@@ -767,7 +767,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         // The heading proves the requested locale took effect (the static
         // html lang attribute is not rewritten by the app).
         await expect
-          .poll(() => page.locator('h1.users-title').textContent())
+          .poll(() => page.locator('.users-page h1').textContent())
           .toBe(
             locale === 'zh-CN'
               ? '\u7528\u6237'

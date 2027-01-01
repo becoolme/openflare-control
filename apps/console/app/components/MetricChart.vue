@@ -250,15 +250,16 @@ const bucketText = computed(() => {
 
 <template>
   <section class="card pnl mc" :aria-label="title">
-    <header class="pnl-h">
-      <h3 class="pnl-t">{{ title }}</h3>
-      <ul class="mc-legend">
-        <li v-for="s in shaped" :key="s.label">
-          <i :style="{ background: s.color }" :class="{ dashed: s.dashed }" />{{ s.label }}
-          <span v-if="s.last !== null" class="mono mc-last">{{ s.last }}</span>
-        </li>
-      </ul>
-    </header>
+    <UiPanelHeader level="h3" :title="title">
+      <template #actions>
+        <ul class="mc-legend">
+          <li v-for="s in shaped" :key="s.label">
+            <i :style="{ background: s.color }" :class="{ dashed: s.dashed }" />{{ s.label }}
+            <span v-if="s.last !== null" class="mono mc-last">{{ s.last }}</span>
+          </li>
+        </ul>
+      </template>
+    </UiPanelHeader>
     <p v-if="!hasData" class="pnl-empty">{{ t('chart.noSamples') }}</p>
     <div
       v-else

@@ -216,23 +216,21 @@ const readout = computed(() => {
 
 <template>
   <section class="card pnl history" :aria-label="t('resourceHistory.aria')">
-    <header class="pnl-h">
-      <h3 class="pnl-t">{{ t('resourceHistory.title') }}</h3>
-      <div class="pnl-acts">
+    <UiPanelHeader level="h3" :title="t('resourceHistory.title')">
+      <template #actions>
         <UiSelect v-model="selected" :aria-label="t('resourceHistory.metricAria')">
           <option v-for="[key, title] in options" :key="key" :value="key">{{ title }}</option>
         </UiSelect>
         <UiSelect v-model="period" :aria-label="t('resourceHistory.periodAria')">
-          <option value="1h">{{ t('resourceHistory.period.1h') }}</option><option value="24h">{{
-            t('resourceHistory.period.24h')
-          }}</option
-          ><option value="7d">{{ t('resourceHistory.period.7d') }}</option>
+          <option value="1h">{{ t('resourceHistory.period.1h') }}</option>
+          <option value="24h">{{ t('resourceHistory.period.24h') }}</option>
+          <option value="7d">{{ t('resourceHistory.period.7d') }}</option>
         </UiSelect>
         <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
           t('common.refresh')
         }}</UiButton>
-      </div>
-    </header>
+      </template>
+    </UiPanelHeader>
     <UiSkeleton
       v-if="!data && (status === 'pending' || status === 'idle')"
       :lines="3"

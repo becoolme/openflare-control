@@ -244,14 +244,14 @@ async function removeDomain(hostname: string) {
         </form>
         <CloudflareTokens :key="current.team_id" :team="current.team_id" />
       </div>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton
           variant="secondary"
           :disabled="busy || action.pending.value"
           @click="closeDialog"
           >{{ t('common.close') }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

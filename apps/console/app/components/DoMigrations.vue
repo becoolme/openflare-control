@@ -302,14 +302,13 @@ async function submit(apply: boolean) {
       <p v-if="error" role="alert">{{ error }}</p><p v-if="status" class="pnl-note" role="status">{{
         status
       }}</p>
-      <div class="pnl-h dm-history">
-        <h3 class="pnl-t">{{ t('doMigrations.history') }}</h3>
-        <div class="pnl-acts"
+      <UiPanelHeader level="h3" tag="div" class="dm-history" :title="t('doMigrations.history')">
+        <template #actions
           ><UiButton size="sm" :disabled="busy || loading" @click="refresh()">{{
             t('doMigrations.refreshHistory')
-          }}</UiButton></div
+          }}</UiButton></template
         >
-      </div>
+      </UiPanelHeader>
       <UiSkeleton v-if="loading && !shownHistory.length" :lines="3" />
       <p v-else-if="!shownHistory.length && !error" class="pnl-empty">{{
         focusClass && history.length ? t('doMigrations.emptyForClass') : t('doMigrations.empty')
@@ -357,7 +356,7 @@ async function submit(apply: boolean) {
           autocomplete="off"
           spellcheck="false"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{
             t('common.cancel')
           }}</UiButton>
@@ -368,7 +367,7 @@ async function submit(apply: boolean) {
             :disabled="busy || confirmText !== sourceClass"
             >{{ t('doMigrations.deleteClass') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </details>

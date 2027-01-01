@@ -94,15 +94,17 @@ const noteText = computed(() => {
 
 <template>
   <section class="card pnl">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('d1Migrations.title') }}</h3
-      ><span class="pnl-sub">{{ t('d1Migrations.subtitle') }}</span>
-      <div class="pnl-acts"
+    <UiPanelHeader
+      level="h3"
+      :title="t('d1Migrations.title')"
+      :subtitle="t('d1Migrations.subtitle')"
+    >
+      <template #actions
         ><UiButton size="sm" @click="refresh()"
           ><UiIcon name="redo" :size="12" />{{ t('d1Migrations.refresh') }}</UiButton
-        ></div
-      ></header
-    >
+        ></template
+      >
+    </UiPanelHeader>
     <form class="pnl-form control-row" @submit.prevent="apply">
       <input
         ref="input"

@@ -179,19 +179,17 @@ async function revokeOthers() {
 
 <template>
   <section v-if="!legacyBasicAuth" class="card pnl" data-test="security-sessions">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('sessions.title') }}</h3
-      ><span class="pnl-sub">{{ t('sessions.subtitle') }}</span
-      ><div class="pnl-acts"
-        ><UiButton
+    <UiPanelHeader level="h3" :title="t('sessions.title')" :subtitle="t('sessions.subtitle')">
+      <template #actions>
+        <UiButton
           size="sm"
           data-test="revoke-others"
           :disabled="busy || others === 0"
           @click="armRevokeOthers"
           >{{ t('sessions.signOutOthers') }}</UiButton
-        ></div
-      ></header
-    >
+        >
+      </template>
+    </UiPanelHeader>
     <div
       v-if="confirmOthers && others > 0"
       class="pnl-note"

@@ -763,14 +763,14 @@ const label = (status: string) => {
     >
       <div v-if="discardCopy" class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ discardCopy.body }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" :disabled="pending" @click="cancelDiscard">{{
             t('common.cancel')
           }}</UiButton>
           <UiButton variant="danger" :disabled="pending" @click="confirmDiscard">{{
             discardCopy.confirm
           }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </details>

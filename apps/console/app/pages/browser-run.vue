@@ -232,24 +232,18 @@ const restSnippet = `# OpenFlare control-plane binding record
 
 <template>
   <div class="wrap pg-browser-run" style="display: flex; flex-direction: column; gap: 20px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{
-          t('nav.BrowserRun')
-        }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          <I18nText keypath="browserRun.subtitle">
-            <template #binding
-              ><span class="mono" style="color: var(--t2)">BROWSER</span></template
-            >
-          </I18nText>
-        </p>
-      </div>
-      <UiButton variant="secondary" :disabled="pending" @click="refresh"
-        ><UiIcon name="redo" />{{ t('common.refresh') }}</UiButton
-      >
-    </div>
+    <UiPageHeader :eyebrow="t('nav.group.compute')" :title="t('nav.BrowserRun')">
+      <template #subtitle>
+        <I18nText keypath="browserRun.subtitle">
+          <template #binding><span class="mono" style="color: var(--t2)">BROWSER</span></template>
+        </I18nText>
+      </template>
+      <template #actions>
+        <UiButton variant="secondary" :disabled="pending" @click="refresh"
+          ><UiIcon name="redo" />{{ t('common.refresh') }}</UiButton
+        >
+      </template>
+    </UiPageHeader>
 
     <div
       v-if="overview && !overview.capability"
@@ -405,24 +399,16 @@ const restSnippet = `# OpenFlare control-plane binding record
     </section>
 
     <section class="card" style="padding: 0">
-      <div
-        class="ch-h"
-        style="
-          padding: 14px 16px;
-          border-bottom: 1px solid var(--b1);
-          display: flex;
-          justify-content: space-between;
-          gap: 12px;
-          align-items: center;
-        "
-      >
-        <div>
-          <span class="t" style="font-weight: 600">{{ t('browserRun.attach.title') }}</span>
-          <div class="muted" style="font-size: 12.5px; margin-top: 2px">{{
-            t('browserRun.attach.subtitle')
-          }}</div>
-        </div>
-      </div>
+      <UiCardHeader style="padding: 14px 16px; border-bottom: 1px solid var(--b1); gap: 12px">
+        <template #title>
+          <span style="font-weight: 600">{{ t('browserRun.attach.title') }}</span>
+          <span
+            class="muted"
+            style="display: block; font-size: 12.5px; font-weight: 400; margin-top: 2px"
+            >{{ t('browserRun.attach.subtitle') }}</span
+          >
+        </template>
+      </UiCardHeader>
       <form ref="attachForm" class="br-attach" @submit.prevent="submitAttach">
         <UiField :label="t('browserRun.attach.worker')" :error="fieldErrors.worker">
           <UiSelect v-model="selectedWorker" @change="fieldErrors.worker = ''">
@@ -573,11 +559,11 @@ const restSnippet = `# OpenFlare control-plane binding record
 
     <div class="br-bottom">
       <section class="card" style="padding: 0">
-        <div class="ch-h" style="padding: 14px 16px; border-bottom: 1px solid var(--b1)"
-          ><span class="t" style="font-weight: 600">{{
-            t('browserRun.semantics.title')
-          }}</span></div
-        >
+        <UiCardHeader style="padding: 14px 16px; border-bottom: 1px solid var(--b1)">
+          <template #title>
+            <span style="font-weight: 600">{{ t('browserRun.semantics.title') }}</span>
+          </template>
+        </UiCardHeader>
         <table class="tbl">
           <thead
             ><tr
@@ -645,7 +631,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             >
           </I18nText>
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -662,7 +648,7 @@ const restSnippet = `# OpenFlare control-plane binding record
                 : t('browserRun.remove.confirm')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

@@ -353,7 +353,7 @@ const impactCountEntries = computed(() => {
           </p>
           <UiButton size="sm" @click="retryImpact">{{ t('common.retry') }}</UiButton>
         </div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton :disabled="writeAction.pending.value" @click="closeDisableDialog()">
             {{ t('common.cancel') }}
           </UiButton>
@@ -365,7 +365,7 @@ const impactCountEntries = computed(() => {
           >
             {{ t('featuresSettings.confirmDisable') }}
           </UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </section>
@@ -445,11 +445,5 @@ const impactCountEntries = computed(() => {
 .tfs-impact dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
-}
-.dlg-acts {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 18px;
 }
 </style>

@@ -40,14 +40,15 @@ const anyUnavailable = computed(() => types.value.some((type) => type.count === 
 
 <template><div class="wrap pg-storage" style="display: flex; flex-direction: column; gap: 20px">
 
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.storage') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.group.storage') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('storageHub.subtitle') }}</p>
-      </div>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.refresh') }}</UiButton>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('nav.group.storage')"
+      :title="t('nav.group.storage')"
+      :subtitle="t('storageHub.subtitle')"
+    >
+      <template #actions>
+        <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.refresh') }}</UiButton>
+      </template>
+    </UiPageHeader>
 
     <p v-if="!activeCell && !cellResolving" role="note" style="color: var(--t2); font-size: 13px; margin: 0">{{ t('storageHub.selectCell') }}</p>
     <p v-else-if="anyUnavailable && data && !cellResolving" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ t('storageHub.someUnavailable') }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></p>

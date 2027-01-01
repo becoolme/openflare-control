@@ -97,7 +97,7 @@ onBeforeUnmount(() => {
     <StandalonePublicAccess v-if="apiPath" :container="c" :api-path="apiPath" @changed="refresh" />
 
     <section class="card" style="padding: 0" data-instances>
-      <div class="ch-h" style="padding: 12px 16px; margin: 0; border-bottom: 1px solid var(--b1)"><span class="t">{{ t('appOverview.instances') }}</span><NuxtLink :to="standalonePath(c, '/logs')" class="muted" style="font-size: 12.5px">{{ t('appOverview.logsLink') }}</NuxtLink></div>
+      <UiCardHeader style="padding: 12px 16px; margin: 0; border-bottom: 1px solid var(--b1)" :title="t('appOverview.instances')"><NuxtLink :to="standalonePath(c, '/logs')" class="muted" style="font-size: 12.5px">{{ t('appOverview.logsLink') }}</NuxtLink></UiCardHeader>
       <p v-if="!instances.length" class="muted" style="font-size: 13px; padding: 14px 16px; margin: 0">{{ runtime ? t('appOverview.noInstances') : t('appOverview.notReported') }}</p>
       <table v-else class="tbl">
         <thead><tr><th>{{ t('appOverview.instance') }}</th><th>{{ t('appOverview.state') }}</th><th>{{ t('appOverview.restarts') }}</th><th>{{ t('appOverview.started') }}</th><th>{{ t('appOverview.lastExit') }}</th></tr></thead>
@@ -115,7 +115,7 @@ onBeforeUnmount(() => {
 
     <div class="sc-two">
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('appOverview.configuration') }}</span><NuxtLink :to="standalonePath(c, '/settings')" class="muted" style="font-size: 12.5px">{{ t('appOverview.editLink') }}</NuxtLink></div>
+        <UiCardHeader :title="t('appOverview.configuration')"><NuxtLink :to="standalonePath(c, '/settings')" class="muted" style="font-size: 12.5px">{{ t('appOverview.editLink') }}</NuxtLink></UiCardHeader>
         <div class="sc-kv">
           <div><span class="muted">{{ t('apps.image') }}</span><span class="mono" style="word-break: break-all">{{ c.image }}</span></div>
           <div v-if="c.imageDigest && c.imageDigest !== c.image"><span class="muted">{{ t('appOverview.runningDigest') }}</span><span class="mono" style="word-break: break-all" :title="c.imageDigest">{{ c.imageDigest.replace(/^.*@/, '').slice(0, 19) }}…</span></div>
@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('apps.domains') }}</span><NuxtLink :to="standalonePath(c, '/domains')" class="muted" style="font-size: 12.5px">{{ t('appOverview.manageLink') }}</NuxtLink></div>
+        <UiCardHeader :title="t('apps.domains')"><NuxtLink :to="standalonePath(c, '/domains')" class="muted" style="font-size: 12.5px">{{ t('appOverview.manageLink') }}</NuxtLink></UiCardHeader>
         <p v-if="isInternal(c.hostnames)" class="muted" style="font-size: 13px; margin: 0"><UiBadge tone="neu">{{ t('apps.internal') }}</UiBadge> <I18nText keypath="appOverview.internalOnly"><template #env><span class="mono">{{ c.environmentName ?? '—' }}</span></template></I18nText></p>
         <div v-for="d in c.domains ?? []" :key="d.hostname" class="mono" style="font-size: 13px; padding: 4px 0; display: flex; justify-content: space-between; gap: 8px">
           <a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit; overflow-wrap: anywhere">{{ d.hostname }}</a>

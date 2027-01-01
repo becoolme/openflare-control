@@ -76,14 +76,13 @@ const supportLabel = (value: Limit['support']) =>
 </script>
 <template>
   <section class="limits" :class="[editing ? 'lim-embed' : 'card pnl', { 'lim-wait': !data }]">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('workerExecutionLimits.title') }}</h3
-      ><div v-if="!editing || error" class="pnl-acts"
-        ><UiButton size="sm" :disabled="pending" @click="refresh()">{{
+    <UiPanelHeader level="h3" :title="t('workerExecutionLimits.title')">
+      <template v-if="!editing || error" #actions>
+        <UiButton size="sm" :disabled="pending" @click="refresh()">{{
           t('common.refresh')
-        }}</UiButton></div
-      ></header
-    >
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiSkeleton v-else-if="!data" :lines="3" />
     <template v-else-if="editing">

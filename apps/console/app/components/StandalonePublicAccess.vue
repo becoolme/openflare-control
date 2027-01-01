@@ -249,22 +249,22 @@ function listenerLabel(p: ContainerPublicPort): string {
 
 <template>
   <section v-if="connection" class="card" style="padding: 16px" data-connection-card>
-    <div class="ch-h">
-      <span class="t">{{ t('publicTcp.connection') }}</span>
-      <span class="muted" style="font-size: 12px"
+    <UiCardHeader :title="t('publicTcp.connection')">
+      <template #hint
         >{{ container.template?.id }} {{ container.template?.major }} ·
-        {{ revealed ? t('publicTcp.passwordVisible') : t('publicTcp.passwordMasked') }}</span
+        {{ revealed ? t('publicTcp.passwordVisible') : t('publicTcp.passwordMasked') }}</template
       >
-      <UiButton
-        v-if="canReveal"
-        variant="secondary"
-        size="sm"
-        data-test="toggle-password"
-        :loading="revealAction.pending.value"
-        @click="toggleReveal"
-        >{{ revealed ? t('publicTcp.hide') : t('publicTcp.show') }}</UiButton
-      >
-    </div>
+      <template v-if="canReveal" #default>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          data-test="toggle-password"
+          :loading="revealAction.pending.value"
+          @click="toggleReveal"
+          >{{ revealed ? t('publicTcp.hide') : t('publicTcp.show') }}</UiButton
+        >
+      </template>
+    </UiCardHeader>
     <div v-if="shownConnection" class="sc-kv">
       <div v-if="revealed" data-revealed-password>
         <span class="muted">{{ t('publicTcp.password') }}</span>
@@ -491,12 +491,12 @@ function listenerLabel(p: ContainerPublicPort): string {
         <input type="checkbox" v-model="editing.showUnverifiedConnection" />
         {{ t('publicTcp.showUnverified') }}
       </label>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" @click="editing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{
           editing.existing ? t('common.save') : t('publicTcp.expose')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 
@@ -512,12 +512,12 @@ function listenerLabel(p: ContainerPublicPort): string {
       <p class="muted" style="font-size: 13px; margin: 0">
         {{ t('publicTcp.makeInternalBody') }}
       </p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" @click="removing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="danger" :disabled="action.pending.value" @click="unexpose">{{
           t('publicTcp.makeInternal')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

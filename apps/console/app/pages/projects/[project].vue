@@ -369,14 +369,13 @@ async function submitDeleteEnv() {
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">
-      <div style="min-width: 0; overflow-wrap: anywhere">
-        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: teamLabel }) }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ projectName }}</h1>
-        <p v-if="project?.description" class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ project.description }}</p>
-      </div>
-      <UiButton variant="secondary" @click="envOpen = true; envError = null; envFieldError = ''"><UiIcon name="plus" :size="13" />{{ t('projects.newEnv') }}</UiButton>
-    </div>
+    <UiPageHeader :eyebrow="t('projects.teamEyebrow', { team: teamLabel })">
+      <template #title><span style="overflow-wrap: anywhere">{{ projectName }}</span></template>
+      <template v-if="project?.description" #subtitle><span style="overflow-wrap: anywhere">{{ project.description }}</span></template>
+      <template #actions>
+        <UiButton variant="secondary" @click="envOpen = true; envError = null; envFieldError = ''"><UiIcon name="plus" :size="13" />{{ t('projects.newEnv') }}</UiButton>
+      </template>
+    </UiPageHeader>
     <p v-if="error" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></p>
 
     <UiSkeletonPage v-if="projectLoading" :tiles="0" :cards="2" />
@@ -388,7 +387,7 @@ async function submitDeleteEnv() {
     <p v-if="graphError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ graphError.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refreshGraph()">{{ t('common.retry') }}</UiButton></p>
     <div v-if="env" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">
       <section class="card" style="padding: 16px" data-env-workers>
-        <div class="ch-h"><span class="t">{{ t('nav.Workers') }}</span><span v-if="graph" class="mono dim" style="font-size: 12px">{{ workers.length }}</span></div>
+        <UiCardHeader :title="t('nav.Workers')" :value="graph ? workers.length : undefined" />
         <UiSkeleton v-if="graphLoading" :lines="3" />
         <p v-else-if="!graphPending && !graphError && !workers.length" class="muted" style="font-size: 13px; margin: 0">{{ t('projects.noWorkers', { env }) }}</p>
         <div v-for="w in workers" :key="w.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
@@ -397,7 +396,7 @@ async function submitDeleteEnv() {
         </div>
       </section>
       <section class="card" style="padding: 16px" data-env-containers>
-        <div class="ch-h"><span class="t">{{ t('nav.Apps') }}</span><span v-if="graph" class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
+        <UiCardHeader :title="t('nav.Apps')" :value="graph ? containers.length : undefined" />
         <UiSkeleton v-if="graphLoading" :lines="3" />
         <p v-else-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">{{ t('projects.noApps', { env }) }} <NuxtLink class="lnk" to="/apps/new">{{ t('projects.newApp') }}</NuxtLink></p>
         <div v-for="stack in containerStacks" :key="stack.id" data-stack-group style="border: 1px solid var(--b1); border-radius: 8px; padding: 8px 10px; margin: 8px 0">
@@ -423,9 +422,7 @@ async function submitDeleteEnv() {
       data-project-settings
     >
       <section class="card" style="padding: 16px" data-project-actions>
-        <div class="ch-h">
-          <span class="t">{{ t('projects.settings') }}</span>
-        </div>
+        <UiCardHeader :title="t('projects.settings')" />
         <p class="muted" style="font-size: 13px; margin: 0 0 12px">
           {{ t('projects.settingsHint', { name: projectName }) }}
         </p>
@@ -447,9 +444,7 @@ async function submitDeleteEnv() {
         </div>
       </section>
       <section v-if="env" class="card" style="padding: 16px" data-environment-settings>
-        <div class="ch-h">
-          <span class="t">{{ t('projects.envSettings') }}</span>
-        </div>
+        <UiCardHeader :title="t('projects.envSettings')" />
         <p class="muted" style="font-size: 13px; margin: 0 0 8px">
           {{ t('projects.envSettingsHint', { env }) }}
         </p>
@@ -478,10 +473,10 @@ async function submitDeleteEnv() {
           </UiSelect>
         </UiField>
         <p v-if="!envFieldError && envError" role="alert" class="err">{{ envError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="envOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -511,7 +506,7 @@ async function submitDeleteEnv() {
         <p v-if="!renameFieldError && renameError" role="alert" class="err">
           {{ renameError }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -527,7 +522,7 @@ async function submitDeleteEnv() {
               renameAction.pending.value ? t('common.saving') : t('projects.renameAction')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
 
@@ -562,10 +557,7 @@ async function submitDeleteEnv() {
           <template v-else>
             <p class="pnl-note" style="margin: 0">{{ t('projects.linkedHint') }}</p>
             <div v-if="linkedWorkers.length" data-linked-workers>
-              <div class="ch-h">
-                <span class="t">{{ t('nav.Workers') }}</span>
-                <span class="mono dim" style="font-size: 12px">{{ linkedWorkers.length }}</span>
-              </div>
+              <UiCardHeader :title="t('nav.Workers')" :value="linkedWorkers.length" />
               <ul style="margin: 4px 0 0; padding-left: 18px; font-size: 13px">
                 <li
                   v-for="resource in linkedWorkers"
@@ -578,10 +570,7 @@ async function submitDeleteEnv() {
               </ul>
             </div>
             <div v-if="linkedApps.length" data-linked-apps>
-              <div class="ch-h">
-                <span class="t">{{ t('nav.Apps') }}</span>
-                <span class="mono dim" style="font-size: 12px">{{ linkedApps.length }}</span>
-              </div>
+              <UiCardHeader :title="t('nav.Apps')" :value="linkedApps.length" />
               <ul style="margin: 4px 0 0; padding-left: 18px; font-size: 13px">
                 <li
                   v-for="resource in linkedApps"
@@ -628,10 +617,7 @@ async function submitDeleteEnv() {
         </p>
         <template v-else>
           <div v-if="workers.length" data-linked-workers>
-            <div class="ch-h">
-              <span class="t">{{ t('nav.Workers') }}</span>
-              <span class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
-            </div>
+            <UiCardHeader :title="t('nav.Workers')" :value="workers.length" />
             <ul style="margin: 4px 0 0; padding-left: 18px; font-size: 13px">
               <li v-for="w in workers" :key="w.name" data-linked-worker>
                 <span class="mono">{{ w.name }}</span>
@@ -639,10 +625,7 @@ async function submitDeleteEnv() {
             </ul>
           </div>
           <div v-if="containers.length" data-linked-apps>
-            <div class="ch-h">
-              <span class="t">{{ t('nav.Apps') }}</span>
-              <span class="mono dim" style="font-size: 12px">{{ containers.length }}</span>
-            </div>
+            <UiCardHeader :title="t('nav.Apps')" :value="containers.length" />
             <ul style="margin: 4px 0 0; padding-left: 18px; font-size: 13px">
               <li v-for="c in containers" :key="c.name" data-linked-app>
                 <span class="mono">{{ c.name }}</span>

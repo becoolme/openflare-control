@@ -254,11 +254,13 @@ async function submitDelete() {
 <template><div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
     <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('worker.loading')" />
     <div v-else-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.notFound') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>
       <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px">{{ t('worker.back') }}</NuxtLink>
     </div>
     <div v-else-if="error" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.loadFailed') }}</h1>
       <div style="margin: 0 0 12px">
         <UiErrorState :error="error" :retry="refresh" />
@@ -274,6 +276,7 @@ async function submitDelete() {
         <span class="pico" style="width: 44px; height: 44px; border-radius: 11px; color: var(--accent)"><UiIcon name="zap" :size="20" /></span>
         <div style="min-width: 0">
           <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px">
+            <!-- ux-lint-ignore: hand-built-layout identity header (icon, status badge), not a page header -->
             <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em; min-width: 0; overflow-wrap: anywhere">{{ worker.name }}</h1>
             <UiBadge :tone="statusInfo.tone" dot>{{ statusInfo.label }}</UiBadge>
             <span class="dim" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px"><span class="mono">{{ worker.workerId }}</span><UiCopyButton :text="worker.workerId" :label="t('workers.copyWorkerId')" /></span>

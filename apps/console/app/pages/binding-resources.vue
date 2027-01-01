@@ -403,10 +403,10 @@ async function remove() {
           </template>
           <UiField v-if="editingProduct === 'Flagship'" :label="t('bindingResources.configuration')"><textarea v-model="config" rows="8" class="inp mono" required /></UiField>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">{{ t('common.cancel') }}</UiButton>
               <UiButton type="submit" variant="primary" :disabled="action.pending.value || (editingProduct === 'Secrets Store' && editingExisting && !secretEtag)">{{ t('common.save') }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
     </UiDialog>
     <ConfirmDeleteDialog
@@ -436,7 +436,7 @@ async function remove() {
         <p class="muted" style="font-size: 13px; margin: 0">{{
           t('bindingResources.discardBody')
         }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -449,7 +449,7 @@ async function remove() {
             @click="confirmDiscard"
             >{{ t('common.discard') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

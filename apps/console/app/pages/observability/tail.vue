@@ -143,10 +143,9 @@ const fmt = (ms:number)=>formatTime(ms)
 
 <template>
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
-    <div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <div><div class="gl" style="margin-bottom:6px">{{ t('nav.group.observability') }}</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">{{ t('nav.Tail') }}</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">{{ t('tail.subtitle') }}</p></div>
-      <div style="display:flex;gap:8px"><UiButton variant="secondary" size="sm" @click="start">{{ t('tail.reconnect') }}</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">{{ t('common.clear') }}</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? t('tail.resumeDisplay') : t('tail.pauseDisplay') }}</UiButton></div>
-    </div>
+    <UiPageHeader :eyebrow="t('nav.group.observability')" :title="t('nav.Tail')" :subtitle="t('tail.subtitle')">
+      <template #actions><UiButton variant="secondary" size="sm" @click="start">{{ t('tail.reconnect') }}</UiButton><UiButton variant="secondary" size="sm" @click="clearRows">{{ t('common.clear') }}</UiButton><UiButton variant="secondary" size="sm" @click="togglePause">{{ paused ? t('tail.resumeDisplay') : t('tail.pauseDisplay') }}</UiButton></template>
+    </UiPageHeader>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
       <input v-model="form.workers" :aria-label="t('tail.workerIdsAria')" :placeholder="t('tail.workerIdsPlaceholder')" style="min-width:280px;flex:1">
       <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option v-for="level in LOG_LEVELS" :key="level" :value="level">{{ t('common.logLevel.' + level) }}</option></UiSelect>

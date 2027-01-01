@@ -466,20 +466,17 @@ async function copySecret(secret: string) {
 
 <template>
   <div class="wrap pg-notifications" style="display: flex; flex-direction: column; gap: 20px">
-    <div class="pg-head">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('nav.Operations') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          {{ t('notifications.title') }}
-        </h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          {{ t('notifications.subtitle') }}
-        </p>
-      </div>
-      <UiButton v-if="!showCreate" variant="primary" @click="openCreate">
-        <UiIcon name="plus" />{{ t('notifications.addChannel') }}
-      </UiButton>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('nav.Operations')"
+      :title="t('notifications.title')"
+      :subtitle="t('notifications.subtitle')"
+    >
+      <template #actions>
+        <UiButton v-if="!showCreate" variant="primary" @click="openCreate">
+          <UiIcon name="plus" />{{ t('notifications.addChannel') }}
+        </UiButton>
+      </template>
+    </UiPageHeader>
 
     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
       <span class="muted sm">{{ t('notifications.scope') }}</span>
@@ -508,10 +505,13 @@ async function copySecret(secret: string) {
     </section>
 
     <section v-if="showCreate" class="card pnl">
-      <header class="pnl-h">
-        <h2 class="pnl-t">{{ editing ? t('notifications.editChannel', { name: editing.name }) : t('notifications.newChannel') }}</h2>
-        <p v-if="editing" class="muted sm" style="margin: 4px 0 0" data-test="notification-edit-keeps">{{ t('notifications.editKeeps') }}</p>
-      </header>
+      <UiPanelHeader
+        :title="editing ? t('notifications.editChannel', { name: editing.name }) : t('notifications.newChannel')"
+      >
+        <template v-if="editing" #subtitle>
+          <span data-test="notification-edit-keeps">{{ t('notifications.editKeeps') }}</span>
+        </template>
+      </UiPanelHeader>
       <form class="pnl-form notif-form" data-test="notification-channel-form" @submit.prevent="submitChannel">
         <UiFormGrid>
           <UiField
@@ -667,7 +667,7 @@ async function copySecret(secret: string) {
     >
       <div v-if="channelConfirmCopy" class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ channelConfirmCopy.body }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="channelConfirmPending"
@@ -680,7 +680,7 @@ async function copySecret(secret: string) {
             @click="confirmChannelAction"
             >{{ channelConfirmCopy.confirm }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
   </div>

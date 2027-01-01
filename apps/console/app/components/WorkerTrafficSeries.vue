@@ -69,10 +69,9 @@ const logs = (since: number, until: number) => ({
 </script>
 <template>
   <section class="card pnl traffic-series">
-    <header class="pnl-h"
-      ><h3 class="pnl-t">{{ t('workerTraffic.title') }}</h3
-      ><div class="pnl-acts"
-        ><UiSelect v-model="metric" :aria-label="t('workerTraffic.metric')"
+    <UiPanelHeader level="h3" :title="t('workerTraffic.title')">
+      <template #actions>
+        <UiSelect v-model="metric" :aria-label="t('workerTraffic.metric')"
           ><option value="traffic">{{ t('workerTraffic.traffic') }}</option
           ><option value="latency">{{ t('workerTraffic.latency') }}</option></UiSelect
         ><label class="ts-win"
@@ -84,9 +83,9 @@ const logs = (since: number, until: number) => ({
           ></label
         ><UiButton size="sm" :disabled="pending" @click="refresh()">{{
           t('common.refresh')
-        }}</UiButton></div
-      ></header
-    >
+        }}</UiButton>
+      </template>
+    </UiPanelHeader>
     <p v-if="error" role="alert">{{ error.message }}</p>
     <UiSkeleton v-else-if="pending && !data" :lines="3" height="12px" />
     <template v-else-if="data?.source === 'runtime'">

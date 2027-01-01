@@ -287,6 +287,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 <template><div class="wrap pg-hyperdrive" style="display: flex; flex-direction: column; gap: 18px">
     <UiSkeletonPage v-if="cellResolving" :tiles="3" :cards="1" />
     <div v-else-if="!activeCell" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.noCellSelected') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="hyperdrive.detail.noCellBody">
@@ -298,6 +299,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     <template v-else>
     <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="load()">{{ t('common.retry') }}</UiButton> <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
+      <!-- ux-lint-ignore: hand-built-layout title of an empty/error state, not a page header -->
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.notFoundTitle') }}</h1>
       <p class="muted" style="font-size: 13.5px">
         <I18nText keypath="hyperdrive.detail.notFoundBody">
@@ -308,18 +310,16 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     </div>
     <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
     <template v-else-if="hd">
-      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
-        <div style="min-width: 0">
-          <div class="gl" style="margin-bottom: 6px; display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="hd" />{{ t('hyperdrive.detail.eyebrow') }}</div>
-          <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; font-family: 'Geist Mono', monospace">{{ hd.name }}</h1>
-          <p class="muted" style="margin: 6px 0 0; font-size: 13.5px"><span class="mono">{{ hd.hyperdrive_id }}</span> · {{ t('hyperdrive.detail.teamWord') }} <span class="mono" style="color: var(--t2)">{{ hd.team_id }}</span></p>
-        </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <UiPageHeader>
+        <template #eyebrow><span style="display: flex; gap: 8px; align-items: center"><ResourceBindingChip kind="hd" />{{ t('hyperdrive.detail.eyebrow') }}</span></template>
+        <template #title><span style="font-family: 'Geist Mono', monospace">{{ hd.name }}</span></template>
+        <template #subtitle><span class="mono">{{ hd.hyperdrive_id }}</span> · {{ t('hyperdrive.detail.teamWord') }} <span class="mono" style="color: var(--t2)">{{ hd.team_id }}</span></template>
+        <template #actions>
           <UiButton variant="secondary" @click="connectionOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.editConnection') }}</UiButton>
           <UiButton variant="secondary" @click="rotateOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.detail.rotatePassword') }}</UiButton>
           <UiButton variant="danger" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
-        </div>
-      </div>
+        </template>
+      </UiPageHeader>
 
       <UiBanner v-if="!hd.credentialConfigured" tone="warn" icon="warn">
         {{ t('hyperdrive.detail.noCredentialsBanner') }}
@@ -346,7 +346,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       </div>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('hyperdrive.detail.originTitle') }}</span></div>
+        <UiCardHeader :title="t('hyperdrive.detail.originTitle')" />
         <UiKeyValueRow :label="t('hyperdrive.detail.connection')" value-class="mono" value-style="overflow-wrap: anywhere"><span :title="originDisplay" class="hd-origin">{{ originDisplay }}</span></UiKeyValueRow>
         <template v-if="target">
           <UiKeyValueRow :label="t('hyperdrive.detail.scheme')" value-class="mono">{{ target.scheme }}</UiKeyValueRow>
@@ -368,7 +368,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       </section>
 
       <section class="card" style="padding: 16px">
-        <div class="ch-h"><span class="t">{{ t('hyperdrive.detail.connectTitle') }}</span></div>
+        <UiCardHeader :title="t('hyperdrive.detail.connectTitle')" />
         <p class="muted" style="font-size: 13px; margin: 0 0 10px">
           <I18nText keypath="hyperdrive.detail.connectParagraph">
             <template #cli><span class="mono">of</span></template>
@@ -393,7 +393,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
       </section>
 
       <section class="card" style="padding: 0">
-        <div class="ch-h" style="padding: 14px 16px 0"><span class="t">{{ t('hyperdrive.detail.boundWorkers') }}</span></div>
+        <UiCardHeader style="padding: 14px 16px 0" :title="t('hyperdrive.detail.boundWorkers')" />
         <table class="tbl">
           <thead><tr><th>{{ t('workers.table.worker') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.detail.binding') }}</th><th>{{ t('common.version') }}</th></tr></thead>
           <tbody>
@@ -426,10 +426,10 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
               </template>
             </UiField>
             <p v-if="deployError" class="hint err">{{ deployError }}</p>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || !!deployBlockedReason">{{ t('worker.deploy') }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
         </UiDialog>
         <UiDialog :open="rotateOpen" width="420px" @close="rotateOpen = false">
@@ -443,10 +443,10 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
               </div>
             </UiField>
             <p v-if="rotateError" class="hint err">{{ rotateError }}</p>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton variant="secondary" type="button" @click="rotateOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('hyperdrive.detail.saveCredentials') }}</UiButton>
-            </div>
+            </UiDialogActions>
           </form>
         </UiDialog>
         <ConfirmDeleteDialog

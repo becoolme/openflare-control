@@ -535,7 +535,7 @@ useVisiblePolling(
           :from="compareFrom"
           :to="compareWith.versionId"
         />
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="compareWith = null">{{ t('common.close') }}</UiButton>
           <UiButton
             v-if="compareWith && compareWith.versionId !== activeId"
@@ -543,7 +543,7 @@ useVisiblePolling(
             :disabled="action.pending.value"
             @click="activateFromCompare"
           >{{ t('deployments.activateVersion') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
     <UiDialog
@@ -583,7 +583,7 @@ useVisiblePolling(
         >
           {{ action.error.value }}
         </p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             :disabled="action.pending.value"
@@ -604,7 +604,7 @@ useVisiblePolling(
                   : t('deployments.activate')
             }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
     <UiDialog
@@ -640,14 +640,14 @@ useVisiblePolling(
           {{ t('deployments.splitSum', { sum: splitSum }) }}
         </div>
         <div v-if="action.error.value" role="alert" class="sm" style="margin-top: 6px; color: var(--err, #dc2626)">{{ action.error.value }}</div>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" @click="splitOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton
             variant="primary"
             :disabled="!splitValid || action.pending.value"
             @click="submitSplit"
           >{{ t('deployments.splitApply') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </div>
     </UiDialog>
     <WorkerVersionPreview

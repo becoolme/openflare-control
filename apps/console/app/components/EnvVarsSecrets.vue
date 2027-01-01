@@ -682,7 +682,7 @@ async function copyEnv() {
           }}</template
         >
       </UiField>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton variant="secondary" :disabled="pasteBusy" @click="closePaste">{{
           t('common.cancel')
         }}</UiButton>
@@ -699,7 +699,7 @@ async function copyEnv() {
             pasteBusy || action.pending.value ? t('common.saving') : t('envVars.saveEntries')
           }}</UiButton
         >
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 
@@ -715,7 +715,7 @@ async function copyEnv() {
       <p class="muted" style="font-size: 13px; margin: 0">{{
         t('envVars.confirmDiscardPasteBody')
       }}</p>
-      <div class="dlg-acts">
+      <UiDialogActions>
         <UiButton
           variant="secondary"
           :disabled="pasteBusy"
@@ -725,7 +725,7 @@ async function copyEnv() {
         <UiButton variant="danger" :disabled="pasteBusy" @click="discardPasteAndClose">{{
           t('envVars.discardPaste')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </div>
   </UiDialog>
 </template>

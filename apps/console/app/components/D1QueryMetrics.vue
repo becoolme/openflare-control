@@ -96,9 +96,8 @@ function errorClassLabel(errorClass: string) {
 <template>
   <div class="dq" :aria-label="t('d1Metrics.aria')">
     <section class="card pnl">
-      <header class="pnl-h">
-        <h3 class="pnl-t">{{ t('d1Metrics.title') }}</h3>
-        <div class="pnl-acts">
+      <UiPanelHeader level="h3" :title="t('d1Metrics.title')">
+        <template #actions>
           <UiSelect v-model="period" :aria-label="t('d1Metrics.period')">
             <option value="1h">{{ t('doUsage.period.1h') }}</option>
             <option value="24h">{{ t('doUsage.period.24h') }}</option>
@@ -107,8 +106,8 @@ function errorClassLabel(errorClass: string) {
           <UiButton size="sm" :disabled="status === 'pending'" @click="refresh()">{{
             t('common.refresh')
           }}</UiButton>
-        </div>
-      </header>
+        </template>
+      </UiPanelHeader>
       <UiSkeleton
         v-if="!data && (status === 'pending' || status === 'idle')"
         :lines="3"

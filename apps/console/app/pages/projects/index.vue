@@ -55,14 +55,15 @@ async function submitCreate() {
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: activeTeam ? teamLabel : '—' }) }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Projects') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('projects.subtitle') }}</p>
-      </div>
-      <UiButton variant="primary" @click="createOpen = true; createError = null; createFieldError = ''"><UiIcon name="plus" :size="13" />{{ t('projects.new') }}</UiButton>
-    </div>
+    <UiPageHeader
+      :eyebrow="t('projects.teamEyebrow', { team: activeTeam ? teamLabel : '—' })"
+      :title="t('nav.Projects')"
+      :subtitle="t('projects.subtitle')"
+    >
+      <template #actions>
+        <UiButton variant="primary" @click="createOpen = true; createError = null; createFieldError = ''"><UiIcon name="plus" :size="13" />{{ t('projects.new') }}</UiButton>
+      </template>
+    </UiPageHeader>
 
     <section class="card" style="padding: 0">
       <table class="tbl">
@@ -89,10 +90,10 @@ async function submitCreate() {
           <template #hint><I18nText keypath="projects.createHint"><template #env><span class="mono">production</span></template></I18nText></template>
         </UiField>
         <p v-if="!createFieldError && createError" role="alert" class="err">{{ createError }}</p>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
-        </div>
+        </UiDialogActions>
       </form>
     </UiDialog>
   </div>

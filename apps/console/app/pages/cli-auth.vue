@@ -101,12 +101,11 @@ function deny() {
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 20px; max-width: 560px">
-    <div>
-      <div class="gl" style="margin-bottom: 6px">{{ t('cliAuth.eyebrow') }}</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
+    <UiPageHeader :eyebrow="t('cliAuth.eyebrow')">
+      <template #title>
         <I18nText keypath="cliAuth.title"><template #cli><code class="mono">of</code></template></I18nText>
-      </h1>
-    </div>
+      </template>
+    </UiPageHeader>
     <section v-if="!valid" class="card" style="padding: 16px 18px; border-color: var(--err)">
       <I18nText keypath="cliAuth.invalid"
         ><template #command

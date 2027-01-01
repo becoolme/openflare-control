@@ -803,16 +803,16 @@ async function applyRestore() {
           >{{ t('common.cancel') }}</UiButton
         >
       </div>
-      <div class="dlg-acts">
-        <UiButton
-          v-if="selectedVolumes.some((v) => v.policy) && !confirmRemovePolicy"
-          type="button"
-          class="danger"
-          style="margin-right: auto"
-          :disabled="action.pending.value"
-          @click="confirmRemovePolicy = true"
-          >{{ t('volumeBackups.policy.removeAction') }}</UiButton
-        >
+      <UiDialogActions>
+        <template v-if="selectedVolumes.some((v) => v.policy) && !confirmRemovePolicy" #start>
+          <UiButton
+            type="button"
+            class="danger"
+            :disabled="action.pending.value"
+            @click="confirmRemovePolicy = true"
+            >{{ t('volumeBackups.policy.removeAction') }}</UiButton
+          >
+        </template>
         <UiButton
           variant="secondary"
           type="button"
@@ -823,7 +823,7 @@ async function applyRestore() {
         <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
           t('common.save')
         }}</UiButton>
-      </div>
+      </UiDialogActions>
     </form>
   </UiDialog>
 
@@ -1055,7 +1055,7 @@ async function applyRestore() {
                 data-restore-stage-input
               />
             </UiField>
-            <div class="dlg-acts">
+            <UiDialogActions>
               <UiButton
                 variant="secondary"
                 type="button"
@@ -1070,7 +1070,7 @@ async function applyRestore() {
                 data-restore-apply-submit
                 >{{ t('volumeRestore.apply') }}</UiButton
               >
-            </div>
+            </UiDialogActions>
           </form>
         </template>
 
@@ -1115,28 +1115,28 @@ async function applyRestore() {
               }}</dd></template
             >
           </dl>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
               t('volumeRestore.prepareAnother')
             }}</UiButton>
             <UiButton variant="primary" type="button" @click="closeRestore">{{
               t('common.close')
             }}</UiButton>
-          </div>
+          </UiDialogActions>
         </div>
 
         <div v-else class="dlg-body">
           <p style="margin: 0; color: var(--err)" data-restore-failed>{{
             restore.error ?? t('volumeRestore.endedWithoutResult')
           }}</p>
-          <div class="dlg-acts">
+          <UiDialogActions>
             <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
               t('volumeRestore.prepareAnother')
             }}</UiButton>
             <UiButton variant="primary" type="button" @click="closeRestore">{{
               t('common.close')
             }}</UiButton>
-          </div>
+          </UiDialogActions>
         </div>
       </template>
 
@@ -1161,7 +1161,7 @@ async function applyRestore() {
             data-restore-recipient
           />
         </UiField>
-        <div class="dlg-acts">
+        <UiDialogActions>
           <UiButton
             variant="secondary"
             type="button"
@@ -1176,7 +1176,7 @@ async function applyRestore() {
             data-restore-prepare-submit
             >{{ t('volumeRestore.prepare') }}</UiButton
           >
-        </div>
+        </UiDialogActions>
       </form>
     </div>
   </UiDialog>

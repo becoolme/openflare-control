@@ -60,6 +60,11 @@
  *  - zh-glossary          a zh catalog value uses a term variant the glossary
  *                         below rejects, or mixes simplified and traditional
  *                         characters.
+ *  - hand-built-layout    a template hand-writes a page header (`.pg-head`, an
+ *                         `<h1 style=…>`), a panel header (`.pnl-h`), a card
+ *                         title strip (`.ch-h`) or a dialog footer (`.dlg-acts`)
+ *                         instead of UiPageHeader, UiPanelHeader, UiCardHeader
+ *                         or UiDialogActions (components/ui).
  *
  * Suppress an intentional case with an adjacent comment
  * `ux-lint-ignore: <rule> <reason>` on the same or the preceding nonblank line.
@@ -93,6 +98,7 @@ export const RULES = [
   'hardcoded-color',
   'zh-spacing',
   'zh-glossary',
+  'hand-built-layout',
 ]
 
 /** Files that are allowed to read raw error text because they format it. */
@@ -100,6 +106,8 @@ const BYTES_ALLOW = new Set(['utils/format.ts'])
 const CLIPBOARD_ALLOW = new Set(['composables/useCopy.ts'])
 const INTERVAL_ALLOW = new Set(['composables/useVisiblePolling.ts'])
 const RAW_ERROR_ALLOW = new Set(['composables/useConsoleApi.ts', 'utils/errorText.ts'])
+/** Header and footer markup that the shared components in components/ui render. */
+const HAND_LAYOUT_RE = /\bclass="(?:pg-head|pnl-h|dlg-acts|ch-h)(?=[\s"])|<h1\b[^>]*\sstyle="/g
 
 const ERROR_VAR = '(?:e|err|error|ex|cause|reason|caught)'
 const RAW_ERROR_RE = new RegExp(
@@ -321,6 +329,9 @@ function scanSource(rel, source) {
         )
         return edits.test(body)
       })
+      if (!rel.startsWith('components/ui/')) {
+        collect(HAND_LAYOUT_RE, text, tpl[0], starts, lines, 'hand-built-layout', findings)
+      }
       collect(HREF_HASH_RE, text, tpl[0], starts, lines, 'a11y-interactive', findings)
       collect(
         NON_INTERACTIVE_TAG_RE,
